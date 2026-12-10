@@ -12,6 +12,7 @@ import com.example.detection.identity.ClientIpResolver;
 import com.example.detection.identity.DefaultClientIdentityResolver;
 import com.example.detection.identity.SubjectHasher;
 import com.example.detection.ops.DetectionAlertNotifier;
+import com.example.detection.ops.DetectionScheduler;
 import com.example.detection.ops.LoggingAlertNotifier;
 import com.example.detection.rule.ClientAnomalyRule;
 import com.example.detection.rule.PropertiesRuleProvider;
@@ -63,6 +64,12 @@ public class DetectionAutoConfiguration {
     @Configuration(proxyBeanMethods = false)
     @Order(1)
     static class Core {
+
+        @Bean
+        @ConditionalOnMissingBean
+        DetectionScheduler detectionScheduler() {
+            return new DetectionScheduler();
+        }
 
         @Bean
         @ConditionalOnMissingBean

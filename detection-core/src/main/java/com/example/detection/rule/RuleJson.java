@@ -1,0 +1,59 @@
+package com.example.detection.rule;
+
+import com.example.detection.core.RuleMode;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** JSON helpers for PARAMS_JSON and the BEFORE/AFTER snapshots of DTC_RULE_HIST. */
+final class RuleJson {
+
+    private final ObjectMapper mapper;
+
+    RuleJson(ObjectMapper base) {
+        this.mapper = base.copy().setSerializationInclusion(JsonInclude.Include.NON_NULL)
+                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    }
+
+    String params(RuleParams p) {
+        if (p == null) {
+            return null;
+        }
+        try {
+            return mapper.writeValueAsString(p);
+        } catch (Exception e) {
+            throw new IllegalStateException("cannot serialize rule params", e);
+        }
+    }
+
+    RuleParams params(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return mapper.readValue(json, RuleParams.class);
+        } catch (Exception e) {
+            throw new IllegalStateException("invalid PARAMS_JSON: " + e.getMessage(), e);
+        }
+    }
+
+    String snapshot(boolean enabled, RuleMode mode, long threshold, long windowSeconds, RuleParams params) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("enabled", enabled);
+        m.put("mode", mode.name());
+        m.put("threshold", threshold);
+        m.put("windowSeconds", windowSeconds);
+        m.put("params", params);
+        try {
+            return mapper.writeValueAsString(m);
+        } catch (Exception e) {
+            throw new IllegalStateException("cannot serialize rule snapshot", e);
+        }
+    }
+
+    String snapshot(RuleDefinition d) {
+        return snapshot(d.enabled(), d.mode(), d.threshold(), d.windowSeconds(), d.params());
+    }
+}
