@@ -1,0 +1,13 @@
+plugins {
+    id 'org.springframework.boot'
+    id 'io.spring.dependency-management'
+    id 'war'
+}
+
+dependencies {
+    implementation project(':detection-core')
+    providedRuntime 'org.springframework.boot:spring-boot-starter-tomcat'
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation testFixtures(project(':detection-core'))
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}

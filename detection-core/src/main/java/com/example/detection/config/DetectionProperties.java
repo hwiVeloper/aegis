@@ -1,0 +1,274 @@
+package com.example.detection.config;
+
+import com.example.detection.core.RuleId;
+import com.example.detection.core.RuleMode;
+import com.example.detection.rule.RuleParams;
+import jakarta.validation.constraints.NotBlank;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.beans.factory.InitializingBean;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
+
+@Validated
+@ConfigurationProperties("detection")
+public class DetectionProperties implements InitializingBean {
+
+    private boolean enabled = true;
+    private boolean forceMonitor = false;
+    /** Empty means the host name is used. */
+    private String serverId = "";
+    @NotBlank
+    private String hmacSecret;
+    private Identity identity = new Identity();
+    private Redis redis = new Redis();
+    private Escalation escalation = new Escalation();
+    private Exclusions exclusions = new Exclusions();
+    private Map<RuleId, RuleSeed> rules = defaultRules();
+    private boolean rulesMerged;
+    private Evidence evidence = new Evidence();
+    private Schedule schedule = new Schedule();
+    private Admin admin = new Admin();
+
+    private static Map<RuleId, RuleSeed> defaultRules() {
+        Map<RuleId, RuleSeed> m = new EnumMap<>(RuleId.class);
+        m.put(RuleId.R01, new RuleSeed(10, 1, params(null, null, null, null, null, null, null)));
+        m.put(RuleId.R02, new RuleSeed(300, 60, params(null, null, null, null, null, null, null)));
+        m.put(RuleId.R03, new RuleSeed(600, 60, params(null, null, null, null, null, null, null)));
+        m.put(RuleId.R04, new RuleSeed(2000, 86400, params(List.of(), null, null, null, null, null, null)));
+        m.put(RuleId.R05, new RuleSeed(100, 600, params(List.of(), "id", 20, null, null, null, null)));
+        m.put(RuleId.R06, new RuleSeed(0, 60, params(null, null, null, 20, 0.1, 2000L, null)));
+        m.put(RuleId.R07, new RuleSeed(0, 60, params(null, null, null, null, null, null,
+                List.of("curl", "python-requests", "python-urllib", "Go-http-client", "Java-http-client",
+                        "Apache-HttpClient", "HeadlessChrome", "Selenium", "Playwright", "Puppeteer",
+                        "PhantomJS", "wget", "Scrapy"))));
+        return m;
+    }
+
+    /**
+     * Spring binds each {@code rules.Rxx} entry as a fresh object, so a partial override would drop the seed
+     * defaults. After binding, overlay the bound values on the defaults (unset numeric/params fields fall back;
+     * an empty list in params falls back to the default list).
+     */
+    @Override
+    public void afterPropertiesSet() {
+        if (rulesMerged) {
+            return;
+        }
+        Map<RuleId, RuleSeed> merged = defaultRules();
+        rules.forEach((id, bound) -> {
+            RuleSeed base = merged.get(id);
+            merged.put(id, base == null ? bound : base.overlay(bound));
+        });
+        this.rules = merged;
+        this.rulesMerged = true;
+    }
+
+    private static RuleParams params(List<String> paths, String idVariable, Integer seq, Integer samples,
+            Double cv, Long maxMeanMs, List<String> uaPatterns) {
+        return new RuleParams(paths, idVariable, seq, samples, cv, maxMeanMs, uaPatterns, List.of());
+    }
+
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public boolean isForceMonitor() { return forceMonitor; }
+    public void setForceMonitor(boolean forceMonitor) { this.forceMonitor = forceMonitor; }
+    public String getServerId() { return serverId; }
+    public void setServerId(String serverId) { this.serverId = serverId; }
+    public String getHmacSecret() { return hmacSecret; }
+    public void setHmacSecret(String hmacSecret) { this.hmacSecret = hmacSecret; }
+    public Identity getIdentity() { return identity; }
+    public void setIdentity(Identity identity) { this.identity = identity; }
+    public Redis getRedis() { return redis; }
+    public void setRedis(Redis redis) { this.redis = redis; }
+    public Escalation getEscalation() { return escalation; }
+    public void setEscalation(Escalation escalation) { this.escalation = escalation; }
+    public Exclusions getExclusions() { return exclusions; }
+    public void setExclusions(Exclusions exclusions) { this.exclusions = exclusions; }
+    public Map<RuleId, RuleSeed> getRules() { return rules; }
+    public void setRules(Map<RuleId, RuleSeed> rules) { this.rules = rules; }
+    public Evidence getEvidence() { return evidence; }
+    public void setEvidence(Evidence evidence) { this.evidence = evidence; }
+    public Schedule getSchedule() { return schedule; }
+    public void setSchedule(Schedule schedule) { this.schedule = schedule; }
+    public Admin getAdmin() { return admin; }
+    public void setAdmin(Admin admin) { this.admin = admin; }
+
+    public static class Identity {
+        private String encryptedCiAttribute = "detection.encryptedCi";
+        private String appVersionHeader = "X-App-Version";
+        private String osHeader = "X-Device-Os";
+        private String osVersionHeader = "X-Os-Version";
+        private String deviceIdHeader = "X-Device-Id";
+        /** CIDR list. */
+        private List<String> trustedProxies = new ArrayList<>();
+
+        public String getEncryptedCiAttribute() { return encryptedCiAttribute; }
+        public void setEncryptedCiAttribute(String v) { this.encryptedCiAttribute = v; }
+        public String getAppVersionHeader() { return appVersionHeader; }
+        public void setAppVersionHeader(String v) { this.appVersionHeader = v; }
+        public String getOsHeader() { return osHeader; }
+        public void setOsHeader(String v) { this.osHeader = v; }
+        public String getOsVersionHeader() { return osVersionHeader; }
+        public void setOsVersionHeader(String v) { this.osVersionHeader = v; }
+        public String getDeviceIdHeader() { return deviceIdHeader; }
+        public void setDeviceIdHeader(String v) { this.deviceIdHeader = v; }
+        public List<String> getTrustedProxies() { return trustedProxies; }
+        public void setTrustedProxies(List<String> v) { this.trustedProxies = v; }
+    }
+
+    public static class Redis {
+        private long nodeTimeoutMs = 50;
+        private String keyPrefix = "det:";
+
+        public long getNodeTimeoutMs() { return nodeTimeoutMs; }
+        public void setNodeTimeoutMs(long v) { this.nodeTimeoutMs = v; }
+        public String getKeyPrefix() { return keyPrefix; }
+        public void setKeyPrefix(String v) { this.keyPrefix = v; }
+    }
+
+    public static class Escalation {
+        private int throttleAt = 2;
+        private int tempBlockAt = 4;
+        private long violationWindowSeconds = 3600;
+        private long tempBlockSeconds = 600;
+        private int longBlockAfterTemps = 3;
+        private long tempCountWindowSeconds = 86400;
+        private long longBlockSeconds = 86400;
+
+        public int getThrottleAt() { return throttleAt; }
+        public void setThrottleAt(int v) { this.throttleAt = v; }
+        public int getTempBlockAt() { return tempBlockAt; }
+        public void setTempBlockAt(int v) { this.tempBlockAt = v; }
+        public long getViolationWindowSeconds() { return violationWindowSeconds; }
+        public void setViolationWindowSeconds(long v) { this.violationWindowSeconds = v; }
+        public long getTempBlockSeconds() { return tempBlockSeconds; }
+        public void setTempBlockSeconds(long v) { this.tempBlockSeconds = v; }
+        public int getLongBlockAfterTemps() { return longBlockAfterTemps; }
+        public void setLongBlockAfterTemps(int v) { this.longBlockAfterTemps = v; }
+        public long getTempCountWindowSeconds() { return tempCountWindowSeconds; }
+        public void setTempCountWindowSeconds(long v) { this.tempCountWindowSeconds = v; }
+        public long getLongBlockSeconds() { return longBlockSeconds; }
+        public void setLongBlockSeconds(long v) { this.longBlockSeconds = v; }
+    }
+
+    public static class Exclusions {
+        private List<String> paths = new ArrayList<>(List.of("/actuator/**", "/error"));
+        private List<String> ips = new ArrayList<>();
+        private List<String> subjectHashes = new ArrayList<>();
+
+        public List<String> getPaths() { return paths; }
+        public void setPaths(List<String> v) { this.paths = v; }
+        public List<String> getIps() { return ips; }
+        public void setIps(List<String> v) { this.ips = v; }
+        public List<String> getSubjectHashes() { return subjectHashes; }
+        public void setSubjectHashes(List<String> v) { this.subjectHashes = v; }
+    }
+
+    public static class RuleSeed {
+        private boolean enabled = true;
+        private RuleMode mode = RuleMode.MONITOR;
+        private Integer threshold;
+        private Integer windowSeconds;
+        private RuleParams params;
+
+        public RuleSeed() {
+        }
+
+        public RuleSeed(int threshold, int windowSeconds, RuleParams params) {
+            this.threshold = threshold;
+            this.windowSeconds = windowSeconds;
+            this.params = params;
+        }
+
+        RuleSeed overlay(RuleSeed o) {
+            RuleSeed r = new RuleSeed();
+            r.enabled = o.enabled;
+            r.mode = o.mode;
+            r.threshold = o.threshold != null ? o.threshold : threshold;
+            r.windowSeconds = o.windowSeconds != null ? o.windowSeconds : windowSeconds;
+            r.params = mergeParams(params, o.params);
+            return r;
+        }
+
+        private static RuleParams mergeParams(RuleParams d, RuleParams o) {
+            if (o == null) {
+                return d;
+            }
+            if (d == null) {
+                return o;
+            }
+            return new RuleParams(
+                    list(o.pathPatterns(), d.pathPatterns()),
+                    o.idVariable() != null ? o.idVariable() : d.idVariable(),
+                    o.seqThreshold() != null ? o.seqThreshold() : d.seqThreshold(),
+                    o.samples() != null ? o.samples() : d.samples(),
+                    o.cvThreshold() != null ? o.cvThreshold() : d.cvThreshold(),
+                    o.maxMeanMs() != null ? o.maxMeanMs() : d.maxMeanMs(),
+                    list(o.userAgentPatterns(), d.userAgentPatterns()),
+                    list(o.headerExemptPaths(), d.headerExemptPaths()));
+        }
+
+        private static List<String> list(List<String> o, List<String> d) {
+            return o == null || o.isEmpty() ? d : o;
+        }
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean v) { this.enabled = v; }
+        public RuleMode getMode() { return mode; }
+        public void setMode(RuleMode v) { this.mode = v; }
+        public int getThreshold() { return threshold == null ? 0 : threshold; }
+        public void setThreshold(int v) { this.threshold = v; }
+        public int getWindowSeconds() { return windowSeconds == null ? 0 : windowSeconds; }
+        public void setWindowSeconds(int v) { this.windowSeconds = v; }
+        public RuleParams getParams() { return params; }
+        public void setParams(RuleParams v) { this.params = v; }
+    }
+
+    public static class Evidence {
+        private int queueCapacity = 10000;
+        private int batchSize = 500;
+        private long flushIntervalMs = 1000;
+        private String fallbackFile = "logs/detection-evidence.log";
+        private int retentionDays = 365;
+
+        public int getQueueCapacity() { return queueCapacity; }
+        public void setQueueCapacity(int v) { this.queueCapacity = v; }
+        public int getBatchSize() { return batchSize; }
+        public void setBatchSize(int v) { this.batchSize = v; }
+        public long getFlushIntervalMs() { return flushIntervalMs; }
+        public void setFlushIntervalMs(long v) { this.flushIntervalMs = v; }
+        public String getFallbackFile() { return fallbackFile; }
+        public void setFallbackFile(String v) { this.fallbackFile = v; }
+        public int getRetentionDays() { return retentionDays; }
+        public void setRetentionDays(int v) { this.retentionDays = v; }
+    }
+
+    public static class Schedule {
+        private long ruleRefreshMs = 30000;
+        private long blockSyncMs = 60000;
+
+        public long getRuleRefreshMs() { return ruleRefreshMs; }
+        public void setRuleRefreshMs(long v) { this.ruleRefreshMs = v; }
+        public long getBlockSyncMs() { return blockSyncMs; }
+        public void setBlockSyncMs(long v) { this.blockSyncMs = v; }
+    }
+
+    public static class Admin {
+        private boolean enabled = true;
+        private String basePath = "/internal/detection";
+        private String apiKey;
+        private List<String> allowedIps = new ArrayList<>();
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean v) { this.enabled = v; }
+        public String getBasePath() { return basePath; }
+        public void setBasePath(String v) { this.basePath = v; }
+        public String getApiKey() { return apiKey; }
+        public void setApiKey(String v) { this.apiKey = v; }
+        public List<String> getAllowedIps() { return allowedIps; }
+        public void setAllowedIps(List<String> v) { this.allowedIps = v; }
+    }
+}
