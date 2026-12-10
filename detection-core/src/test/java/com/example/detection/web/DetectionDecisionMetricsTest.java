@@ -67,6 +67,11 @@ class DetectionDecisionMetricsTest {
     }
 
     private MockMvc mvc() {
+        return mvc(null, null);
+    }
+
+    /** @param hostFilter a host-style filter placed after the detection filter (e.g. authentication) */
+    private MockMvc mvc(jakarta.servlet.Filter hostFilter, ClientIdentityResolver interceptorResolver) {
         RuleProvider rules = new RuleProvider() {
             @Override
             public RuleDefinition get(RuleId id) {
@@ -87,10 +92,13 @@ class DetectionDecisionMetricsTest {
                 "1.0", "iOS", "17", "UA");
         DetectionResponseWriter writer = new DetectionResponseWriter();
         DetectionProperties props = new DetectionProperties();
-        return MockMvcBuilders.standaloneSetup(new Ctl())
-                .addInterceptors(new PostAuthDetectionInterceptor(engine, resolver, writer))
-                .addFilters(new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer))
-                .build();
+        var builder = MockMvcBuilders.standaloneSetup(new Ctl())
+                .addInterceptors(new PostAuthDetectionInterceptor(engine,
+                        interceptorResolver != null ? interceptorResolver : resolver, writer));
+        PreAuthDetectionFilter detection =
+                new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer);
+        return hostFilter == null ? builder.addFilters(detection).build()
+                : builder.addFilters(detection, hostFilter).build();
     }
 
     private double decisions(String action) {
@@ -154,5 +162,32 @@ class DetectionDecisionMetricsTest {
         assertThat(decisions("ALLOW")).isZero();
         assertThat(registry.get("detection.violations").tag("rule", "R01").tag("enforce", "true").counter().count())
                 .isEqualTo(1);
+    }
+
+    @Test
+    void hostAuthRejectsAfterDetectionFilter_preDecisionIsStillCountedOnce() throws Exception {
+        evaluatorAnswers(DetectionDecisionMetricsTest::clean);
+        jakarta.servlet.Filter hostAuth = (req, res, chain) ->
+                ((jakarta.servlet.http.HttpServletResponse) res).setStatus(401);
+        mvc(hostAuth, null).perform(get("/api/ping")).andExpect(status().isUnauthorized());
+        assertThat(decisions("ALLOW")).isEqualTo(1);
+    }
+
+    @Test
+    void interceptorFailingOpen_preDecisionCountedOnce() throws Exception {
+        authenticated = true;
+        evaluatorAnswers(DetectionDecisionMetricsTest::clean);
+        ClientIdentityResolver failing = req -> {
+            throw new IllegalStateException("boom");
+        };
+        mvc(null, failing).perform(get("/api/ping")).andExpect(status().isOk());
+        assertThat(decisions("ALLOW")).isEqualTo(1);
+    }
+
+    @Test
+    void unmappedUrl_stillCounted() throws Exception {
+        evaluatorAnswers(DetectionDecisionMetricsTest::clean);
+        mvc().perform(get("/nothing/here")).andExpect(status().isNotFound());
+        assertThat(decisions("ALLOW")).isEqualTo(1);
     }
 }

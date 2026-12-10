@@ -27,6 +27,8 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     public static final String ATTR_DEFERRED_R07 = "detection.deferredR07";
     public static final String ATTR_TRACE_ID = "detection.traceId";
     /** The non-rejecting pre-auth {@link Decision}; the interceptor combines it with its own for the metric. */
+    /** Set once the final decision of the request has been counted (R33). */
+    public static final String ATTR_COUNTED = "detection.decisionCounted";
     public static final String ATTR_PRE_DECISION = "detection.preDecision";
     static final String TRACE_HEADER = "X-Request-Id";
 
@@ -116,6 +118,26 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
             writer.write(res, decision);
             return;
         }
-        chain.doFilter(req, res);
+        try {
+            chain.doFilter(req, res);
+        } finally {
+            countIfInterceptorDidNot(req);
+        }
+    }
+
+    /**
+     * The interceptor counts the final decision. When it never ran (the host's authentication answered 401 first, no
+     * handler matched) or failed open, the pre-auth decision is the final one and is counted here, exactly once.
+     */
+    private void countIfInterceptorDidNot(HttpServletRequest req) {
+        try {
+            Object pre = req.getAttribute(ATTR_PRE_DECISION);
+            if (pre instanceof Decision d && req.getAttribute(ATTR_COUNTED) == null) {
+                req.setAttribute(ATTR_COUNTED, Boolean.TRUE);
+                engine.recordFinalDecision(d);
+            }
+        } catch (Throwable t) {
+            failLog.error("Decision metric", t);
+        }
     }
 }

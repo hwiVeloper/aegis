@@ -286,19 +286,49 @@ class EvidencePurgeJobIT {
     }
 
     @Test
-    void schedulerStopMidRun_stopsDeleting_andReleasesLock() throws Exception {
+    void schedulerStoppedBetweenBatches_droppedOneShotIsFinishedOnDestroy() throws Exception {
         insertEvents(5_000, NOW.minus(400, ChronoUnit.DAYS));
-        List<String> trace = new java.util.concurrent.CopyOnWriteArrayList<>();
         DetectionScheduler scheduler = new DetectionScheduler();
-        job(slowDs(trace), 500, System::nanoTime, scheduler, "* * * * * *");
+        EvidencePurgeJob job = job(ds, 500, System::nanoTime, scheduler, "* * * * * *");
+        java.util.concurrent.CountDownLatch stopped = new java.util.concurrent.CountDownLatch(1);
+        // runs on the scheduler thread right after batch 1 queued its follow-up: stop => the one-shot is dropped
+        job.afterBatchScheduled = () -> {
+            scheduler.stop();
+            stopped.countDown();
+        };
         scheduler.start();
-        await(() -> events() < 5_000);
-        scheduler.stop();
+        assertThat(stopped.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
         Thread.sleep(300);
-        long left = events();
-        Thread.sleep(300);
-        assertThat(events()).isEqualTo(left).isGreaterThan(0);
-        await(() -> !auditRows().isEmpty());
+        assertThat(events()).isEqualTo(4_500); // exactly one batch, nothing more runs
+        assertThat(auditRows()).isEmpty();
+        assertThat(lockPresent()).isTrue();
+
+        job.destroy(); // context shutdown: finish the run
+
+        assertThat(auditRows()).hasSize(1);
+        assertThat(auditRows().get(0).get("PARAMS_SUMMARY").toString()).contains("deleted=500")
+                .contains("interrupted=true");
+        assertThat(lockPresent()).isFalse();
+        job.destroy(); // idempotent
+        assertThat(auditRows()).hasSize(1);
+    }
+
+    @Test
+    void auditFailureStillReleasesTheLock() {
+        insertEvents(2, NOW.minus(400, ChronoUnit.DAYS));
+        AdminAuditRepository throwing = new AdminAuditRepository(ds, Mockito.mock(DetectionAlertNotifier.class), clock) {
+            @Override
+            public void record(String o, String a, String t, String p, String r, String ip) {
+                throw new IllegalStateException("audit down");
+            }
+        };
+        EvidencePurgeJob job = new EvidencePurgeJob(ds, new RedisJobLock(BlockTestSupport.bothNodes(), "det:",
+                "srv1"), throwing, clock, 365, "0 30 3 * * *", null);
+        try {
+            job.purge();
+        } catch (RuntimeException expected) {
+            // the audit failure may surface, but must not keep the lock
+        }
         assertThat(lockPresent()).isFalse();
     }
 

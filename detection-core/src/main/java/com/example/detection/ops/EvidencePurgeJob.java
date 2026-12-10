@@ -8,10 +8,12 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Calendar;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.scheduling.support.CronExpression;
@@ -30,7 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * lock is then released (compare-and-delete) and one audit row with the run total is written
  * ({@code DTC_ADMIN_AUDIT}: operator SYSTEM, action EVIDENCE_PURGE).
  */
-public class EvidencePurgeJob {
+public class EvidencePurgeJob implements DisposableBean {
 
     private static final Logger LOG = LoggerFactory.getLogger(EvidencePurgeJob.class);
 
@@ -53,6 +55,7 @@ public class EvidencePurgeJob {
         boolean timeLimit;
         boolean interrupted;
         String result = "OK";
+        final AtomicBoolean finished = new AtomicBoolean();
     }
 
     private final JdbcTemplate jdbc;
@@ -67,6 +70,8 @@ public class EvidencePurgeJob {
     private final String deleteSql;
     private final DetectionScheduler scheduler;
     private Run active; // the run driven by the scheduler; guarded by this
+    /** Test seam: runs on the scheduler thread right after a follow-up batch was queued. */
+    volatile Runnable afterBatchScheduled;
 
     /** @param scheduler may be null (tests call {@link #purge()} directly) */
     public EvidencePurgeJob(DataSource dataSource, RedisJobLock lock, AdminAuditRepository audit, Clock clock,
@@ -147,6 +152,10 @@ public class EvidencePurgeJob {
         }
         boolean more = step(run);
         if (more && scheduler != null && scheduler.scheduleOnce("evidence-purge", this::continueRun, 0)) {
+            Runnable hook = afterBatchScheduled;
+            if (hook != null) {
+                hook.run();
+            }
             return;
         }
         if (more) {
@@ -156,6 +165,23 @@ public class EvidencePurgeJob {
             active = null;
         }
         finish(run);
+    }
+
+    /**
+     * Context shutdown: the scheduler (stopped first) may have dropped the queued follow-up batch of an active run;
+     * finish that run here so it is audited with its partial total and the lock is released.
+     */
+    @Override
+    public void destroy() {
+        Run r;
+        synchronized (this) {
+            r = active;
+            active = null;
+        }
+        if (r != null) {
+            r.interrupted = true;
+            finish(r);
+        }
     }
 
     // ------------------------------------------------------------------------ run mechanics
@@ -203,6 +229,9 @@ public class EvidencePurgeJob {
 
     /** One audit row with the run total, then the lock is released. Runs even on an interrupted thread. */
     private void finish(Run r) {
+        if (!r.finished.compareAndSet(false, true)) {
+            return;
+        }
         boolean wasInterrupted = Thread.interrupted(); // JDBC / Redis calls below must not see the flag
         try {
             LOG.info("evidence purge {}: deleted {} DTC_EVENT rows older than {}{}", r.result, r.total, r.cutoff,
@@ -210,12 +239,12 @@ public class EvidencePurgeJob {
             audit.record("SYSTEM", "EVIDENCE_PURGE", "DTC_EVENT",
                     "cutoff=" + r.cutoff + ",deleted=" + r.total + (r.timeLimit ? ",timeLimit=true" : "")
                             + (r.interrupted ? ",interrupted=true" : ""), r.result, null);
+        } finally {
             try {
                 lock.release(LOCK_NAME);
             } catch (RuntimeException e) {
                 LOG.warn("evidence purge: lock release failed (expires by TTL): {}", e.toString());
             }
-        } finally {
             if (wasInterrupted) {
                 Thread.currentThread().interrupt();
             }

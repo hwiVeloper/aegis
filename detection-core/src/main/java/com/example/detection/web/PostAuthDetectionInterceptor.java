@@ -51,7 +51,7 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
             failLog.error("Post-auth detection", t);
             return true;
         }
-        recordFinal(decision, pre);
+        recordFinal(decision, pre, req);
         if (decision.rejects()) {
             writer.write(res, decision);
             return false;
@@ -59,16 +59,17 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
         return true;
     }
 
-    private void recordFinal(Decision post, Object pre) {
+    private void recordFinal(Decision post, Object pre, HttpServletRequest req) {
         List<Decision> both = new ArrayList<>(2);
         both.add(post);
         if (pre instanceof Decision d) {
             both.add(d);
         }
-        recordFinal(DecisionPolicy.strictest(both));
+        recordFinal(DecisionPolicy.strictest(both), req);
     }
 
-    private void recordFinal(Decision finalDecision) {
+    private void recordFinal(Decision finalDecision, HttpServletRequest req) {
+        req.setAttribute(PreAuthDetectionFilter.ATTR_COUNTED, Boolean.TRUE);
         try {
             engine.recordFinalDecision(finalDecision);
         } catch (Throwable t) {
