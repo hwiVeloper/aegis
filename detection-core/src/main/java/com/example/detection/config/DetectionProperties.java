@@ -168,8 +168,8 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class RuleSeed {
-        private boolean enabled = true;
-        private RuleMode mode = RuleMode.MONITOR;
+        private Boolean enabled;
+        private RuleMode mode;
         private Integer threshold;
         private Integer windowSeconds;
         private RuleParams params;
@@ -178,6 +178,8 @@ public class DetectionProperties implements InitializingBean {
         }
 
         public RuleSeed(int threshold, int windowSeconds, RuleParams params) {
+            this.enabled = true;
+            this.mode = RuleMode.MONITOR;
             this.threshold = threshold;
             this.windowSeconds = windowSeconds;
             this.params = params;
@@ -185,8 +187,8 @@ public class DetectionProperties implements InitializingBean {
 
         RuleSeed overlay(RuleSeed o) {
             RuleSeed r = new RuleSeed();
-            r.enabled = o.enabled;
-            r.mode = o.mode;
+            r.enabled = o.enabled != null ? o.enabled : enabled;
+            r.mode = o.mode != null ? o.mode : mode;
             r.threshold = o.threshold != null ? o.threshold : threshold;
             r.windowSeconds = o.windowSeconds != null ? o.windowSeconds : windowSeconds;
             r.params = mergeParams(params, o.params);
@@ -215,9 +217,9 @@ public class DetectionProperties implements InitializingBean {
             return o == null || o.isEmpty() ? d : o;
         }
 
-        public boolean isEnabled() { return enabled; }
+        public boolean isEnabled() { return enabled == null || enabled; }
         public void setEnabled(boolean v) { this.enabled = v; }
-        public RuleMode getMode() { return mode; }
+        public RuleMode getMode() { return mode == null ? RuleMode.MONITOR : mode; }
         public void setMode(RuleMode v) { this.mode = v; }
         public int getThreshold() { return threshold == null ? 0 : threshold; }
         public void setThreshold(int v) { this.threshold = v; }

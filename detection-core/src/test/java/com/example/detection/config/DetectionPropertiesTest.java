@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.example.detection.core.RuleId;
 import com.example.detection.core.RuleMode;
 import com.example.detection.core.Stage;
+import com.example.detection.rule.RuleParams;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.validation.BindValidationException;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
@@ -59,7 +62,12 @@ class DetectionPropertiesTest {
 
     @Test
     void failsWithoutHmacSecret() {
-        runner().run(ctx -> assertThat(ctx).hasFailed());
+        runner().run(ctx -> {
+            assertThat(ctx).hasFailed();
+            Throwable root = NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure());
+            assertThat(root).isInstanceOf(BindValidationException.class);
+            assertThat(root.getMessage()).contains("hmacSecret");
+        });
     }
 
     @Test
@@ -69,5 +77,38 @@ class DetectionPropertiesTest {
         }
         assertThat(Stage.MANUAL_BLOCK.isBlock()).isTrue();
         assertThat(Stage.THROTTLE.isBlock()).isFalse();
+    }
+
+    @Test
+    void overridesEnabledModeAndZeroThreshold() {
+        runner().withPropertyValues("detection.hmac-secret=s",
+                "detection.rules.R01.enabled=false",
+                "detection.rules.R01.mode=ENFORCE",
+                "detection.rules.R01.threshold=0").run(ctx -> {
+            DetectionProperties.RuleSeed r01 = ctx.getBean(DetectionProperties.class).getRules().get(RuleId.R01);
+            assertThat(r01.isEnabled()).isFalse();
+            assertThat(r01.getMode()).isEqualTo(RuleMode.ENFORCE);
+            assertThat(r01.getThreshold()).isZero();
+            assertThat(r01.getWindowSeconds()).isEqualTo(1);
+        });
+    }
+
+    @Test
+    void unsetEnabledAndModeKeepDefaults() {
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.rules.R03.threshold=5").run(ctx -> {
+            DetectionProperties.RuleSeed r03 = ctx.getBean(DetectionProperties.class).getRules().get(RuleId.R03);
+            assertThat(r03.isEnabled()).isTrue();
+            assertThat(r03.getMode()).isEqualTo(RuleMode.MONITOR);
+        });
+    }
+
+    @Test
+    void overridesUserAgentPatterns() {
+        runner().withPropertyValues("detection.hmac-secret=s",
+                "detection.rules.R07.params.user-agent-patterns=foo,bar").run(ctx -> {
+            RuleParams p = ctx.getBean(DetectionProperties.class).getRules().get(RuleId.R07).getParams();
+            assertThat(p.userAgentPatterns()).containsExactly("foo", "bar");
+            assertThat(p.headerExemptPaths()).isEmpty();
+        });
     }
 }
