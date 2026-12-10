@@ -66,4 +66,11 @@ class ClientIpResolverTest {
     @Test void garbageMixedWithTrusted_returnsLeftmostValidTrusted() {
         assertThat(resolver.resolve(req("10.0.0.5", "10.1.1.1, unknown, 10.2.2.2"))).isEqualTo("10.1.1.1");
     }
+
+    @Test void result_isCanonical() {
+        assertThat(resolver.resolve(req("2001:0db8:0:0:0:0:0:1", null))).isEqualTo("2001:db8::1");
+        assertThat(resolver.resolve(req("::ffff:203.0.113.9", null))).isEqualTo("203.0.113.9");
+        assertThat(resolver.resolve(req("10.0.0.5", "2001:DB8:0:0:0:0:0:2"))).isEqualTo("2001:db8::2");
+        assertThat(resolver.resolve(req("10.0.0.5", "010.1.1.1"))).isEqualTo("10.1.1.1");
+    }
 }

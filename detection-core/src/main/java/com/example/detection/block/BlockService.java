@@ -5,6 +5,7 @@ import com.example.detection.core.RuleId;
 import com.example.detection.core.Stage;
 import com.example.detection.engine.BlockRecorder;
 import com.example.detection.identity.ClientIpResolver;
+import com.example.detection.identity.IpCanonicalizer;
 import com.example.detection.ops.DetectionAlertNotifier;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -70,6 +71,9 @@ public class BlockService implements BlockRecorder {
             throw new IllegalArgumentException("dimension is required");
         }
         requireSubject(d, subjectHash);
+        if (d == Dimension.IP) {
+            subjectHash = IpCanonicalizer.canonicalize(subjectHash);
+        }
         requireText("reason", reason, MAX_REASON_BYTES);
         requireText("operatorId", operatorId, MAX_OPERATOR_BYTES);
         if (duration != null && (duration.isNegative() || duration.isZero()
@@ -127,16 +131,20 @@ public class BlockService implements BlockRecorder {
             throw new IllegalStateException("block " + blockId + " is already released");
         }
         // Oracle is committed; Redis is best-effort from here (BlockSyncJob re-applies the release)
-        try {
-            if (redis.clearSubject(before.subjectKey()) == 0) {
-                LOG.warn("block {} released but no Redis node was cleared; block sync will re-apply", blockId);
+        // An already-expired row has nothing of its own in Redis: touching the subject there would wipe the
+        // escalation counters and any block Lua set whose row is not recorded yet.
+        if (before.isActive(now)) {
+            try {
+                if (redis.clearSubject(before.subjectKey()) == 0) {
+                    LOG.warn("block {} released but no Redis node was cleared; block sync will re-apply", blockId);
+                }
+                // the subject may still have other active blocks (e.g. a MANUAL next to a released LONG): put the
+                // strongest one back so releasing one row never un-blocks the others
+                applyStrongestActive(before.dimension(), before.subjectHash(), now, "release of block " + blockId);
+            } catch (RuntimeException e) {
+                LOG.warn("block {} released but Redis update failed; block sync will re-apply: {}", blockId,
+                        e.toString());
             }
-            // the subject may still have other active blocks (e.g. a MANUAL next to a released LONG): put the
-            // strongest one back so releasing one row never un-blocks the others
-            applyStrongestActive(before.dimension(), before.subjectHash(), now, "release of block " + blockId);
-        } catch (RuntimeException e) {
-            LOG.warn("block {} released but Redis update failed; block sync will re-apply: {}", blockId,
-                    e.toString());
         }
         return new BlockRecord(before.blockId(), before.dimension(), before.subjectHash(), before.blockType(),
                 before.causeRule(), before.startedAt(), before.expiresAt(), now, operatorId, reason,

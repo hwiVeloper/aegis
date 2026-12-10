@@ -21,7 +21,14 @@ public final class ClientIpResolver {
         }
     }
 
+    /** The client address in canonical form (R29); an unparsable remote address is returned unchanged. */
     public String resolve(HttpServletRequest req) {
+        String ip = resolveRaw(req);
+        String canonical = IpCanonicalizer.canonicalize(ip);
+        return canonical != null ? canonical : ip;
+    }
+
+    private String resolveRaw(HttpServletRequest req) {
         String remote = req.getRemoteAddr();
         if (trusted.isEmpty() || !isTrusted(remote)) {
             return remote;
@@ -67,7 +74,7 @@ public final class ClientIpResolver {
     }
 
     /** Strictly parses an IP literal; returns null otherwise. Never performs a DNS lookup. */
-    private static byte[] literalBytes(String s) {
+    static byte[] literalBytes(String s) {
         if (s == null || s.isEmpty() || s.length() > 45) {
             return null;
         }

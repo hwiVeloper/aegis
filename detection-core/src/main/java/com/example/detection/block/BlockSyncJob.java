@@ -81,18 +81,27 @@ public class BlockSyncJob {
         }
     }
 
-    /** R25: a node that was down during a release still holds the block; delete it where no block is active. */
+    /**
+     * R25: a node that was down during a release still holds the block; delete it where no block is active. Where
+     * other blocks of the subject are still active, rewrite the strongest of them instead: a restore based on the
+     * earlier snapshot may have put the just-released (stronger) block back.
+     */
     private void reapplyReleases(List<BlockRecord> activeNow) {
-        Set<String> stillBlocked = new HashSet<>();
-        activeNow.forEach(b -> stillBlocked.add(b.subjectKey()));
-        Set<String> cleared = new HashSet<>();
+        Map<String, List<BlockRecord>> activeByKey = new HashMap<>();
+        activeNow.forEach(b -> activeByKey.computeIfAbsent(b.subjectKey(), k -> new java.util.ArrayList<>()).add(b));
+        Set<String> handled = new HashSet<>();
         for (BlockRecord r : repository.findReleasedSince(clock.instant().minusSeconds(longBlockSeconds))) {
             String key = r.subjectKey();
-            if (stillBlocked.contains(key) || !cleared.add(key)) {
+            if (!handled.add(key)) {
                 continue;
             }
             try {
-                redis.clearBlock(key);
+                List<BlockRecord> remaining = activeByKey.get(key);
+                if (remaining == null) {
+                    redis.clearBlock(key);
+                } else {
+                    Blocks.strongest(remaining).ifPresent(b -> Blocks.apply(redis, b, clock, longBlockSeconds));
+                }
             } catch (RuntimeException e) {
                 LOG.warn("block sync: re-applying release of block {} failed: {}", r.blockId(), e.toString());
             }

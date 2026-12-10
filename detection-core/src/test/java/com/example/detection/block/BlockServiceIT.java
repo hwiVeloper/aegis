@@ -586,6 +586,81 @@ class BlockServiceIT {
         assertThat(pttl(a, "det:blk:" + KEY)).isBetween(1L, 700_000L);
     }
 
+    // ------------------------------------------------------------------ fix round 2
+
+    @Test
+    void sync_longReleasedMidSync_whileTempActive_leavesTempLevelAndTtl() {
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        BlockRecord lng = activeOfType(Stage.LONG_BLOCK);
+        java.util.concurrent.atomic.AtomicBoolean fired = new java.util.concurrent.atomic.AtomicBoolean();
+        BlockRepository hooked = new BlockRepository(ds) {
+            @Override
+            public List<BlockRecord> findActive(Instant now) {
+                List<BlockRecord> snapshot = super.findActive(now);
+                if (!fired.getAndSet(true)) {
+                    service.release(lng.blockId(), "released mid-sync", "op2");
+                }
+                return snapshot;
+            }
+        };
+        new BlockSyncJob(hooked, writer, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+                Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
+
+        for (NamedNode n : List.of(a, b)) {
+            assertThat(get(n, "det:blk:" + KEY)).isEqualTo("3");
+            assertThat(pttl(n, "det:blk:" + KEY)).isBetween(1L, 600_000L);
+        }
+    }
+
+    @Test
+    void release_expiredRow_updatesOracleOnly_redisUntouched() {
+        long id = repo.insert(new BlockRecord(0, Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01,
+                Instant.now().minusSeconds(900), Instant.now().minusSeconds(300), null, null, null, "SYSTEM", null,
+                0));
+        for (NamedNode n : List.of(a, b)) {
+            for (String f : List.of("vc", "mvc", "tc", "bh")) {
+                BlockTestSupport.set(n, "det:" + f + ":" + KEY, "2");
+            }
+        }
+        BlockTestSupport.set(a, "det:blk:" + KEY, "3"); // set by Lua, row not recorded yet
+
+        service.release(id, "cleanup", "op");
+
+        assertThat(repo.findById(id).orElseThrow().releasedBy()).isEqualTo("op");
+        for (NamedNode n : List.of(a, b)) {
+            for (String f : List.of("vc", "mvc", "tc", "bh")) {
+                assertThat(get(n, "det:" + f + ":" + KEY)).as("%s on %s", f, n.name()).isEqualTo("2");
+            }
+        }
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("3");
+    }
+
+    @Test
+    void manualBlock_ipIsStoredCanonical_andMatchesEngineKey() throws Exception {
+        BlockRecord r = service.manualBlock(Dimension.IP, "2001:0DB8:0:0:0:0:0:1", Duration.ofHours(1), "r", "op");
+        assertThat(r.subjectHash()).isEqualTo("2001:db8::1");
+        assertThat(jdbc.queryForObject("SELECT SUBJECT_HASH FROM DTC_BLOCK", String.class)).isEqualTo("2001:db8::1");
+        assertThat(service.manualBlock(Dimension.IP, "::ffff:10.0.0.1", null, "r", "op").subjectHash())
+                .isEqualTo("10.0.0.1");
+
+        // what the engine would key for that remote address
+        org.springframework.mock.web.MockHttpServletRequest req = new org.springframework.mock.web.MockHttpServletRequest();
+        req.setRemoteAddr("2001:0db8:0:0:0:0:0:1");
+        com.example.detection.identity.ClientIdentity id = new com.example.detection.identity.DefaultClientIdentityResolver(
+                new com.example.detection.identity.SubjectHasher("s"),
+                new com.example.detection.identity.ClientIpResolver(List.of()),
+                new DetectionProperties.Identity()).resolve(req);
+        String engineKey = id.subjectKey(Dimension.IP).orElseThrow();
+
+        DetectionScriptRunner runner = new DetectionScriptRunner(new ObjectMapper(), "det:", EXECUTOR);
+        EscalationPolicy policy = EscalationPolicy.from(new DetectionProperties.Escalation());
+        SubjectResult s = runner.run(a, System.currentTimeMillis(),
+                List.of(new SubjectCheck(engineKey, Dimension.IP, Stage.TEMP_BLOCK, List.of())), policy)
+                .get(5, TimeUnit.SECONDS).subjects().get(0);
+        assertThat(s.blockedStage()).isEqualTo(Stage.MANUAL_BLOCK);
+    }
+
     private static final class NoopAlert implements DetectionAlertNotifier {
         @Override
         public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
