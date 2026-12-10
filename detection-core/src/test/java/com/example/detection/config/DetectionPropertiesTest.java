@@ -111,4 +111,19 @@ class DetectionPropertiesTest {
             assertThat(p.headerExemptPaths()).isEmpty();
         });
     }
+
+    @Test
+    void adminBasePath_invalidValuesFailStartup_whenAdminEnabled() {
+        for (String bad : new String[] {"/", "internal", "/x/", "//x", ""}) {
+            runner().withPropertyValues("detection.hmac-secret=s", "detection.admin.base-path=" + bad).run(ctx -> {
+                assertThat(ctx).as("base-path '" + bad + "'").hasFailed();
+                assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
+                        .contains("detection.admin.base-path");
+            });
+        }
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.admin.base-path=/ops/detection")
+                .run(ctx -> assertThat(ctx).hasNotFailed());
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.admin.enabled=false",
+                "detection.admin.base-path=/").run(ctx -> assertThat(ctx).hasNotFailed());
+    }
 }

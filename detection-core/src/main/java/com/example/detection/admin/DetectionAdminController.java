@@ -37,6 +37,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -53,6 +54,9 @@ public class DetectionAdminController {
     static final String ATTR_AUDITED = "detection.adminAudited";
     static final int MAX_PAGE_SIZE = 200;
     static final int MAX_CI_BYTES = 4096;
+    static final String CI_HEADER = "X-Encrypted-Ci";
+    static final long MAX_EVENT_OFFSET = 10_000;
+    static final Duration MAX_EVENT_WINDOW = Duration.ofDays(31);
     private static final long MAX_DURATION_MINUTES = BlockService.MAX_MANUAL_DURATION.toMinutes();
     private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
 
@@ -85,15 +89,26 @@ public class DetectionAdminController {
     public PageResponse<DetectionEvent> events(HttpServletRequest req,
             @RequestParam(name = "from", required = false) Instant from, @RequestParam(name = "to", required = false) Instant to,
             @RequestParam(name = "ruleId", required = false) RuleId ruleId, @RequestParam(name = "dimension", required = false) Dimension dimension,
-            @RequestParam(name = "subjectHash", required = false) String subjectHash, @RequestParam(name = "encryptedCi", required = false) String encryptedCi,
+            @RequestParam(name = "subjectHash", required = false) String subjectHash, @RequestParam(name = "encryptedCi", required = false) String ciInUrl,
+            @RequestHeader(name = CI_HEADER, required = false) String encryptedCi,
             @RequestParam(name = "action", required = false) Action action, @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "50") int size) {
         String summary = summary("from", from, "to", to, "ruleId", ruleId, "dimension", dimension, "subjectHash",
-                safeSubject(subjectHash), "encryptedCi", encryptedCi == null ? null : "***", "action", action, "page",
+                safeSubject(subjectHash), "encryptedCi", encryptedCi == null && ciInUrl == null ? null : "***", "action", action, "page",
                 page, "size", size);
         return audited(req, "EVENT_SEARCH", "/events", summary, ctx -> {
             EvidenceJdbcRepository repo = require(events, "event search");
+            rejectCiInUrl(ciInUrl);
             checkPaging(page, size);
+            if ((long) page * size > MAX_EVENT_OFFSET) {
+                throw new IllegalArgumentException("page * size must not exceed " + MAX_EVENT_OFFSET
+                        + "; narrow the filter instead of paging deeper");
+            }
+            Instant effectiveTo = to != null ? to : Instant.now();
+            if (from != null && Duration.between(from, effectiveTo).compareTo(MAX_EVENT_WINDOW) > 0) {
+                throw new IllegalArgumentException("the time window must not exceed " + MAX_EVENT_WINDOW.toDays()
+                        + " days");
+            }
             String subject = searchSubject(dimension, subjectHash, encryptedCi);
             return repo.search(new EventSearch(from, to, ruleId, dimension, subject, action, page, size));
         });
@@ -104,12 +119,14 @@ public class DetectionAdminController {
     @GetMapping("/blocks")
     public PageResponse<BlockRecord> blocks(HttpServletRequest req,
             @RequestParam(name = "activeOnly", required = false) Boolean activeOnly, @RequestParam(name = "dimension", required = false) Dimension dimension,
-            @RequestParam(name = "subjectHash", required = false) String subjectHash, @RequestParam(name = "encryptedCi", required = false) String encryptedCi,
+            @RequestParam(name = "subjectHash", required = false) String subjectHash, @RequestParam(name = "encryptedCi", required = false) String ciInUrl,
+            @RequestHeader(name = CI_HEADER, required = false) String encryptedCi,
             @RequestParam(name = "page", defaultValue = "0") int page, @RequestParam(name = "size", defaultValue = "50") int size) {
         String summary = summary("activeOnly", activeOnly, "dimension", dimension, "subjectHash",
-                safeSubject(subjectHash), "encryptedCi", encryptedCi == null ? null : "***", "page", page, "size", size);
+                safeSubject(subjectHash), "encryptedCi", encryptedCi == null && ciInUrl == null ? null : "***", "page", page, "size", size);
         return audited(req, "BLOCK_SEARCH", "/blocks", summary, ctx -> {
             BlockRepository repo = require(blockRepo, "block search");
+            rejectCiInUrl(ciInUrl);
             checkPaging(page, size);
             String subject = searchSubject(dimension, subjectHash, encryptedCi);
             return repo.search(new BlockSearch(dimension, subject, activeOnly, null, null, page, size));
@@ -225,6 +242,14 @@ public class DetectionAdminController {
             throw AdminException.unavailable(feature);
         }
         return bean;
+    }
+
+    /** R31: URLs end up in access logs, so the ciphertext is only accepted in a header (or the POST body). */
+    private static void rejectCiInUrl(String ciInUrl) {
+        if (ciInUrl != null) {
+            throw new IllegalArgumentException("encryptedCi must be sent in the " + CI_HEADER
+                    + " header, never in the URL");
+        }
     }
 
     private static void checkPaging(int page, int size) {

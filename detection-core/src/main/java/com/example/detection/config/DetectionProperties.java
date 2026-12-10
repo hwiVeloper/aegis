@@ -56,6 +56,7 @@ public class DetectionProperties implements InitializingBean {
      */
     @Override
     public void afterPropertiesSet() {
+        validateAdminBasePath();
         if (rulesMerged) {
             return;
         }
@@ -66,6 +67,34 @@ public class DetectionProperties implements InitializingBean {
         });
         this.rules = merged;
         this.rulesMerged = true;
+    }
+
+    /**
+     * Fail fast on a misconfigured enabled admin API (R32): the path must start with "/", must not be "/" itself and
+     * must already be in normalised form, because the filter, the controller mapping and the detection skip all
+     * compare the same literal.
+     */
+    private void validateAdminBasePath() {
+        if (!admin.isEnabled()) {
+            return;
+        }
+        String p = admin.getBasePath();
+        String problem = null;
+        if (p == null || p.isBlank()) {
+            problem = "must not be blank";
+        } else if (!p.equals(p.trim())) {
+            problem = "must not have leading or trailing whitespace";
+        } else if (!p.startsWith("/")) {
+            problem = "must start with '/'";
+        } else if (p.equals("/")) {
+            problem = "must not be '/' (it would cover the whole application)";
+        } else if (p.endsWith("/") || p.contains("//")) {
+            problem = "must not end with '/' or contain '//'";
+        }
+        if (problem != null) {
+            throw new IllegalStateException("detection.admin.base-path '" + p + "' " + problem
+                    + " (or set detection.admin.enabled=false)");
+        }
     }
 
     private static RuleParams params(List<String> paths, String idVariable, Integer seq, Integer samples,

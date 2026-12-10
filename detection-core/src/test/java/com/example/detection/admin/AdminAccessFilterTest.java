@@ -13,6 +13,7 @@ import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+@org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
 class AdminAccessFilterTest {
 
     private final AdminAuditRepository audit = mock(AdminAuditRepository.class);
@@ -51,6 +52,15 @@ class AdminAccessFilterTest {
         assertThat(run(f, "/admin", "bad", "1.1.1.1").getStatus()).isEqualTo(401);
         assertThat(run(f, "/admin/x", "bad", "1.1.1.1").getStatus()).isEqualTo(401);
         verify(audit, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void shortKey_warnsAtStartup_longKeyDoesNot(org.springframework.boot.test.system.CapturedOutput out) {
+        new AdminAccessFilter("/admin", "x".repeat(31), List.of(), ips, audit);
+        assertThat(out.getAll()).contains("shorter than 32");
+        String before = out.getAll();
+        new AdminAccessFilter("/admin", "x".repeat(32), List.of(), ips, audit);
+        assertThat(out.getAll().length()).isEqualTo(before.length());
     }
 
     @Test

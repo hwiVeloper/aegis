@@ -7,6 +7,8 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -25,6 +27,7 @@ import org.springframework.web.util.UrlPathHelper;
  * an exception message. Failures that happen before the controller method runs (argument binding, body parsing) are
  * audited here, so every outcome ends up in the audit trail exactly once.
  */
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = DetectionAdminController.class)
 public class AdminExceptionHandler {
 

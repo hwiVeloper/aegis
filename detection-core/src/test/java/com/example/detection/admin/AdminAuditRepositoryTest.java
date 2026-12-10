@@ -97,6 +97,19 @@ class AdminAuditRepositoryTest {
         assertThat(op).doesNotContain("\r").doesNotContain("\n");
     }
 
+    @Test
+    void auditRowSurvivesRollbackOfSurroundingTransaction() {
+        AdminAuditRepository repo = new AdminAuditRepository(DbTestSupport.dataSource(), alert, Clock.systemUTC());
+        var outer = new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(DbTestSupport.dataSource()));
+        outer.executeWithoutResult(st -> {
+            jdbc.update("DELETE FROM DTC_RULE_HIST");
+            repo.record("op", "RULE_LIST", "/rules", null, "OK", "1.1.1.1");
+            st.setRollbackOnly();
+        });
+        assertThat(count()).isEqualTo(1);
+    }
+
     private long count() {
         return jdbc.queryForObject("SELECT COUNT(*) FROM DTC_ADMIN_AUDIT", Long.class);
     }

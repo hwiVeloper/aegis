@@ -28,6 +28,7 @@ public class AdminAccessFilter extends OncePerRequestFilter {
     static final String HEADER_KEY = "X-Admin-Api-Key";
     static final String HEADER_OPERATOR = "X-Operator-Id";
     static final int MAX_OPERATOR_BYTES = 64;
+    static final int MIN_KEY_LENGTH = 32;
 
     private static final Logger LOG = LoggerFactory.getLogger(AdminAccessFilter.class);
     private static final UrlPathHelper PATHS = new UrlPathHelper();
@@ -46,6 +47,9 @@ public class AdminAccessFilter extends OncePerRequestFilter {
         this.apiKey = apiKey == null || apiKey.isBlank() ? null : apiKey.getBytes(StandardCharsets.UTF_8);
         this.ipResolver = ipResolver;
         this.audit = audit;
+        if (apiKey != null && !apiKey.isBlank() && apiKey.length() < MIN_KEY_LENGTH) {
+            LOG.warn("detection.admin.api-key is shorter than {} characters; use a long random key", MIN_KEY_LENGTH);
+        }
         List<String> entries = allowedIps == null ? List.of()
                 : allowedIps.stream().filter(s -> s != null && !s.isBlank()).toList();
         Predicate<String> matcher = null;
@@ -87,6 +91,11 @@ public class AdminAccessFilter extends OncePerRequestFilter {
         String path = PATHS.getPathWithinApplication(req);
         String operatorHeader = req.getHeader(HEADER_OPERATOR);
 
+        // address first: a client outside the allow-list learns nothing about the key
+        if (denyAllIps || (ipAllowed != null && !ipAllowed.test(clientIp))) {
+            deny(res, path, operatorHeader, clientIp, 403, "FORBIDDEN", "client address is not allowed");
+            return;
+        }
         if (apiKey == null) {
             deny(res, path, operatorHeader, clientIp, 401, "ADMIN_KEY_NOT_CONFIGURED",
                     "admin API key is not configured");
@@ -95,10 +104,6 @@ public class AdminAccessFilter extends OncePerRequestFilter {
         String supplied = req.getHeader(HEADER_KEY);
         if (supplied == null || !MessageDigest.isEqual(supplied.getBytes(StandardCharsets.UTF_8), apiKey)) {
             deny(res, path, operatorHeader, clientIp, 401, "UNAUTHORIZED", "missing or invalid API key");
-            return;
-        }
-        if (denyAllIps || (ipAllowed != null && !ipAllowed.test(clientIp))) {
-            deny(res, path, operatorHeader, clientIp, 403, "FORBIDDEN", "client address is not allowed");
             return;
         }
         String operator = operatorHeader == null ? "" : operatorHeader.trim();

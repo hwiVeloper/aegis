@@ -167,7 +167,7 @@ class DetectionAdminControllerIT {
     void searchEvents_byEncryptedCi_matchesHash() throws Exception {
         events.insertBatch(List.of(event(hasher.hash(CI), Dimension.USER), event(hasher.hash("other"), Dimension.USER),
                 event("10.0.0.1", Dimension.IP)));
-        MvcResult r = mvc.perform(get("/events?encryptedCi=" + CI)).andExpect(status().isOk())
+        MvcResult r = mvc.perform(get("/events").header("X-Encrypted-Ci", CI)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].subjectHash").value(hasher.hash(CI))).andReturn();
         assertThat(r.getResponse().getContentAsString()).doesNotContain(CI).doesNotContain("encryptedCi");
@@ -199,7 +199,7 @@ class DetectionAdminControllerIT {
         assertThat(created.getResponse().getContentAsString()).doesNotContain(CI);
         long id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", Long.class);
         mvc.perform(get("/blocks?activeOnly=true")).andExpect(jsonPath("$.total").value(1));
-        mvc.perform(get("/blocks?encryptedCi=" + CI)).andExpect(jsonPath("$.total").value(1));
+        mvc.perform(get("/blocks").header("X-Encrypted-Ci", CI)).andExpect(jsonPath("$.total").value(1));
         mvc.perform(post("/blocks/" + id + "/release", "{\"reason\":\"false positive\"}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.releasedBy").value("op-kim"));
         mvc.perform(get("/blocks?activeOnly=true")).andExpect(jsonPath("$.total").value(0));
@@ -334,11 +334,11 @@ class DetectionAdminControllerIT {
     @Test
     void everyCallAudited_ciMasked() throws Exception {
         int calls = 0;
-        mvc.perform(get("/events?encryptedCi=" + CI));
+        mvc.perform(get("/events").header("X-Encrypted-Ci", CI));
         calls++;
         mvc.perform(post("/blocks", "{\"dimension\":\"USER\",\"encryptedCi\":\"" + CI + "\",\"reason\":\"r\"}"));
         calls++;
-        mvc.perform(get("/blocks?encryptedCi=" + CI + "&activeOnly=true"));
+        mvc.perform(get("/blocks?activeOnly=true").header("X-Encrypted-Ci", CI));
         calls++;
         long id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", Long.class);
         mvc.perform(post("/blocks/" + id + "/release", "{\"reason\":\"done\"}"));
@@ -374,5 +374,51 @@ class DetectionAdminControllerIT {
         assertThat(auditDump(jdbc)).doesNotContain(CI).doesNotContain("ENCCI");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK WHERE CREATE_REASON LIKE '%ENCCI%'",
                 Long.class)).isZero();
+    }
+
+    // ---- R31 / R32 ------------------------------------------------------------------------------------------
+
+    @Test
+    void encryptedCiInQueryString_400_neverEchoedOrAudited_headerWorks() throws Exception {
+        for (String url : new String[] {"/events?encryptedCi=" + CI, "/blocks?encryptedCi=" + CI}) {
+            MvcResult r = mvc.perform(get(url)).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST")).andReturn();
+            assertThat(r.getResponse().getContentAsString()).doesNotContain(CI);
+        }
+        List<Map<String, Object>> rows = auditRows(jdbc);
+        assertThat(rows).hasSize(2);
+        assertThat(rows).allSatisfy(m -> {
+            assertThat(m.get("RESULT")).isEqualTo("INVALID");
+            assertThat(m.get("PARAMS_SUMMARY").toString()).contains("encryptedCi=***");
+        });
+        assertThat(auditDump(jdbc)).doesNotContain(CI);
+        events.insertBatch(List.of(event(hasher.hash(CI), Dimension.USER)));
+        mvc.perform(get("/events").header("X-Encrypted-Ci", CI)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1));
+    }
+
+    @Test
+    void ipNotAllowed_403_evenWithWrongOrMissingKey() throws Exception {
+        for (String key : new String[] {"wrong", KEY}) {
+            mvc.perform(raw(BASE + "/rules").header("X-Admin-Api-Key", key).header("X-Operator-Id", "op").with(r -> {
+                r.setRemoteAddr("172.16.0.77");
+                return r;
+            })).andExpect(status().isForbidden());
+        }
+        mvc.perform(raw(BASE + "/rules").with(r -> {
+            r.setRemoteAddr("172.16.0.77");
+            return r;
+        })).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void eventSearchCaps_windowAndOffset() throws Exception {
+        Instant to = Instant.now();
+        mvc.perform(get("/events?from=" + to.minus(32, ChronoUnit.DAYS) + "&to=" + to))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/events?from=" + to.minus(32, ChronoUnit.DAYS))).andExpect(status().isBadRequest());
+        mvc.perform(get("/events?from=" + to.minus(31, ChronoUnit.DAYS) + "&to=" + to)).andExpect(status().isOk());
+        mvc.perform(get("/events?page=51&size=200")).andExpect(status().isBadRequest());
+        mvc.perform(get("/events?page=50&size=200")).andExpect(status().isOk());
     }
 }
