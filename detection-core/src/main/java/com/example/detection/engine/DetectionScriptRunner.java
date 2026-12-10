@@ -25,7 +25,9 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.data.redis.connection.RedisConnection;
@@ -39,6 +41,7 @@ public class DetectionScriptRunner {
 
     public static final String SCRIPT_LOCATION = "detection/evaluate.lua";
     public static final int DEFAULT_POOL_SIZE = 8;
+    public static final int DEFAULT_QUEUE_CAPACITY = 1000;
 
     private static final byte[][] NO_KEYS = new byte[0][];
 
@@ -62,13 +65,19 @@ public class DetectionScriptRunner {
     }
 
     public static ExecutorService newDaemonExecutor(int threads) {
+        return newDaemonExecutor(threads, DEFAULT_QUEUE_CAPACITY);
+    }
+
+    /** Bounded queue + AbortPolicy: saturation rejects, which {@link #run} turns into a failed future (fail-open). */
+    public static ExecutorService newDaemonExecutor(int threads, int queueCapacity) {
         AtomicInteger seq = new AtomicInteger();
         ThreadFactory tf = r -> {
             Thread t = new Thread(r, "detection-redis-" + seq.incrementAndGet());
             t.setDaemon(true);
             return t;
         };
-        return Executors.newFixedThreadPool(threads, tf);
+        return new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>(queueCapacity), tf, new ThreadPoolExecutor.AbortPolicy());
     }
 
     public String scriptSha() {
