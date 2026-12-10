@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.core.Ordered;
 import org.springframework.validation.annotation.Validated;
 
 @Validated
@@ -31,6 +32,7 @@ public class DetectionProperties implements InitializingBean {
     private Evidence evidence = new Evidence();
     private Schedule schedule = new Schedule();
     private Admin admin = new Admin();
+    private Web web = new Web();
 
     private static Map<RuleId, RuleSeed> defaultRules() {
         Map<RuleId, RuleSeed> m = new EnumMap<>(RuleId.class);
@@ -93,6 +95,8 @@ public class DetectionProperties implements InitializingBean {
     public void setEvidence(Evidence evidence) { this.evidence = evidence; }
     public Schedule getSchedule() { return schedule; }
     public void setSchedule(Schedule schedule) { this.schedule = schedule; }
+    public Web getWeb() { return web; }
+    public void setWeb(Web web) { this.web = web; }
     public Admin getAdmin() { return admin; }
     public void setAdmin(Admin admin) { this.admin = admin; }
 
@@ -256,6 +260,16 @@ public class DetectionProperties implements InitializingBean {
         public void setRuleRefreshMs(long v) { this.ruleRefreshMs = v; }
         public long getBlockSyncMs() { return blockSyncMs; }
         public void setBlockSyncMs(long v) { this.blockSyncMs = v; }
+    }
+
+    public static class Web {
+        private int filterOrder = Ordered.HIGHEST_PRECEDENCE + 10;
+        private int interceptorOrder = Ordered.LOWEST_PRECEDENCE - 100;
+
+        public int getFilterOrder() { return filterOrder; }
+        public void setFilterOrder(int v) { this.filterOrder = v; }
+        public int getInterceptorOrder() { return interceptorOrder; }
+        public void setInterceptorOrder(int v) { this.interceptorOrder = v; }
     }
 
     public static class Admin {
