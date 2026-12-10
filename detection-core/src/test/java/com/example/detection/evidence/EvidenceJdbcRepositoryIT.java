@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.example.detection.support.DbTestSupport;
 import java.util.List;
 import java.util.Map;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -85,5 +86,13 @@ class EvidenceJdbcRepositoryIT {
         assertThat(repo.insertIgnoringDuplicates(List.of(e))).isEqualTo(1);
         assertThat(repo.insertIgnoringDuplicates(List.of(e, event("e-new")))).isEqualTo(1);
         assertThat(repo.countAll()).isEqualTo(2);
+    }
+
+    @Test
+    void autoCommitFalsePool_evidencePersists() {
+        EvidenceJdbcRepository strict = new EvidenceJdbcRepository(DbTestSupport.strictPool(DbTestSupport.dataSource()));
+        strict.insertBatch(List.of(event("s1"), event("s2")));
+        assertThat(strict.insertIgnoringDuplicates(List.of(event("s2"), event("s3")))).isEqualTo(1);
+        assertThat(repo.countAll()).isEqualTo(3);
     }
 }

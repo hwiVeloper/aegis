@@ -37,4 +37,18 @@ class EvidenceFallbackLogTest {
         Files.writeString(file, "{broken\n", java.nio.file.StandardOpenOption.APPEND);
         assertThat(log.readAll()).hasSize(1);
     }
+
+    @Test
+    void write_withInterruptFlagSet_stillWritesAndKeepsFlag() throws Exception {
+        Path file = dir.resolve("i.log");
+        EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
+        Thread.currentThread().interrupt();
+        try {
+            log.write(List.of(event("a")));
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        assertThat(log.readAll()).hasSize(1);
+    }
 }

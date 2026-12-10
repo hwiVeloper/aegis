@@ -44,6 +44,8 @@ public class EvidenceFallbackLog {
         if (events.isEmpty()) {
             return;
         }
+        // Files.writeString is interruptible and fails on an interrupted thread: park the flag while writing
+        boolean interrupted = Thread.interrupted();
         try {
             StringBuilder sb = new StringBuilder();
             for (DetectionEvent e : events) {
@@ -57,6 +59,10 @@ public class EvidenceFallbackLog {
                     StandardOpenOption.WRITE);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

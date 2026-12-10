@@ -7,7 +7,6 @@ import com.example.detection.evidence.EvidenceReimporter;
 import com.example.detection.ops.DetectionAlertNotifier;
 import java.nio.file.Path;
 import javax.sql.DataSource;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -16,8 +15,6 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * Database-backed evidence. Runs before the log-only fallbacks (R15) so the real sink always wins when a
@@ -32,10 +29,8 @@ public class DetectionEvidenceAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    EvidenceJdbcRepository detectionEvidenceRepository(DataSource dataSource,
-            ObjectProvider<PlatformTransactionManager> txManager, DetectionProperties props) {
-        PlatformTransactionManager tm = txManager.getIfUnique(() -> new DataSourceTransactionManager(dataSource));
-        return new EvidenceJdbcRepository(dataSource, tm, props.getEvidence().getQueryTimeoutSeconds());
+    EvidenceJdbcRepository detectionEvidenceRepository(DataSource dataSource, DetectionProperties props) {
+        return new EvidenceJdbcRepository(dataSource, props.getEvidence().getQueryTimeoutSeconds());
     }
 
     @Bean

@@ -66,4 +66,35 @@ class DetectionEvidenceAutoConfigurationTest {
                     assertThat(log.file().toString().replace('\\', '/')).isEqualTo("logs/detection-evidence-jeus_1.log");
                 });
     }
+
+    @Configuration(proxyBeanMethods = false)
+    static class StrictDs {
+        @Bean
+        DataSource dataSource() {
+            return DbTestSupport.strictPool(DbTestSupport.dataSource());
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class ForeignTx {
+        @Bean
+        org.springframework.transaction.PlatformTransactionManager foreignTm() {
+            return new org.springframework.jdbc.datasource.DataSourceTransactionManager(
+                    new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                            "jdbc:h2:mem:foreign;DB_CLOSE_DELAY=-1", "sa", ""));
+        }
+    }
+
+    @Test
+    void foreignTransactionManager_doesNotAffectEvidenceCommit() {
+        DbTestSupport.truncateAll();
+        runner().withUserConfiguration(StrictDs.class, ForeignTx.class).run(ctx -> {
+            var repo = ctx.getBean(com.example.detection.evidence.EvidenceJdbcRepository.class);
+            repo.insertBatch(java.util.List.of(new com.example.detection.evidence.DetectionEvent("fx",
+                    java.time.Instant.now(), null, null, null, null, null, null, null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null)));
+            assertThat(new org.springframework.jdbc.core.JdbcTemplate(DbTestSupport.dataSource())
+                    .queryForObject("SELECT COUNT(*) FROM DTC_EVENT", Long.class)).isEqualTo(1L);
+        });
+    }
 }

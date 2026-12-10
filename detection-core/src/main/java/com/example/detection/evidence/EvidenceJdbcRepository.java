@@ -13,7 +13,6 @@ import javax.sql.DataSource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -32,15 +31,17 @@ public class EvidenceJdbcRepository {
     private final TransactionTemplate tx;
 
     public EvidenceJdbcRepository(DataSource dataSource) {
-        this(dataSource, new DataSourceTransactionManager(dataSource), 10);
+        this(dataSource, 10);
     }
 
-    /** Writes run in explicit transactions so a pool with auto-commit=false cannot discard evidence (R17). */
-    public EvidenceJdbcRepository(DataSource dataSource, PlatformTransactionManager txManager,
-            int queryTimeoutSeconds) {
+    /**
+     * Writes run in explicit transactions so a pool with auto-commit=false cannot discard evidence (R17). The
+     * transaction manager is private and bound to exactly this DataSource, never a host-provided one.
+     */
+    public EvidenceJdbcRepository(DataSource dataSource, int queryTimeoutSeconds) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(queryTimeoutSeconds);
-        this.tx = new TransactionTemplate(txManager);
+        this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
     /** All-or-nothing from the caller's view: any exception means the caller must treat the whole batch as unsaved. */

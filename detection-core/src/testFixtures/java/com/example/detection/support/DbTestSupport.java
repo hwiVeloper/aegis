@@ -45,4 +45,27 @@ public final class DbTestSupport {
             throw new IllegalStateException("truncate failed", e);
         }
     }
+
+    /** Hands out auto-commit=false connections that roll back uncommitted work on close (strict pool). */
+    public static DataSource strictPool(DataSource target) {
+        return new org.springframework.jdbc.datasource.DelegatingDataSource(target) {
+            @Override
+            public java.sql.Connection getConnection() throws java.sql.SQLException {
+                java.sql.Connection real = super.getConnection();
+                real.setAutoCommit(false);
+                return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                        getClass().getClassLoader(), new Class<?>[] {java.sql.Connection.class}, (p, m, a) -> {
+                            try {
+                                if (m.getName().equals("close")) {
+                                    real.rollback();
+                                    real.setAutoCommit(true);
+                                }
+                                return m.invoke(real, a);
+                            } catch (java.lang.reflect.InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+            }
+        };
+    }
 }
