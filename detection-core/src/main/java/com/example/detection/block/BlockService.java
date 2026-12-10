@@ -27,7 +27,7 @@ public class BlockService implements BlockRecorder {
     static final int MAX_REASON_BYTES = 512;
     static final String SYSTEM = "SYSTEM";
     static final Duration DUPLICATE_WINDOW = Duration.ofSeconds(5);
-    static final Duration MAX_MANUAL_DURATION = Duration.ofDays(3650);
+    public static final Duration MAX_MANUAL_DURATION = Duration.ofDays(3650);
     private static final java.util.regex.Pattern HEX64 = java.util.regex.Pattern.compile("[0-9a-f]{64}");
 
     private final BlockRepository repository;

@@ -1,6 +1,16 @@
 package com.example.detection.evidence;
 
+import com.example.detection.core.Action;
+import com.example.detection.core.Dimension;
+import com.example.detection.core.PageResponse;
+import com.example.detection.core.RuleId;
+import com.example.detection.core.RuleMode;
+import com.example.detection.core.Stage;
 import java.nio.charset.StandardCharsets;
+import java.sql.ResultSet;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -29,6 +39,7 @@ public class EvidenceJdbcRepository {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
+    private final Clock clock;
 
     public EvidenceJdbcRepository(DataSource dataSource) {
         this(dataSource, 10);
@@ -39,6 +50,11 @@ public class EvidenceJdbcRepository {
      * transaction manager is private and bound to exactly this DataSource, never a host-provided one.
      */
     public EvidenceJdbcRepository(DataSource dataSource, int queryTimeoutSeconds) {
+        this(dataSource, queryTimeoutSeconds, Clock.systemUTC());
+    }
+
+    public EvidenceJdbcRepository(DataSource dataSource, int queryTimeoutSeconds, Clock clock) {
+        this.clock = clock;
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(queryTimeoutSeconds);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -79,6 +95,102 @@ public class EvidenceJdbcRepository {
             Timestamp ts = rs.getTimestamp(1, utc());
             return ts == null ? null : ts.toInstant();
         }, eventId);
+    }
+
+    /** Filter for {@link #search}; every field except page/size is optional. {@code page} is zero-based. */
+    public record EventSearch(Instant from, Instant to, RuleId ruleId, Dimension dimension, String subjectHash,
+            Action action, int page, int size) {
+    }
+
+    public static final int MAX_PAGE_SIZE = 200;
+    static final Duration DEFAULT_WINDOW = Duration.ofHours(24);
+
+    /**
+     * Newest first. Without {@code from} the window starts 24 hours before {@code to} (or before now); {@code from}
+     * is inclusive, {@code to} exclusive. {@code size} above {@value #MAX_PAGE_SIZE} is clamped.
+     *
+     * @throws IllegalArgumentException for a negative page, a size below 1 or {@code from} not before {@code to}
+     */
+    public PageResponse<DetectionEvent> search(EventSearch q) {
+        if (q.page() < 0 || q.size() < 1) {
+            throw new IllegalArgumentException("page must be >= 0 and size >= 1");
+        }
+        int size = Math.min(q.size(), MAX_PAGE_SIZE);
+        Instant to = q.to();
+        Instant from = q.from() != null ? q.from() : (to != null ? to : clock.instant()).minus(DEFAULT_WINDOW);
+        if (to != null && !from.isBefore(to)) {
+            throw new IllegalArgumentException("from must be before to");
+        }
+        StringBuilder where = new StringBuilder(" WHERE OCCURRED_AT >= ?");
+        List<Object> args = new ArrayList<>();
+        args.add(Timestamp.from(from));
+        if (to != null) {
+            where.append(" AND OCCURRED_AT < ?");
+            args.add(Timestamp.from(to));
+        }
+        if (q.ruleId() != null) {
+            where.append(" AND RULE_ID = ?");
+            args.add(q.ruleId().name());
+        }
+        if (q.dimension() != null) {
+            where.append(" AND DIMENSION = ?");
+            args.add(q.dimension().name());
+        }
+        if (q.subjectHash() != null && !q.subjectHash().isBlank()) {
+            where.append(" AND SUBJECT_HASH = ?");
+            args.add(q.subjectHash());
+        }
+        if (q.action() != null) {
+            where.append(" AND ACTION = ?");
+            args.add(q.action().name());
+        }
+        Long total = jdbc.query("SELECT COUNT(*) FROM DTC_EVENT" + where, ps -> bindAll(ps, args),
+                rs -> rs.next() ? rs.getLong(1) : 0L);
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add((long) q.page() * size);
+        pageArgs.add(size);
+        List<DetectionEvent> items = jdbc.query("SELECT " + SELECT_COLUMNS + " FROM DTC_EVENT" + where
+                + " ORDER BY OCCURRED_AT DESC, EVENT_ID OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+                ps -> bindAll(ps, pageArgs), (rs, i) -> map(rs));
+        return new PageResponse<>(items, q.page(), size, total == null ? 0 : total);
+    }
+
+    private static final String SELECT_COLUMNS = "EVENT_ID, OCCURRED_AT, SERVER_ID, DIMENSION, SUBJECT_HASH, "
+            + "CLIENT_IP, DEVICE_HASH, APP_VERSION, OS, OS_VERSION, USER_AGENT, HTTP_METHOD, REQUEST_PATH, RULE_ID, "
+            + "RULE_MODE, OBSERVED, THRESHOLD, PREV_STAGE, NEW_STAGE, ACTION, WOULD_BE_ACTION, TRACE_ID, DETAIL";
+
+    private static void bindAll(PreparedStatement ps, List<Object> args) throws SQLException {
+        Calendar utc = utc();
+        for (int i = 0; i < args.size(); i++) {
+            Object a = args.get(i);
+            if (a instanceof Timestamp t) {
+                ps.setTimestamp(i + 1, t, utc);
+            } else {
+                ps.setObject(i + 1, a);
+            }
+        }
+    }
+
+    private static DetectionEvent map(ResultSet rs) throws SQLException {
+        return new DetectionEvent(rs.getString("EVENT_ID"), rs.getTimestamp("OCCURRED_AT", utc()).toInstant(),
+                rs.getString("SERVER_ID"), enumOf(Dimension.class, rs.getString("DIMENSION")),
+                rs.getString("SUBJECT_HASH"), rs.getString("CLIENT_IP"), rs.getString("DEVICE_HASH"),
+                rs.getString("APP_VERSION"), rs.getString("OS"), rs.getString("OS_VERSION"),
+                rs.getString("USER_AGENT"), rs.getString("HTTP_METHOD"), rs.getString("REQUEST_PATH"),
+                enumOf(RuleId.class, rs.getString("RULE_ID")), enumOf(RuleMode.class, rs.getString("RULE_MODE")),
+                dbl(rs, "OBSERVED"), dbl(rs, "THRESHOLD"), enumOf(Stage.class, rs.getString("PREV_STAGE")),
+                enumOf(Stage.class, rs.getString("NEW_STAGE")), enumOf(Action.class, rs.getString("ACTION")),
+                enumOf(Action.class, rs.getString("WOULD_BE_ACTION")), rs.getString("TRACE_ID"),
+                rs.getString("DETAIL"));
+    }
+
+    private static Double dbl(ResultSet rs, String col) throws SQLException {
+        double v = rs.getDouble(col);
+        return rs.wasNull() ? null : v;
+    }
+
+    private static <E extends Enum<E>> E enumOf(Class<E> type, String v) {
+        return v == null ? null : Enum.valueOf(type, v);
     }
 
     private static Calendar utc() {

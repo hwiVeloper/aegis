@@ -1,0 +1,127 @@
+package com.example.detection.admin;
+
+import com.example.detection.identity.ClientIpResolver;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.List;
+import java.util.function.Predicate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
+
+/**
+ * Gate of the admin API (only the base-path subtree is handled): API key (constant-time), then client address
+ * allow-list, then operator id. Fails closed: with no key configured every request is refused. Refusals are audited
+ * (throttled) as {@code ACCESS_DENIED}. On success the operator id and canonical client IP are stored as request
+ * attributes for the controller.
+ */
+public class AdminAccessFilter extends OncePerRequestFilter {
+
+    public static final String ATTR_OPERATOR = "detection.operatorId";
+    public static final String ATTR_CLIENT_IP = "detection.adminClientIp";
+    static final String HEADER_KEY = "X-Admin-Api-Key";
+    static final String HEADER_OPERATOR = "X-Operator-Id";
+    static final int MAX_OPERATOR_BYTES = 64;
+
+    private static final Logger LOG = LoggerFactory.getLogger(AdminAccessFilter.class);
+    private static final UrlPathHelper PATHS = new UrlPathHelper();
+
+    private final String basePath;
+    private final byte[] apiKey;
+    private final Predicate<String> ipAllowed;
+    private final boolean denyAllIps;
+    private final ClientIpResolver ipResolver;
+    private final AdminAuditRepository audit;
+
+    /** @param allowedIps single IPs and CIDRs; empty = any address (the key is still required) */
+    public AdminAccessFilter(String basePath, String apiKey, List<String> allowedIps, ClientIpResolver ipResolver,
+            AdminAuditRepository audit) {
+        this.basePath = normalize(basePath);
+        this.apiKey = apiKey == null || apiKey.isBlank() ? null : apiKey.getBytes(StandardCharsets.UTF_8);
+        this.ipResolver = ipResolver;
+        this.audit = audit;
+        List<String> entries = allowedIps == null ? List.of()
+                : allowedIps.stream().filter(s -> s != null && !s.isBlank()).toList();
+        Predicate<String> matcher = null;
+        boolean deny = false;
+        if (!entries.isEmpty()) {
+            try {
+                matcher = ClientIpResolver.matcher(entries);
+            } catch (IllegalArgumentException e) {
+                // dropping the bad entry could widen access (or empty the list = allow all): refuse everything
+                LOG.error("detection.admin.allowed-ips is invalid ({}); admin API refuses all clients until fixed",
+                        e.getMessage());
+                deny = true;
+            }
+        }
+        this.ipAllowed = matcher;
+        this.denyAllIps = deny;
+    }
+
+    public static String normalize(String path) {
+        String p = path == null || path.isBlank() ? "/" : path.trim();
+        return p.length() > 1 && p.endsWith("/") ? p.substring(0, p.length() - 1) : p;
+    }
+
+    /** True when {@code path} (without context path) is the base path or below it. */
+    public static boolean isAdminPath(String basePath, String path) {
+        String b = normalize(basePath);
+        return path.equals(b) || path.startsWith(b.equals("/") ? "/" : b + "/");
+    }
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest req) {
+        return !isAdminPath(basePath, PATHS.getPathWithinApplication(req));
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
+            throws ServletException, IOException {
+        String clientIp = ipResolver.resolve(req);
+        String path = PATHS.getPathWithinApplication(req);
+        String operatorHeader = req.getHeader(HEADER_OPERATOR);
+
+        if (apiKey == null) {
+            deny(res, path, operatorHeader, clientIp, 401, "ADMIN_KEY_NOT_CONFIGURED",
+                    "admin API key is not configured");
+            return;
+        }
+        String supplied = req.getHeader(HEADER_KEY);
+        if (supplied == null || !MessageDigest.isEqual(supplied.getBytes(StandardCharsets.UTF_8), apiKey)) {
+            deny(res, path, operatorHeader, clientIp, 401, "UNAUTHORIZED", "missing or invalid API key");
+            return;
+        }
+        if (denyAllIps || (ipAllowed != null && !ipAllowed.test(clientIp))) {
+            deny(res, path, operatorHeader, clientIp, 403, "FORBIDDEN", "client address is not allowed");
+            return;
+        }
+        String operator = operatorHeader == null ? "" : operatorHeader.trim();
+        if (operator.isEmpty()) {
+            deny(res, path, operatorHeader, clientIp, 401, "OPERATOR_REQUIRED", "X-Operator-Id header is required");
+            return;
+        }
+        if (operator.getBytes(StandardCharsets.UTF_8).length > MAX_OPERATOR_BYTES) {
+            deny(res, path, operatorHeader, clientIp, 400, "INVALID_REQUEST",
+                    "X-Operator-Id is too long (max " + MAX_OPERATOR_BYTES + " bytes in UTF-8)");
+            return;
+        }
+        req.setAttribute(ATTR_OPERATOR, operator);
+        req.setAttribute(ATTR_CLIENT_IP, clientIp);
+        chain.doFilter(req, res);
+    }
+
+    private void deny(HttpServletResponse res, String path, String operatorHeader, String clientIp, int status,
+            String code, String message) throws IOException {
+        audit.recordDenied(operatorHeader, path, code, clientIp);
+        res.setStatus(status);
+        res.setContentType("application/json");
+        res.setCharacterEncoding("UTF-8");
+        res.getWriter().write("{\"code\":\"" + code + "\",\"message\":\"" + message + "\"}");
+    }
+}

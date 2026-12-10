@@ -3,3 +3,4 @@ com.example.detection.config.DetectionFallbackAutoConfiguration
 com.example.detection.config.DetectionEvidenceAutoConfiguration
 com.example.detection.config.DetectionRuleAutoConfiguration
 com.example.detection.config.DetectionBlockAutoConfiguration
+com.example.detection.config.DetectionAdminAutoConfiguration

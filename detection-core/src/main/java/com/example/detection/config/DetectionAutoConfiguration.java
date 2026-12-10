@@ -167,7 +167,8 @@ public class DetectionAutoConfiguration {
                 ClientIdentityResolver resolver, RequestPathMatcher matcher, DetectionProperties props,
                 DetectionResponseWriter writer) {
             FilterRegistrationBean<PreAuthDetectionFilter> reg = new FilterRegistrationBean<>(
-                    new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer));
+                    new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer,
+                            props.getAdmin().isEnabled() ? props.getAdmin().getBasePath() : null));
             reg.setName("detectionPreAuthFilter");
             reg.addUrlPatterns("/*");
             reg.setDispatcherTypes(DispatcherType.REQUEST);

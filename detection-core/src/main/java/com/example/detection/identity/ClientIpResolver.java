@@ -68,6 +68,34 @@ public final class ClientIpResolver {
         return false;
     }
 
+    /**
+     * Matcher for a list of single IPs and CIDR blocks (e.g. an allow-list). Single IPs are canonicalised (R29), so the
+     * canonical addresses {@link #resolve} returns match.
+     *
+     * @throws IllegalArgumentException for an entry that is neither an IP literal nor a CIDR
+     */
+    public static java.util.function.Predicate<String> matcher(List<String> entries) {
+        List<Cidr> cidrs = new ArrayList<>();
+        for (String e : entries) {
+            if (e == null || e.isBlank()) {
+                continue;
+            }
+            String t = e.trim();
+            if (t.indexOf('/') < 0) {
+                String canonical = IpCanonicalizer.canonicalize(t);
+                if (canonical == null) {
+                    throw new IllegalArgumentException("Invalid IP address: " + t);
+                }
+                t = canonical;
+            }
+            cidrs.add(Cidr.parse(t));
+        }
+        return ip -> {
+            byte[] b = literalBytes(ip);
+            return b != null && cidrs.stream().anyMatch(c -> c.matches(b));
+        };
+    }
+
     /** True for a strict IPv4/IPv6 literal (no host names, no DNS lookup, no CIDR). */
     public static boolean isIpLiteral(String s) {
         return literalBytes(s) != null;

@@ -30,4 +30,9 @@ public class LoggingAlertNotifier implements DetectionAlertNotifier {
     public void ruleChanged(RuleId id, String operator) {
         LOG.warn("rule changed rule={} operator={}", id, operator);
     }
+
+    @Override
+    public void adminAuditFailed(String detail) {
+        LOG.warn("admin audit write failed: {}", detail);
+    }
 }

@@ -74,6 +74,9 @@ public class EvidenceReimporter {
         List<Path> out = new ArrayList<>();
         String prefix = file.getFileName().toString() + ".";
         Path dir = file.getParent();
+        if (dir == null || !Files.isDirectory(dir)) {
+            return out; // nothing was ever written to the fallback file
+        }
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, p -> {
             String n = p.getFileName().toString();
             return n.startsWith(prefix) && n.endsWith(IMPORTING);

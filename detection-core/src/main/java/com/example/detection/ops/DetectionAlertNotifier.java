@@ -14,4 +14,8 @@ public interface DetectionAlertNotifier {
     void evidenceFallback(int count, String reason);
 
     void ruleChanged(RuleId id, String operator);
+
+    /** An admin audit row could not be written; the admin action itself is not rolled back. */
+    default void adminAuditFailed(String detail) {
+    }
 }

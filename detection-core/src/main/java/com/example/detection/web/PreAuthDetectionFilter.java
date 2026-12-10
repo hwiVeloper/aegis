@@ -38,9 +38,20 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     private final DetectionProperties.Exclusions exclusions;
     private final DetectionResponseWriter writer;
     private final ThrottledLog failLog = new ThrottledLog(LOG);
+    /** Admin API base path without trailing slash, or null; its subtree is never evaluated (R30c). */
+    private final String adminBasePath;
 
     public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
             RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer) {
+        this(engine, resolver, matcher, exclusions, writer, null);
+    }
+
+    public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
+            RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer,
+            String adminBasePath) {
+        this.adminBasePath = adminBasePath == null || adminBasePath.isBlank() ? null
+                : (adminBasePath.endsWith("/") ? adminBasePath.substring(0, adminBasePath.length() - 1)
+                        : adminBasePath);
         this.engine = engine;
         this.resolver = resolver;
         this.matcher = matcher;
@@ -64,6 +75,10 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
         return id;
     }
 
+    private boolean isAdminPath(String path) {
+        return adminBasePath != null && (path.equals(adminBasePath) || path.startsWith(adminBasePath + "/"));
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
@@ -71,7 +86,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
         try {
             String path = pathOf(req);
             String traceId = traceIdOf(req);
-            if (matcher.matches(exclusions.getPaths(), path)) {
+            if (isAdminPath(path) || matcher.matches(exclusions.getPaths(), path)) {
                 req.setAttribute(ATTR_SKIP, Boolean.TRUE);
             } else {
                 ClientIdentity id = resolver.resolve(req);
