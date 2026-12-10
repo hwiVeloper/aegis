@@ -65,6 +65,11 @@ public class RuleAdminService {
             Timestamp now = new Timestamp(System.currentTimeMillis());
             Calendar utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
             String paramsJson = json.params(after.params());
+            String beforeJson = json.snapshot(before);
+            String afterJson = json.snapshot(after);
+            checkColumn("params", paramsJson, "PARAMS_JSON");
+            checkColumn("rule history snapshot (before)", beforeJson, "DTC_RULE_HIST.BEFORE_JSON");
+            checkColumn("rule history snapshot (after)", afterJson, "DTC_RULE_HIST.AFTER_JSON");
             jdbc.update("UPDATE DTC_RULE SET ENABLED=?, RULE_MODE=?, THRESHOLD=?, WINDOW_SECONDS=?, PARAMS_JSON=?, "
                     + "UPDATED_BY=?, UPDATED_AT=? WHERE RULE_ID=?", ps -> {
                         ps.setInt(1, after.enabled() ? 1 : 0);
@@ -80,12 +85,11 @@ public class RuleAdminService {
                         ps.setTimestamp(7, now, utc);
                         ps.setString(8, id.name());
                     });
-            RuleDefinition b = before;
             jdbc.update("INSERT INTO DTC_RULE_HIST (RULE_ID, BEFORE_JSON, AFTER_JSON, CHANGED_BY, REASON, CHANGED_AT) "
                     + "VALUES (?,?,?,?,?,?)", ps -> {
                         ps.setString(1, id.name());
-                        ps.setString(2, json.snapshot(b));
-                        ps.setString(3, json.snapshot(after));
+                        ps.setString(2, beforeJson);
+                        ps.setString(3, afterJson);
                         ps.setString(4, operatorId);
                         ps.setString(5, reason);
                         ps.setTimestamp(6, now, utc);
@@ -130,6 +134,21 @@ public class RuleAdminService {
 
     private static <T> T pick(T update, T base) {
         return update != null ? update : base;
+    }
+
+    /** Width in bytes of DTC_RULE.PARAMS_JSON and DTC_RULE_HIST.BEFORE_JSON/AFTER_JSON (VARCHAR2(4000), byte semantics). */
+    static final int MAX_JSON_BYTES = 4000;
+
+    /** M9: an oversized rule must be a 400 for the operator, never an Oracle error (500) or a change without history. */
+    private static void checkColumn(String what, String json, String column) {
+        if (json == null) {
+            return;
+        }
+        int bytes = json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (bytes > MAX_JSON_BYTES) {
+            throw new IllegalArgumentException(what + " is too large: " + bytes + " bytes in UTF-8, " + column
+                    + " holds at most " + MAX_JSON_BYTES + " bytes (shorten the lists)");
+        }
     }
 
     private static void checkBytes(String field, String value, int maxBytes) {

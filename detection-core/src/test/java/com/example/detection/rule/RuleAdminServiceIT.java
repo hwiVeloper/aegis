@@ -187,4 +187,47 @@ class RuleAdminServiceIT {
         assertThat(after.get(1)).contains("\"pathPatterns\":[]");
         assertThat(after.get(0)).contains("/a/{id}");
     }
+
+    /** M9: PARAMS_JSON and the DTC_RULE_HIST snapshots are VARCHAR2(4000) bytes; oversized input is a 400, not a 500. */
+    @Test
+    void oversizedParams_rejectedBeforeWriting() {
+        List<String> many = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            many.add("/api/very/long/path/segment/number/" + i + "/**");
+        }
+        RuleParams huge = new RuleParams(many, null, null, null, null, null, null, null);
+        assertThatThrownBy(() -> svc.update(RuleId.R04, new RuleUpdate(null, null, null, null, huge), "op", "x"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("4000 bytes");
+        assertNothingWritten();
+    }
+
+    /** Korean text counts 3 bytes per character in UTF-8: a params JSON under 4000 chars can exceed 4000 bytes. */
+    @Test
+    void params_measuredInUtf8Bytes() {
+        List<String> ua = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            ua.add("한글에이전트" + i); // 6 Korean chars = 18 bytes each
+        }
+        RuleParams p = new RuleParams(null, null, null, null, null, null, ua, null);
+        assertThatThrownBy(() -> svc.update(RuleId.R07, new RuleUpdate(null, null, null, null, p), "op", "x"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("bytes");
+        assertNothingWritten();
+    }
+
+    /** Just under the limit for PARAMS_JSON but over it once wrapped in the history snapshot. */
+    @Test
+    void snapshotOverflow_rejectedEvenWhenParamsFit() {
+        List<String> ua = new ArrayList<>();
+        // each entry "aaaa...": 3950-byte params JSON in total, below 4000; the snapshot adds ~80 bytes
+        String entry = "x".repeat(95);
+        for (int i = 0; i < 40; i++) {
+            ua.add(entry);
+        }
+        RuleParams p = new RuleParams(null, null, null, null, null, null, ua, null);
+        int paramsBytes = new RuleJson().params(p).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        assertThat(paramsBytes).isBetween(3900, 4000);
+        assertThatThrownBy(() -> svc.update(RuleId.R07, new RuleUpdate(null, null, null, null, p), "op", "x"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("history");
+        assertNothingWritten();
+    }
 }
