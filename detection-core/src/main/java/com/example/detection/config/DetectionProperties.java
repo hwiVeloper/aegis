@@ -237,7 +237,8 @@ public class DetectionProperties implements InitializingBean {
         private int queueCapacity = 10000;
         private int batchSize = 500;
         private long flushIntervalMs = 1000;
-        private String fallbackFile = "logs/detection-evidence.log";
+        private String fallbackFile = "";
+        private int queryTimeoutSeconds = 10;
         private int retentionDays = 365;
 
         public int getQueueCapacity() { return queueCapacity; }
@@ -248,6 +249,8 @@ public class DetectionProperties implements InitializingBean {
         public void setFlushIntervalMs(long v) { this.flushIntervalMs = v; }
         public String getFallbackFile() { return fallbackFile; }
         public void setFallbackFile(String v) { this.fallbackFile = v; }
+        public int getQueryTimeoutSeconds() { return queryTimeoutSeconds; }
+        public void setQueryTimeoutSeconds(int v) { this.queryTimeoutSeconds = v; }
         public int getRetentionDays() { return retentionDays; }
         public void setRetentionDays(int v) { this.retentionDays = v; }
     }

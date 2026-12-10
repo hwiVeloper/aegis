@@ -9,7 +9,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
@@ -74,7 +73,7 @@ public class EvidenceFallbackLog {
             return false;
         }
         try {
-            Files.move(file, target, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(file, target); // plain rename: fails rather than replacing an existing target
             return true;
         } catch (IOException e) {
             throw new UncheckedIOException(e);

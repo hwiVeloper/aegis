@@ -31,6 +31,8 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
 
     private volatile boolean running;
     private volatile boolean stopped;
+    private volatile Runnable publishHook;
+    private volatile long joinTimeoutMs = 30_000;
     private Thread worker;
 
     public AsyncEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog fallback,
@@ -51,12 +53,30 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
         try {
             if (stopped) {
                 toFallback(List.of(e), "WRITER_STOPPED");
-            } else if (!queue.offer(e)) {
-                toFallback(List.of(e), "QUEUE_FULL");
+                return;
             }
-        } catch (RuntimeException ex) {
+            Runnable hook = publishHook;
+            if (hook != null) {
+                hook.run();
+            }
+            if (!queue.offer(e)) {
+                toFallback(List.of(e), "QUEUE_FULL");
+            } else if (stopped) {
+                // stop() may have finished draining before our offer landed: nobody will read the queue again
+                drainToFallback("WRITER_STOPPED");
+            }
+        } catch (Throwable ex) {
             LOG.error("Evidence publish failed unexpectedly, event {}", e, ex);
         }
+    }
+
+    /** Test hook: runs between the stopped-check and the offer in publish(). */
+    void setPublishHook(Runnable hook) {
+        this.publishHook = hook;
+    }
+
+    void setJoinTimeoutMs(long ms) {
+        this.joinTimeoutMs = ms;
     }
 
     @Override
@@ -80,14 +100,23 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
             w = worker;
             worker = null;
         }
+        boolean workerStuck = false;
         if (w != null) {
             try {
-                w.join(30_000);
+                w.join(joinTimeoutMs);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
             }
+            workerStuck = w.isAlive();
         }
-        drainRemaining();
+        if (workerStuck) {
+            // the worker is blocked (e.g. hung DB): do not block shutdown on the same DB, keep the evidence on disk
+            LOG.error("Evidence writer did not stop within {} ms, sending queued events to fallback file",
+                    joinTimeoutMs);
+            drainToFallback("DB_ERROR");
+        } else {
+            drainRemaining();
+        }
     }
 
     @Override
@@ -103,22 +132,29 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
 
     private void runLoop() {
         while (running) {
+            List<DetectionEvent> batch = new ArrayList<>();
             try {
-                List<DetectionEvent> batch = collectBatch();
-                if (!batch.isEmpty()) {
-                    flush(batch);
-                }
+                collectBatch(batch);
             } catch (InterruptedException ie) {
+                // interrupt flag is cleared here; file I/O would fail on an interrupted thread, so restore it last
+                running = false;
+                stopped = true;
+                if (!batch.isEmpty()) {
+                    toFallback(batch, "WORKER_INTERRUPTED");
+                }
+                drainToFallback("WORKER_INTERRUPTED");
                 Thread.currentThread().interrupt();
                 return;
-            } catch (RuntimeException ex) {
-                LOG.error("Evidence writer loop error", ex);
+            } catch (Throwable t) {
+                LOG.error("Evidence writer loop error", t);
+            }
+            if (!batch.isEmpty()) {
+                flush(batch);
             }
         }
     }
 
-    private List<DetectionEvent> collectBatch() throws InterruptedException {
-        List<DetectionEvent> batch = new ArrayList<>();
+    private void collectBatch(List<DetectionEvent> batch) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(flushIntervalMs);
         while (running && batch.size() < batchSize) {
             long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
@@ -131,7 +167,6 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
                 queue.drainTo(batch, batchSize - batch.size());
             }
         }
-        return batch;
     }
 
     private void drainRemaining() {
@@ -142,10 +177,18 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
         }
     }
 
+    private void drainToFallback(String reason) {
+        List<DetectionEvent> batch = new ArrayList<>();
+        while (queue.drainTo(batch, batchSize) > 0) {
+            toFallback(batch, reason);
+            batch = new ArrayList<>();
+        }
+    }
+
     private void flush(List<DetectionEvent> batch) {
         try {
             repo.insertBatch(batch);
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             LOG.error("Evidence batch insert failed ({} events), writing to fallback file", batch.size(), ex);
             toFallback(batch, "DB_ERROR");
         }
@@ -154,7 +197,7 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
     private void toFallback(List<DetectionEvent> events, String reason) {
         try {
             fallback.write(events);
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             // last resort: nothing else can hold the data, so make it recoverable from the log
             for (DetectionEvent e : events) {
                 LOG.error("EVIDENCE_LOST_FALLBACK_FAILED reason={} event={}", reason, e, ex);
@@ -162,7 +205,7 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
         }
         try {
             alert.evidenceFallback(events.size(), reason);
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             LOG.warn("evidenceFallback alert failed", ex);
         }
     }

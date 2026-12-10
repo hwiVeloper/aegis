@@ -36,9 +36,8 @@ public class EvidenceReimporter {
 
     public synchronized Result reimport() {
         Path file = log.file().toAbsolutePath();
-        String stamp = LocalDateTime.now().format(TS);
         String base = file.getFileName().toString();
-        log.moveTo(file.resolveSibling(base + "." + stamp + IMPORTING));
+        log.moveTo(unique(file.resolveSibling(base + "." + LocalDateTime.now().format(TS)), IMPORTING));
 
         int read = 0;
         int inserted = 0;
@@ -48,7 +47,7 @@ public class EvidenceReimporter {
             read += events.size();
             inserted += n;
             String name = snap.getFileName().toString();
-            Path done = snap.resolveSibling(name.substring(0, name.length() - IMPORTING.length()) + ".done");
+            Path done = unique(snap.resolveSibling(name.substring(0, name.length() - IMPORTING.length())), ".done");
             try {
                 Files.move(snap, done);
             } catch (IOException e) {
@@ -60,6 +59,15 @@ public class EvidenceReimporter {
             LOG.info("Evidence reimport finished: {}", r);
         }
         return r;
+    }
+
+    /** First of {@code stem+suffix}, {@code stem-1+suffix}, ... that does not exist; never an existing file. */
+    private static Path unique(Path stem, String suffix) {
+        Path p = stem.resolveSibling(stem.getFileName() + suffix);
+        for (int i = 1; Files.exists(p); i++) {
+            p = stem.resolveSibling(stem.getFileName() + "-" + i + suffix);
+        }
+        return p;
     }
 
     private static List<Path> snapshots(Path file) {

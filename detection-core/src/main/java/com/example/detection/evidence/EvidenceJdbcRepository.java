@@ -12,6 +12,9 @@ import java.util.TimeZone;
 import javax.sql.DataSource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * JDBC access to {@code DTC_EVENT}. Timestamps are stored and read as UTC irrespective of the JVM zone. Free-text
@@ -26,9 +29,18 @@ public class EvidenceJdbcRepository {
             + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate tx;
 
     public EvidenceJdbcRepository(DataSource dataSource) {
+        this(dataSource, new DataSourceTransactionManager(dataSource), 10);
+    }
+
+    /** Writes run in explicit transactions so a pool with auto-commit=false cannot discard evidence (R17). */
+    public EvidenceJdbcRepository(DataSource dataSource, PlatformTransactionManager txManager,
+            int queryTimeoutSeconds) {
         this.jdbc = new JdbcTemplate(dataSource);
+        this.jdbc.setQueryTimeout(queryTimeoutSeconds);
+        this.tx = new TransactionTemplate(txManager);
     }
 
     /** All-or-nothing from the caller's view: any exception means the caller must treat the whole batch as unsaved. */
@@ -36,7 +48,7 @@ public class EvidenceJdbcRepository {
         if (events.isEmpty()) {
             return;
         }
-        jdbc.batchUpdate(INSERT, events, events.size(), (ps, e) -> bind(ps, e));
+        tx.executeWithoutResult(s -> jdbc.batchUpdate(INSERT, events, events.size(), (ps, e) -> bind(ps, e)));
     }
 
     /** Row-by-row insert that skips rows whose EVENT_ID already exists. Returns the number of newly inserted rows. */
@@ -44,7 +56,7 @@ public class EvidenceJdbcRepository {
         int inserted = 0;
         for (DetectionEvent e : events) {
             try {
-                jdbc.update(INSERT, ps -> bind(ps, e));
+                tx.executeWithoutResult(s -> jdbc.update(INSERT, ps -> bind(ps, e)));
                 inserted++;
             } catch (DuplicateKeyException dup) {
                 // already stored

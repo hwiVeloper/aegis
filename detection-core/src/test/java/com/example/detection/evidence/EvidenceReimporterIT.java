@@ -37,7 +37,7 @@ class EvidenceReimporterIT {
         assertThat(file).doesNotExist();
         try (Stream<Path> s = Files.list(dir)) {
             assertThat(s.map(p -> p.getFileName().toString()))
-                    .anyMatch(n -> n.matches("evidence\\.log\\.\\d{14}\\.done"));
+                    .anyMatch(n -> n.matches("evidence\\.log\\.\\d{14}(-\\d+)?\\.done"));
         }
         assertThat(repo.countAll()).isEqualTo(2);
     }
@@ -74,5 +74,40 @@ class EvidenceReimporterIT {
         log.write(List.of(event("b")));
         assertThat(file).exists();
         assertThat(log.readAll()).hasSize(1);
+    }
+
+    @Test
+    void failedThenRetry_sameSecond_neverOverwritesSnapshot() throws Exception {
+        Path file = dir.resolve("evidence.log");
+        EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
+        EvidenceJdbcRepository broken = new EvidenceJdbcRepository(
+                new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:nosuch;IFEXISTS=TRUE", "sa", ""));
+        for (int round = 0; round < 3; round++) {
+            log.write(List.of(event("f" + round)));
+            try {
+                new EvidenceReimporter(log, broken).reimport();
+                org.junit.jupiter.api.Assertions.fail("expected failure");
+            } catch (RuntimeException expected) {
+                // snapshot stays
+            }
+        }
+        EvidenceReimporter.Result r = new EvidenceReimporter(log, repo).reimport();
+        assertThat(r).isEqualTo(new EvidenceReimporter.Result(3, 3, 0));
+        assertThat(repo.countAll()).isEqualTo(3);
+    }
+
+    @Test
+    void successThenSuccess_sameSecond_doesNotStall() throws Exception {
+        Path file = dir.resolve("evidence.log");
+        EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
+        EvidenceReimporter reimporter = new EvidenceReimporter(log, repo);
+        for (int round = 0; round < 4; round++) {
+            log.write(List.of(event("s" + round)));
+            assertThat(reimporter.reimport()).isEqualTo(new EvidenceReimporter.Result(1, 1, 0));
+        }
+        try (Stream<Path> s = Files.list(dir)) {
+            assertThat(s.filter(p -> p.getFileName().toString().endsWith(".done")).count()).isEqualTo(4);
+        }
+        assertThat(repo.countAll()).isEqualTo(4);
     }
 }

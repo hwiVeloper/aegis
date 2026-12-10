@@ -54,4 +54,16 @@ class DetectionEvidenceAutoConfigurationTest {
             assertThat(ctx).doesNotHaveBean(EvidenceReimporter.class);
         });
     }
+
+    @Test
+    void defaultFallbackFile_includesServerId() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionEvidenceAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
+                .withPropertyValues("detection.hmac-secret=s3cret", "detection.server-id=jeus 1")
+                .withUserConfiguration(Ds.class).run(ctx -> {
+                    var log = ctx.getBean(com.example.detection.evidence.EvidenceFallbackLog.class);
+                    assertThat(log.file().toString().replace('\\', '/')).isEqualTo("logs/detection-evidence-jeus_1.log");
+                });
+    }
 }

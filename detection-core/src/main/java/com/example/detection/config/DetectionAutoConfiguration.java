@@ -182,7 +182,7 @@ public class DetectionAutoConfiguration {
         }
     }
 
-    static String serverId(DetectionProperties props) {
+    public static String serverId(DetectionProperties props) {
         String configured = props.getServerId();
         if (configured != null && !configured.isBlank()) {
             return configured;
