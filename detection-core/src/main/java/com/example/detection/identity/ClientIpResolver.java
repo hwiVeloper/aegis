@@ -37,10 +37,13 @@ public final class ClientIpResolver {
             if (ip.isEmpty()) {
                 continue;
             }
-            leftmost = ip;
+            if (literalBytes(ip) == null) {
+                continue;
+            }
             if (!isTrusted(ip)) {
                 return ip;
             }
+            leftmost = ip;
         }
         return leftmost != null ? leftmost : remote;
     }
@@ -58,32 +61,53 @@ public final class ClientIpResolver {
         return false;
     }
 
-    /** Parses an IP literal only (never triggers a DNS lookup); null if not a literal. */
+    /** Strictly parses an IP literal; returns null otherwise. Never performs a DNS lookup. */
     private static byte[] literalBytes(String s) {
-        if (s == null || s.isEmpty()) {
+        if (s == null || s.isEmpty() || s.length() > 45) {
             return null;
-        }
-        boolean v6 = s.indexOf(':') >= 0;
-        if (!v6) {
-            for (int i = 0; i < s.length(); i++) {
-                char ch = s.charAt(i);
-                if (ch != '.' && (ch < '0' || ch > '9')) {
-                    return null;
-                }
-            }
-        } else {
-            for (int i = 0; i < s.length(); i++) {
-                char ch = s.charAt(i);
-                if (Character.digit(ch, 16) < 0 && ch != ':' && ch != '.' && ch != '%') {
-                    return null;
-                }
-            }
         }
         try {
+            if (s.indexOf(':') < 0) {
+                return ipv4(s);
+            }
+            for (int i = 0; i < s.length(); i++) {
+                char ch = s.charAt(i);
+                if (Character.digit(ch, 16) < 0 && ch != ':' && ch != '.') {
+                    return null;
+                }
+            }
+            // A string containing ':' is always parsed as an IPv6 literal by the JDK (no resolver query).
             return InetAddress.getByName(s).getAddress();
-        } catch (UnknownHostException e) {
+        } catch (UnknownHostException | RuntimeException e) {
             return null;
         }
+    }
+
+    private static byte[] ipv4(String s) {
+        String[] parts = s.split("\\.", -1);
+        if (parts.length != 4) {
+            return null;
+        }
+        byte[] out = new byte[4];
+        for (int i = 0; i < 4; i++) {
+            String p = parts[i];
+            if (p.isEmpty() || p.length() > 3) {
+                return null;
+            }
+            int v = 0;
+            for (int j = 0; j < p.length(); j++) {
+                char ch = p.charAt(j);
+                if (ch < '0' || ch > '9') {
+                    return null;
+                }
+                v = v * 10 + (ch - '0');
+            }
+            if (v > 255) {
+                return null;
+            }
+            out[i] = (byte) v;
+        }
+        return out;
     }
 
     private record Cidr(byte[] network, int prefixLen) {

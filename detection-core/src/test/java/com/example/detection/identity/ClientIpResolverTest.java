@@ -50,4 +50,20 @@ class ClientIpResolverTest {
         assertThat(r.resolve(req("172.31.0.1", "8.8.8.8"))).isEqualTo("8.8.8.8");
         assertThat(r.resolve(req("172.32.0.1", "8.8.8.8"))).isEqualTo("172.32.0.1");
     }
+    @Test void bogusNumericEntries_skipped() {
+        for (String bad : new String[]{"999.1.1.1", "1.2.3.4.5", "1..2", "256.256.256.256", "1.2.3", "01234.1.1.1"}) {
+            assertThat(resolver.resolve(req("10.0.0.5", "198.51.100.7, " + bad))).as(bad).isEqualTo("198.51.100.7");
+        }
+    }
+    @Test void garbageEntries_neverBecomeClientIp() {
+        for (String bad : new String[]{"unknown", "1.2.3.4:5678", "[::1]", "x".repeat(500), "fe80::1%eth0"}) {
+            assertThat(resolver.resolve(req("10.0.0.5", "198.51.100.7, " + bad))).as(bad).isEqualTo("198.51.100.7");
+        }
+    }
+    @Test void onlyGarbage_fallsBackToRemoteAddr() {
+        assertThat(resolver.resolve(req("10.0.0.5", "unknown, 999.1.1.1"))).isEqualTo("10.0.0.5");
+    }
+    @Test void garbageMixedWithTrusted_returnsLeftmostValidTrusted() {
+        assertThat(resolver.resolve(req("10.0.0.5", "10.1.1.1, unknown, 10.2.2.2"))).isEqualTo("10.1.1.1");
+    }
 }
