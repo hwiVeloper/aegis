@@ -2,8 +2,8 @@ package com.example.detection.config;
 
 import com.example.detection.core.RuleId;
 import com.example.detection.core.RuleMode;
+import com.example.detection.identity.ClientIpResolver;
 import com.example.detection.rule.RuleParams;
-import jakarta.validation.constraints.NotBlank;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -11,9 +11,7 @@ import java.util.Map;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.core.Ordered;
-import org.springframework.validation.annotation.Validated;
 
-@Validated
 @ConfigurationProperties("detection")
 public class DetectionProperties implements InitializingBean {
 
@@ -21,7 +19,7 @@ public class DetectionProperties implements InitializingBean {
     private boolean forceMonitor = false;
     /** Empty means the host name is used. */
     private String serverId = "";
-    @NotBlank
+    /** Required when detection is enabled; the hasher bean fails startup without it (no Bean Validation needed). */
     private String hmacSecret;
     private Identity identity = new Identity();
     private Redis redis = new Redis();
@@ -56,6 +54,9 @@ public class DetectionProperties implements InitializingBean {
      */
     @Override
     public void afterPropertiesSet() {
+        if (enabled) {
+            validateExclusionIps();
+        }
         validateAdminBasePath();
         validateRetention();
         if (rulesMerged) {
@@ -68,6 +69,15 @@ public class DetectionProperties implements InitializingBean {
         });
         this.rules = merged;
         this.rulesMerged = true;
+    }
+
+    /** M5: entries are single IPs (any notation, canonicalised) or CIDR blocks; a typo must fail fast. */
+    private void validateExclusionIps() {
+        try {
+            ClientIpResolver.matcher(exclusions.getIps() == null ? List.of() : exclusions.getIps());
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("detection.exclusions.ips: " + e.getMessage());
+        }
     }
 
     /** A retention below one day would let the purge job delete current evidence. */
@@ -318,7 +328,18 @@ public class DetectionProperties implements InitializingBean {
     public static class Web {
         private int filterOrder = Ordered.HIGHEST_PRECEDENCE + 10;
         private int interceptorOrder = Ordered.LOWEST_PRECEDENCE - 100;
+        /**
+         * R39. true (default): a rejection caused only by a DEVICE throttle is parked until post-auth, so the USER
+         * subject is counted too and a single-device attacker escalates to TEMP/LONG blocks on the account; requests
+         * that never reach the interceptor (host-auth 401, unmapped URLs, non-DispatcherServlet endpoints) are not
+         * throttled by DEVICE. false: DEVICE throttles are answered in the filter, before host authentication
+         * (stronger against single-device token stuffing), but single-account single-device scraping never escalates
+         * beyond THROTTLE.
+         */
+        private boolean deferDeviceThrottle = true;
 
+        public boolean isDeferDeviceThrottle() { return deferDeviceThrottle; }
+        public void setDeferDeviceThrottle(boolean v) { this.deferDeviceThrottle = v; }
         public int getFilterOrder() { return filterOrder; }
         public void setFilterOrder(int v) { this.filterOrder = v; }
         public int getInterceptorOrder() { return interceptorOrder; }

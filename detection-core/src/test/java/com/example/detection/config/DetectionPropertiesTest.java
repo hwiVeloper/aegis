@@ -7,7 +7,6 @@ import com.example.detection.core.RuleMode;
 import com.example.detection.core.Stage;
 import com.example.detection.rule.RuleParams;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.context.properties.bind.validation.BindValidationException;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -60,14 +59,41 @@ class DetectionPropertiesTest {
         });
     }
 
+    /** R40: checked without Bean Validation, so it holds even when the host has no validator on the classpath. */
     @Test
     void failsWithoutHmacSecret() {
-        runner().run(ctx -> {
-            assertThat(ctx).hasFailed();
-            Throwable root = NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure());
-            assertThat(root).isInstanceOf(BindValidationException.class);
-            assertThat(root.getMessage()).contains("hmacSecret");
-        });
+        for (String[] props : new String[][] {{}, {"detection.hmac-secret= "}}) {
+            autoConfigured().withPropertyValues(props).run(ctx -> {
+                assertThat(ctx).hasFailed();
+                Throwable root = NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure());
+                assertThat(root).isInstanceOf(IllegalStateException.class);
+                assertThat(root.getMessage()).contains("detection.hmac-secret");
+            });
+        }
+    }
+
+    @Test
+    void hmacSecretNotNeededWhenDisabled() {
+        autoConfigured().withPropertyValues("detection.enabled=false").run(ctx -> assertThat(ctx).hasNotFailed());
+    }
+
+    private ApplicationContextRunner autoConfigured() {
+        return new ApplicationContextRunner().withConfiguration(
+                org.springframework.boot.autoconfigure.AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionFallbackAutoConfiguration.class));
+    }
+
+    /** M5: exclusion IPs are parsed at startup (canonical IPs and CIDRs); a typo fails fast. */
+    @Test
+    void invalidExclusionIp_failsStartup() {
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.exclusions.ips=10.0.0.0/8,not-an-ip")
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
+                            .contains("detection.exclusions.ips").contains("not-an-ip");
+                });
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.exclusions.ips=10.0.0.0/8,2001:db8::1")
+                .run(ctx -> assertThat(ctx).hasNotFailed());
     }
 
     @Test

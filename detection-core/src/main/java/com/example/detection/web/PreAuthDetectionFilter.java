@@ -6,13 +6,16 @@ import com.example.detection.engine.DetectionEngine;
 import com.example.detection.engine.RequestInfo;
 import com.example.detection.identity.ClientIdentity;
 import com.example.detection.identity.ClientIdentityResolver;
+import com.example.detection.identity.ClientIpResolver;
 import com.example.detection.rule.RequestPathMatcher;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
@@ -23,12 +26,18 @@ import org.springframework.web.util.UrlPathHelper;
 /** Phase 1: IP and device checks before authentication. Fail-open on any detection error. */
 public class PreAuthDetectionFilter extends OncePerRequestFilter {
 
+    /** Set when the request is excluded (admin path, excluded path or IP); the interceptor then does nothing. */
     public static final String ATTR_SKIP = "detection.skip";
+    /** R07 reason found in pre-auth, carried to post-auth so the USER subject counts it too (or IP-only, R14). */
     public static final String ATTR_DEFERRED_R07 = "detection.deferredR07";
+    /** Validated {@code X-Request-Id} or a generated UUID (R16). */
     public static final String ATTR_TRACE_ID = "detection.traceId";
-    /** The non-rejecting pre-auth {@link Decision}; the interceptor combines it with its own for the metric. */
     /** Set once the final decision of the request has been counted (R33). */
     public static final String ATTR_COUNTED = "detection.decisionCounted";
+    /**
+     * The pre-auth {@link Decision} when the filter did not answer the request itself: a proceed decision, or a parked
+     * DEVICE-only throttle (R35). The interceptor combines it with its own decision.
+     */
     public static final String ATTR_PRE_DECISION = "detection.preDecision";
     static final String TRACE_HEADER = "X-Request-Id";
 
@@ -44,6 +53,13 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     private final ThrottledLog failLog = new ThrottledLog(LOG);
     /** Admin API base path without trailing slash, or null; its subtree is never evaluated (R30c). */
     private final String adminBasePath;
+    /** R39: park a DEVICE-only throttle until post-auth (true) or reject it here, before host authentication. */
+    private final boolean deferDeviceThrottle;
+    private volatile ExcludedIps excludedIps = new ExcludedIps(List.of(), ip -> false);
+
+    /** Canonical/CIDR matcher of {@code exclusions.ips} (M5), rebuilt only when the list changes. */
+    private record ExcludedIps(List<String> source, Predicate<String> matcher) {
+    }
 
     public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
             RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer) {
@@ -53,6 +69,13 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
             RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer,
             String adminBasePath) {
+        this(engine, resolver, matcher, exclusions, writer, adminBasePath, true);
+    }
+
+    public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
+            RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer,
+            String adminBasePath, boolean deferDeviceThrottle) {
+        this.deferDeviceThrottle = deferDeviceThrottle;
         this.adminBasePath = adminBasePath == null || adminBasePath.isBlank() ? null
                 : (adminBasePath.endsWith("/") ? adminBasePath.substring(0, adminBasePath.length() - 1)
                         : adminBasePath);
@@ -83,6 +106,25 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
         return adminBasePath != null && (path.equals(adminBasePath) || path.startsWith(adminBasePath + "/"));
     }
 
+    private boolean isExcludedIp(String ip) {
+        List<String> configured = exclusions.getIps();
+        if (configured == null || configured.isEmpty() || ip == null) {
+            return false;
+        }
+        ExcludedIps current = excludedIps;
+        if (!current.source().equals(configured)) {
+            List<String> snapshot = List.copyOf(configured);
+            current = new ExcludedIps(snapshot, ClientIpResolver.matcher(snapshot));
+            excludedIps = current;
+        }
+        return current.matcher().test(ip);
+    }
+
+    /** A rejection the filter answers itself; a DEVICE-only throttle is parked instead when deferral is on (R35/R39). */
+    private boolean rejectsHere(Decision d) {
+        return d.rejects() && !(d.deferrable() && deferDeviceThrottle);
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
@@ -94,7 +136,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
                 req.setAttribute(ATTR_SKIP, Boolean.TRUE);
             } else {
                 ClientIdentity id = resolver.resolve(req);
-                if (exclusions.getIps().contains(id.clientIp())) {
+                if (isExcludedIp(id.clientIp())) {
                     req.setAttribute(ATTR_SKIP, Boolean.TRUE);
                 } else {
                     AtomicReference<String> deferred = new AtomicReference<>();
@@ -103,7 +145,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
                     if (deferred.get() != null) {
                         req.setAttribute(ATTR_DEFERRED_R07, deferred.get());
                     }
-                    if (decision.rejects() && !decision.deferrable()) {
+                    if (rejectsHere(decision)) {
                         engine.recordFinalDecision(decision);
                     } else {
                         // includes a deferrable (DEVICE-only throttle) rejection: parked until post-auth (R35)
@@ -115,7 +157,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
             failLog.error("Pre-auth detection", t);
             decision = Decision.allow();
         }
-        if (decision.rejects() && !decision.deferrable()) {
+        if (rejectsHere(decision)) {
             writer.write(res, decision);
             return;
         }

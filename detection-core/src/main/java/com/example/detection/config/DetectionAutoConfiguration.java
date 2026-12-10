@@ -180,7 +180,8 @@ public class DetectionAutoConfiguration {
                 DetectionResponseWriter writer) {
             FilterRegistrationBean<PreAuthDetectionFilter> reg = new FilterRegistrationBean<>(
                     new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer,
-                            props.getAdmin().isEnabled() ? props.getAdmin().getBasePath() : null));
+                            props.getAdmin().isEnabled() ? props.getAdmin().getBasePath() : null,
+                            props.getWeb().isDeferDeviceThrottle()));
             reg.setName("detectionPreAuthFilter");
             reg.addUrlPatterns("/*");
             reg.setDispatcherTypes(DispatcherType.REQUEST);

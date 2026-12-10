@@ -375,4 +375,64 @@ class DetectionWebTest {
         mvc().perform(get("/api/ping")).andExpect(status().isTooManyRequests());
         verify(engine, never()).evaluatePostAuth(any(), any(), any());
     }
+
+    // ---- R39: detection.web.defer-device-throttle=false cuts DEVICE throttles before host auth ----------------
+
+    private MockMvc mvcNoDefer(jakarta.servlet.Filter... extra) {
+        PreAuthDetectionFilter noDefer = new PreAuthDetectionFilter(engine, resolver, new RequestPathMatcher(),
+                props.getExclusions(), new DetectionResponseWriter(), null, false);
+        var b = MockMvcBuilders.standaloneSetup(new Ctl()).addInterceptors(interceptor);
+        jakarta.servlet.Filter[] all = new jakarta.servlet.Filter[extra.length + 1];
+        all[0] = noDefer;
+        System.arraycopy(extra, 0, all, 1, extra.length);
+        return b.addFilters(all).build();
+    }
+
+    @Test
+    void deferDisabled_deviceThrottleRejectedInFilter() throws Exception {
+        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        mvcNoDefer().perform(get("/api/ping"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "60"))
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+        verify(engine).recordFinalDecision(pendingThrottle());
+        org.junit.jupiter.api.Assertions.assertEquals(0, HITS.get());
+    }
+
+    @Test
+    void deferDisabled_hostAuthNeverReached() throws Exception {
+        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        AtomicInteger hostAuthCalls = new AtomicInteger();
+        jakarta.servlet.Filter hostAuth = (req, res, chain) -> {
+            hostAuthCalls.incrementAndGet();
+            ((HttpServletResponse) res).setStatus(401);
+        };
+        mvcNoDefer(hostAuth).perform(get("/api/ping")).andExpect(status().isTooManyRequests());
+        org.junit.jupiter.api.Assertions.assertEquals(0, hostAuthCalls.get());
+    }
+
+    @Test
+    void deferEnabledByDefault() {
+        org.junit.jupiter.api.Assertions.assertTrue(new DetectionProperties().getWeb().isDeferDeviceThrottle());
+    }
+
+    // ---- M5: exclusions.ips use the canonical/CIDR matcher -----------------------------------------------------
+
+    @Test
+    void excludedIp_cidrAndNonCanonicalForms() throws Exception {
+        props.getExclusions().getIps().addAll(List.of("10.9.0.0/16", "2001:0db8:0:0:0:0:0:1"));
+        for (String remote : new String[] {"10.9.3.4", "2001:db8::1"}) {
+            mvc().perform(get("/api/ping").with(r -> {
+                r.setRemoteAddr(remote);
+                return r;
+            })).andExpect(status().isOk());
+        }
+        verifyNoInteractions(engine);
+        mvc().perform(get("/api/ping").with(r -> {
+            r.setRemoteAddr("10.10.0.1");
+            return r;
+        })).andExpect(status().isOk());
+        verify(engine).evaluatePreAuth(any(), any(), any());
+    }
 }

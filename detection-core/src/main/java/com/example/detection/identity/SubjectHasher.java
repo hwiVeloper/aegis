@@ -10,7 +10,12 @@ public final class SubjectHasher {
     private static final String ALGORITHM = "HmacSHA256";
     private final SecretKeySpec key;
 
+    /** @throws IllegalStateException for a missing/blank secret, so startup fails fast with a clear message */
     public SubjectHasher(String secret) {
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("detection.hmac-secret must be set (HMAC key for CI/device hashes); "
+                    + "or set detection.enabled=false");
+        }
         this.key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), ALGORITHM);
     }
 

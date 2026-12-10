@@ -1,7 +1,6 @@
 package com.example.detection.admin;
 
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.validation.ConstraintViolationException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -61,7 +60,7 @@ public class AdminExceptionHandler {
             return invalid("invalid value for parameter '" + safeName(tm.getPropertyName()) + "'");
         }
         if (e instanceof IllegalArgumentException || e instanceof BindException
-                || e instanceof ConstraintViolationException || e instanceof HandlerMethodValidationException
+                || isConstraintViolation(e) || e instanceof HandlerMethodValidationException
                 || e instanceof ServletRequestBindingException) {
             return invalid(e instanceof IllegalArgumentException ? String.valueOf(e.getMessage())
                     : "request validation failed");
@@ -75,6 +74,19 @@ public class AdminExceptionHandler {
                     HttpStatus.valueOf(s.value()).getReasonPhrase(), s.value() == 404 ? "NOT_FOUND" : "INVALID");
         }
         return new Outcome(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "internal error", "ERROR");
+    }
+
+    /**
+     * Bean Validation is optional on the host (R40): matched by class name so this handler loads without
+     * jakarta.validation on the classpath.
+     */
+    private static boolean isConstraintViolation(Throwable e) {
+        for (Class<?> c = e.getClass(); c != null; c = c.getSuperclass()) {
+            if (c.getName().equals("jakarta.validation.ConstraintViolationException")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Outcome invalid(String message) {
