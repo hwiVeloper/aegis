@@ -3,7 +3,6 @@ package com.example.detection.rule;
 import com.example.detection.core.RuleId;
 import com.example.detection.core.RuleMode;
 import com.example.detection.ops.DetectionAlertNotifier;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.util.Calendar;
@@ -15,7 +14,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.util.pattern.PathPatternParser;
 
 /**
  * Changes a rule and records who changed what and why. The rule UPDATE and the DTC_RULE_HIST INSERT (before/after
@@ -31,14 +29,13 @@ public class RuleAdminService {
     private final DetectionAlertNotifier alert;
     private final RuleJson json;
 
-    public RuleAdminService(DataSource dataSource, JdbcRuleProvider provider, ObjectMapper mapper,
-            DetectionAlertNotifier alert) {
+    public RuleAdminService(DataSource dataSource, JdbcRuleProvider provider, DetectionAlertNotifier alert) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(10);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.provider = provider;
         this.alert = alert;
-        this.json = new RuleJson(mapper);
+        this.json = new RuleJson();
     }
 
     /** @throws IllegalArgumentException when the reason is blank or the resulting rule would be invalid */
@@ -52,6 +49,8 @@ public class RuleAdminService {
         if (operatorId == null || operatorId.isBlank()) {
             throw new IllegalArgumentException("operatorId is required");
         }
+        checkBytes("reason", reason, 512);
+        checkBytes("operatorId", operatorId, 64);
         RuleDefinition updated = tx.execute(s -> {
             RuleDefinition before = load(id);
             if (before == null) {
@@ -62,7 +61,7 @@ public class RuleAdminService {
                 throw new IllegalArgumentException("unknown rule " + id);
             }
             RuleDefinition after = merge(before, u);
-            validate(after);
+            RuleValidator.validate(after);
             Timestamp now = new Timestamp(System.currentTimeMillis());
             Calendar utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
             String paramsJson = json.params(after.params());
@@ -77,7 +76,7 @@ public class RuleAdminService {
                         } else {
                             ps.setString(5, paramsJson);
                         }
-                        ps.setString(6, truncate(operatorId, 64));
+                        ps.setString(6, operatorId);
                         ps.setTimestamp(7, now, utc);
                         ps.setString(8, id.name());
                     });
@@ -87,8 +86,8 @@ public class RuleAdminService {
                         ps.setString(1, id.name());
                         ps.setString(2, json.snapshot(b));
                         ps.setString(3, json.snapshot(after));
-                        ps.setString(4, truncate(operatorId, 64));
-                        ps.setString(5, truncate(reason, 512));
+                        ps.setString(4, operatorId);
+                        ps.setString(5, reason);
                         ps.setTimestamp(6, now, utc);
                     });
             return after;
@@ -133,52 +132,11 @@ public class RuleAdminService {
         return update != null ? update : base;
     }
 
-    static void validate(RuleDefinition d) {
-        if (d.threshold() < 0) {
-            throw new IllegalArgumentException("threshold must be >= 0");
+    private static void checkBytes(String field, String value, int maxBytes) {
+        int bytes = value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (bytes > maxBytes) {
+            throw new IllegalArgumentException(field + " is too long: " + bytes + " bytes (max " + maxBytes
+                    + " bytes in UTF-8)");
         }
-        if (d.windowSeconds() < 1) {
-            throw new IllegalArgumentException("windowSeconds must be >= 1");
-        }
-        RuleParams p = d.params();
-        if (p == null) {
-            return;
-        }
-        PathPatternParser parser = new PathPatternParser();
-        checkPatterns(parser, "pathPatterns", p.pathPatterns());
-        checkPatterns(parser, "headerExemptPaths", p.headerExemptPaths());
-        if (d.id() == RuleId.R05 && p.pathPatterns() != null && !p.pathPatterns().isEmpty()
-                && (p.idVariable() == null || p.idVariable().isBlank())) {
-            throw new IllegalArgumentException("idVariable must not be blank for R05 when pathPatterns are set");
-        }
-        if (d.id() == RuleId.R06) {
-            if (p.samples() != null && p.samples() < 2) {
-                throw new IllegalArgumentException("samples must be >= 2");
-            }
-            if (p.cvThreshold() != null && !(p.cvThreshold() > 0)) {
-                throw new IllegalArgumentException("cvThreshold must be > 0");
-            }
-            if (p.maxMeanMs() != null && p.maxMeanMs() <= 0) {
-                throw new IllegalArgumentException("maxMeanMs must be > 0");
-            }
-        }
-    }
-
-    private static void checkPatterns(PathPatternParser parser, String field, List<String> patterns) {
-        if (patterns == null) {
-            return;
-        }
-        for (String p : patterns) {
-            try {
-                parser.parse(p);
-            } catch (RuntimeException e) {
-                throw new IllegalArgumentException("invalid path pattern in " + field + ": '" + p + "' ("
-                        + e.getMessage() + ")");
-            }
-        }
-    }
-
-    private static String truncate(String s, int max) {
-        return s.length() <= max ? s : s.substring(0, max);
     }
 }

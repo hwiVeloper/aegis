@@ -88,6 +88,7 @@ class JdbcRuleProviderIT {
     void dbUnreachableAtStartup_usesSeedThenRecoversViaSchedule() throws Exception {
         AtomicBoolean down = new AtomicBoolean(true);
         DetectionScheduler scheduler = new DetectionScheduler();
+        scheduler.start();
         try {
             JdbcRuleProvider p = RuleTestSupport.provider(flaky(down), scheduler, 20);
             p.afterPropertiesSet(); // must not throw
@@ -123,5 +124,59 @@ class JdbcRuleProviderIT {
                 return super.getConnection();
             }
         };
+    }
+
+    @Test
+    void seedRace_duplicateIsIgnoredAndDbValuesApplied() {
+        JdbcRuleProvider p = new JdbcRuleProvider(ds, new PropertiesRuleProvider(RuleTestSupport.props()), null, 1000) {
+            @Override
+            void afterExistenceCheck() {
+                // another server wins the race for R01 with an operator-tuned value
+                jdbc.update("INSERT INTO DTC_RULE (RULE_ID, ENABLED, RULE_MODE, THRESHOLD, WINDOW_SECONDS, UPDATED_BY) "
+                        + "VALUES ('R01', 1, 'ENFORCE', 50, 1, 'other')");
+            }
+        };
+        p.afterPropertiesSet();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_RULE", Integer.class)).isEqualTo(7);
+        assertThat(p.get(RuleId.R01).threshold()).isEqualTo(50);
+        assertThat(p.get(RuleId.R01).mode()).isEqualTo(RuleMode.ENFORCE);
+    }
+
+    private void assertBadRowKeepsPrevious(String badUpdate) {
+        JdbcRuleProvider p = RuleTestSupport.provider(ds, null, 1000);
+        p.afterPropertiesSet();
+        jdbc.update("UPDATE DTC_RULE SET THRESHOLD=61 WHERE RULE_ID='R02'");
+        jdbc.update(badUpdate);
+        p.refresh();
+        assertThat(p.get(RuleId.R02).threshold()).isEqualTo(61);
+        assertThat(p.get(RuleId.R04).threshold()).isEqualTo(2000); // bad row keeps previous (seed) value
+        assertThat(p.get(RuleId.R04).params().pathPatterns()).isEmpty();
+    }
+
+    @Test
+    void invalidParamsJsonRow_keepsPrevious() {
+        assertBadRowKeepsPrevious("UPDATE DTC_RULE SET THRESHOLD=1, PARAMS_JSON='{not json' WHERE RULE_ID='R04'");
+    }
+
+    @Test
+    void unknownPropertyRow_keepsPrevious() {
+        assertBadRowKeepsPrevious("UPDATE DTC_RULE SET THRESHOLD=1, PARAMS_JSON='{\"pathPattern\":[\"/a\"]}' "
+                + "WHERE RULE_ID='R04'");
+    }
+
+    @Test
+    void badPathPatternRow_keepsPrevious() {
+        assertBadRowKeepsPrevious("UPDATE DTC_RULE SET THRESHOLD=1, PARAMS_JSON='{\"pathPatterns\":[\"/a/{\"]}' "
+                + "WHERE RULE_ID='R04'");
+    }
+
+    @Test
+    void badModeRow_keepsPrevious() {
+        assertBadRowKeepsPrevious("UPDATE DTC_RULE SET THRESHOLD=1, RULE_MODE='BOGUS' WHERE RULE_ID='R04'");
+    }
+
+    @Test
+    void negativeThresholdRow_keepsPrevious() {
+        assertBadRowKeepsPrevious("UPDATE DTC_RULE SET THRESHOLD=-5 WHERE RULE_ID='R04'");
     }
 }

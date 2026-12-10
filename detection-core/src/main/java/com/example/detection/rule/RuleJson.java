@@ -12,9 +12,10 @@ final class RuleJson {
 
     private final ObjectMapper mapper;
 
-    RuleJson(ObjectMapper base) {
-        this.mapper = base.copy().setSerializationInclusion(JsonInclude.Include.NON_NULL)
-                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    /** Private mapper (never the host's): null fields omitted, unknown properties rejected (R22). */
+    RuleJson() {
+        this.mapper = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL)
+                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
     }
 
     String params(RuleParams p) {

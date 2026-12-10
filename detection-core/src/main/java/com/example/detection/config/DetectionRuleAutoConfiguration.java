@@ -5,9 +5,7 @@ import com.example.detection.ops.DetectionScheduler;
 import com.example.detection.rule.JdbcRuleProvider;
 import com.example.detection.rule.PropertiesRuleProvider;
 import com.example.detection.rule.RuleAdminService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import javax.sql.DataSource;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -16,6 +14,7 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 /**
  * DB-managed rules. Runs before the log-only fallbacks (R15) so {@link JdbcRuleProvider} wins over the properties
@@ -28,18 +27,24 @@ import org.springframework.context.annotation.Bean;
 @ConditionalOnBean(DataSource.class)
 public class DetectionRuleAutoConfiguration {
 
-    @Bean
-    @ConditionalOnMissingBean(com.example.detection.rule.RuleProvider.class)
-    JdbcRuleProvider detectionJdbcRuleProvider(DataSource dataSource, DetectionProperties props,
-            ObjectProvider<ObjectMapper> mapper, DetectionScheduler scheduler) {
-        return new JdbcRuleProvider(dataSource, new PropertiesRuleProvider(props),
-                mapper.getIfAvailable(ObjectMapper::new), scheduler, props.getSchedule().getRuleRefreshMs());
+    /** Nested so it is registered before the admin bean below, whose condition depends on it. */
+    @Configuration(proxyBeanMethods = false)
+    static class Provider {
+
+        @Bean
+        @ConditionalOnMissingBean(com.example.detection.rule.RuleProvider.class)
+        JdbcRuleProvider detectionJdbcRuleProvider(DataSource dataSource, DetectionProperties props,
+                DetectionScheduler scheduler) {
+            return new JdbcRuleProvider(dataSource, new PropertiesRuleProvider(props), scheduler,
+                    props.getSchedule().getRuleRefreshMs());
+        }
     }
 
     @Bean
+    @ConditionalOnBean(JdbcRuleProvider.class)
     @ConditionalOnMissingBean
     RuleAdminService detectionRuleAdminService(DataSource dataSource, JdbcRuleProvider provider,
-            ObjectProvider<ObjectMapper> mapper, DetectionAlertNotifier alert) {
-        return new RuleAdminService(dataSource, provider, mapper.getIfAvailable(ObjectMapper::new), alert);
+            DetectionAlertNotifier alert) {
+        return new RuleAdminService(dataSource, provider, alert);
     }
 }

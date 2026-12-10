@@ -49,4 +49,30 @@ class DetectionRuleAutoConfigurationTest {
             assertThat(ctx).doesNotHaveBean(RuleAdminService.class);
         });
     }
+
+    @Test
+    void hostRuleProvider_withDataSource_startsWithoutAdminService() {
+        runner().withUserConfiguration(Ds.class, Host.class).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            assertThat(ctx.getBean(RuleProvider.class)).isSameAs(ctx.getBean("hostRules"));
+            assertThat(ctx).doesNotHaveBean(RuleAdminService.class);
+            assertThat(ctx).doesNotHaveBean(JdbcRuleProvider.class);
+        });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class Host {
+        @Bean
+        RuleProvider hostRules() {
+            return new RuleProvider() {
+                public com.example.detection.rule.RuleDefinition get(com.example.detection.core.RuleId id) {
+                    return null;
+                }
+
+                public java.util.List<com.example.detection.rule.RuleDefinition> all() {
+                    return java.util.List.of();
+                }
+            };
+        }
+    }
 }

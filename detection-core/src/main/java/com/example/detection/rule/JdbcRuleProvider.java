@@ -3,7 +3,6 @@ package com.example.detection.rule;
 import com.example.detection.core.RuleId;
 import com.example.detection.core.RuleMode;
 import com.example.detection.ops.DetectionScheduler;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -19,6 +18,7 @@ import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.InitializingBean;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -41,13 +41,12 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
     private volatile Map<RuleId, RuleDefinition> rules;
     private volatile boolean seeded;
 
-    public JdbcRuleProvider(DataSource dataSource, RuleProvider seed, ObjectMapper mapper,
-            DetectionScheduler scheduler, long refreshMs) {
+    public JdbcRuleProvider(DataSource dataSource, RuleProvider seed, DetectionScheduler scheduler, long refreshMs) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(10);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.seed = seed;
-        this.json = new RuleJson(mapper);
+        this.json = new RuleJson();
         this.scheduler = scheduler;
         this.refreshMs = refreshMs;
         this.rules = seedMap();
@@ -69,28 +68,37 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
     }
 
     private void sync() {
-        try {
-            if (!seeded) {
+        if (!seeded) {
+            try {
                 seedIfMissing();
+            } catch (RuntimeException e) {
+                LOG.warn("rule seeding failed, will retry: {}", e.toString());
             }
-            refresh();
-        } catch (RuntimeException e) {
-            LOG.warn("rule sync failed, keeping last known rules: {}", e.toString());
         }
+        refresh();
     }
 
     /** Inserts seed rules whose RULE_ID is not in the table yet; existing rows are never touched. */
     public void seedIfMissing() {
-        tx.executeWithoutResult(s -> {
-            Set<String> existing = new HashSet<>(jdbc.queryForList("SELECT RULE_ID FROM DTC_RULE", String.class));
-            for (RuleDefinition d : seed.all()) {
-                if (!existing.contains(d.id().name())) {
-                    jdbc.update("INSERT INTO DTC_RULE (RULE_ID, ENABLED, RULE_MODE, THRESHOLD, WINDOW_SECONDS, "
-                            + "PARAMS_JSON, UPDATED_BY, UPDATED_AT) VALUES (?,?,?,?,?,?,?,?)", ps -> bind(ps, d));
-                }
+        Set<String> existing = new HashSet<>(jdbc.queryForList("SELECT RULE_ID FROM DTC_RULE", String.class));
+        afterExistenceCheck();
+        for (RuleDefinition d : seed.all()) {
+            if (existing.contains(d.id().name())) {
+                continue;
             }
-        });
+            try {
+                tx.executeWithoutResult(s -> jdbc.update("INSERT INTO DTC_RULE (RULE_ID, ENABLED, RULE_MODE, "
+                        + "THRESHOLD, WINDOW_SECONDS, PARAMS_JSON, UPDATED_BY, UPDATED_AT) VALUES (?,?,?,?,?,?,?,?)",
+                        ps -> bind(ps, d)));
+            } catch (DuplicateKeyException e) {
+                // another server seeded this rule first; its row wins
+            }
+        }
         seeded = true;
+    }
+
+    /** Test hook between the existence check and the inserts (to simulate a seeding race). */
+    void afterExistenceCheck() {
     }
 
     private void bind(PreparedStatement ps, RuleDefinition d) throws SQLException {
@@ -118,21 +126,39 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
             jdbc.query("SELECT RULE_ID, ENABLED, RULE_MODE, THRESHOLD, WINDOW_SECONDS, PARAMS_JSON FROM DTC_RULE",
                     rs -> {
                         String rid = rs.getString(1);
+                        RuleId id = parseId(rid);
                         try {
-                            RuleId id = RuleId.valueOf(rid);
-                            next.put(id, new RuleDefinition(id, rs.getInt(2) != 0, RuleMode.valueOf(rs.getString(3)),
-                                    rs.getLong(4), rs.getLong(5), json.params(rs.getString(6))));
+                            if (id == null) {
+                                throw new IllegalArgumentException("unknown RULE_ID");
+                            }
+                            RuleDefinition def = new RuleDefinition(id, rs.getInt(2) != 0,
+                                    RuleMode.valueOf(rs.getString(3)), rs.getLong(4), rs.getLong(5),
+                                    json.params(rs.getString(6)));
+                            RuleValidator.validate(def);
+                            next.put(id, def);
                         } catch (RuntimeException e) {
-                            RuleDefinition keep = current.get(parseId(rid));
-                            LOG.warn("ignoring invalid DTC_RULE row {} ({}), keeping previous value", rid, e.toString());
+                            warnInvalidRow(rid, e);
+                            RuleDefinition keep = id == null ? null : current.get(id);
                             if (keep != null) {
-                                next.put(keep.id(), keep);
+                                next.put(id, keep);
                             }
                         }
                     });
             this.rules = next;
         } catch (RuntimeException e) {
             LOG.warn("rule refresh failed, keeping last known rules: {}", e.toString());
+        }
+    }
+
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> lastRowWarn =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void warnInvalidRow(String rid, RuntimeException e) {
+        long now = System.currentTimeMillis();
+        Long prev = lastRowWarn.get(String.valueOf(rid));
+        if (prev == null || now - prev >= 60_000) {
+            lastRowWarn.put(String.valueOf(rid), now);
+            LOG.warn("ignoring invalid DTC_RULE row {} ({}), keeping previous value", rid, e.toString());
         }
     }
 
