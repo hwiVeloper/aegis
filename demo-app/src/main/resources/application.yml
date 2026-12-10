@@ -21,9 +21,12 @@ demo:
       port: ${DEMO_REDIS_WRITE2_PORT:6380}
 
 detection:
-  hmac-secret: ${DETECTION_HMAC_SECRET:demo-only-secret}
+  # M14: no fallback secrets outside the local profile. A missing DETECTION_HMAC_SECRET fails startup with
+  # "detection.hmac-secret must be set"; a missing DETECTION_ADMIN_API_KEY keeps the admin API closed (401
+  # ADMIN_KEY_NOT_CONFIGURED). Set both per environment (JEUS: JVM -D options or environment of the server).
+  hmac-secret: ${DETECTION_HMAC_SECRET:}
   admin:
-    api-key: ${DETECTION_ADMIN_API_KEY:demo-admin-key}
+    api-key: ${DETECTION_ADMIN_API_KEY:}
   # Seeds for an empty DTC_RULE table only; afterwards the table (admin API) is the source of truth.
   rules:
     R01:

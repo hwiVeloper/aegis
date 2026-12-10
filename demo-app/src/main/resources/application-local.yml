@@ -10,3 +10,9 @@ demo:
     write2:
       host: 127.0.0.1
       port: 16380
+
+# Demo-only secrets for the local profile (never use these anywhere else).
+detection:
+  hmac-secret: ${DETECTION_HMAC_SECRET:demo-only-secret}
+  admin:
+    api-key: ${DETECTION_ADMIN_API_KEY:demo-admin-key}

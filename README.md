@@ -23,6 +23,8 @@ $env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=E:/tmp"
 
 `local` 프로파일은 `LocalInfraConfig` 가 임베디드 Redis 2대(127.0.0.1:16379, 16380)와 인메모리 H2 를 띄우고 `detection/schema-oracle.sql` 을 적용합니다. 종료는 Ctrl+C 로 하세요(강제 종료하면 Redis 프로세스가 남을 수 있음).
 
+데모용 비밀값(`demo-only-secret`, 운영 API 키 `demo-admin-key`)은 **`local` 프로파일(`application-local.yml`)에만** 있습니다. 기본 프로파일은 환경변수 `DETECTION_HMAC_SECRET`(없으면 기동 실패: `detection.hmac-secret must be set`)과 `DETECTION_ADMIN_API_KEY`(없으면 운영 API 가 모든 요청에 401 `ADMIN_KEY_NOT_CONFIGURED`)를 요구합니다.
+
 ### 공격 시나리오 실행
 
 앱이 떠 있는 상태에서 다른 터미널에서 실행합니다.
@@ -83,11 +85,22 @@ curl.exe -X PUT -H "X-Admin-Api-Key: demo-admin-key" -H "X-Operator-Id: tester" 
 - `demo-app` 의 `EndToEndDetectionTest`, `FailedAuthDetectionTest`, `RedisFailoverE2ETest` 는 실제 HTTP(`RANDOM_PORT`)로 필터-인터셉터-Redis-증적 전 구간을 검증합니다. `RedisFailoverE2ETest` 는 자기 전용 Redis 2대를 띄워 한 대를 정지시킵니다.
 - 1초 윈도우 버스트는 다음 초 경계 +50ms 에 맞춰 보냅니다. 테스트에서는 노드 타임아웃을 500ms 로 올립니다(운영 기본값은 50ms).
 
-### 차원별 상한과 보류된 DEVICE 제한 (R35)
+### 차원별 상한과 DEVICE 제한 보류 (R35, R39: `detection.web.defer-device-throttle`)
 
-DEVICE 차원은 `THROTTLE` 까지만 올라갑니다(IP 는 `TEMP_BLOCK`, USER 는 `LONG_BLOCK`). 사전 인증 필터에서 **DEVICE 차원만의 THROTTLE 거절**은 바로 끊지 않고 보류합니다. 요청을 인증 후 단계까지 보내 USER 차원도 카운트하고, 두 판정 중 엄격한 쪽으로 응답합니다. 그래서 한 기기로 계속 공격하는 고객도 USER 단계가 올라가 4번째 윈도우에서 `TEMPORARILY_BLOCKED`(+ `DTC_BLOCK`) 에 이릅니다(`burst_escalatesAcrossWindows`). 보류하지 않는 경우: 차단 키(blk) 적중, IP 차원 거절, IP 만 있는 R07 거절(403) — 이들은 필터에서 즉시 끊습니다.
+DEVICE 차원은 `THROTTLE` 까지만 올라갑니다(IP 는 `TEMP_BLOCK`, USER 는 `LONG_BLOCK`). 기본값(`detection.web.defer-device-throttle=true`)에서는 사전 인증 필터의 **DEVICE 차원만의 THROTTLE 거절**을 바로 끊지 않고 보류합니다. 요청을 인증 후 단계까지 보내 USER 차원도 카운트하고, 두 판정 중 엄격한 쪽으로 응답합니다. 그래서 한 기기로 계속 공격하는 고객도 USER 단계가 올라가 4번째 윈도우에서 `TEMPORARILY_BLOCKED`(+ `DTC_BLOCK`) 에 이릅니다(`burst_escalatesAcrossWindows`). 필터에서 즉시 끊는 경우: 차단 키(blk) 적중, IP 차원 거절.
 
-주의: 보류된 거절은 인증 후 인터셉터에 도달하는 요청에만 적용됩니다. 기존 인증이 먼저 401 로 응답한 요청, 매핑되지 않은 URL 등은 보류된 429 를 적용받지 않습니다(데이터 응답이 없으므로 허용). 식별 가능한 CI 가 없는 DEVICE 만의 버스트는 `RATE_LIMITED` 에 머뭅니다(`burst_deviceOnly_staysThrottled`). 비용: 제한 대상 요청도 기존 인증과 Redis 판정 1회를 추가로 거칩니다.
+**IP 만 있는 R07 거절(403)은 필터가 아니라 인증 후 인터셉터에서 적용됩니다**(`DetectionEngine.evaluatePostAuth`). 기기 헤더가 있는 R07 위반은 DEVICE(인증 전)와 USER(인증 후, 로그인 시) 모두에 요청당 1회씩 셉니다.
+
+주의: 보류된 거절과 IP 전용 R07 거절은 **인증 후 인터셉터에 도달하는 요청에만** 적용됩니다. 기존 인증이 먼저 401 로 응답한 요청, 매핑되지 않은 URL, **DispatcherServlet 밖의 엔드포인트**(별도 서블릿, 정적 리소스 서블릿 등)는 적용받지 않습니다(데이터 응답이 없으므로 허용). 식별 가능한 CI 가 없는 DEVICE 만의 버스트는 `RATE_LIMITED` 에 머뭅니다(`burst_deviceOnly_staysThrottled`). 비용: 제한 대상 요청도 기존 인증과 Redis 판정 1회를 추가로 거칩니다.
+
+**트레이드오프(실서비스에서 선택):**
+
+| 설정 | 강한 쪽 | 약한 쪽 |
+|---|---|---|
+| `true` (기본) | 한 기기·한 계정 스크래핑이 USER 단계로 TEMP/LONG 차단까지 올라감 | 한 기기에서 계정 토큰을 바꿔 가며 기존 인증을 두드리는 **토큰 스터핑**은 401 로 끝나 DEVICE 제한이 안 걸림 → IP R03(1분 600회)만 남음 |
+| `false` | DEVICE THROTTLE 을 기존 인증 **앞에서** 429 로 끊어 단일 기기 토큰 스터핑을 막음 | 한 기기·한 계정 스크래핑은 USER 가 카운트되지 않아 THROTTLE 이상 올라가지 않음(차단 이력·알림 없음) |
+
+기존 인증이 계정·기기별 실패 횟수 제한을 이미 하고 있으면 `true`, 없으면 `false` 를 검토하세요.
 
 ## 3. 빌드 / JEUS 배포 (WAR)
 
@@ -98,12 +111,15 @@ DEVICE 차원은 `THROTTLE` 까지만 올라갑니다(IP 는 `TEMP_BLOCK`, USER 
 `bootWar`(`demo-app-0.0.1-SNAPSHOT.war`)는 단독 실행형이며 JEUS 에는 `-plain.war` 를 배포합니다.
 
 - 톰캣 등 내장 서버는 `providedRuntime` 이라 WAR 에 들어가지 않습니다. 임베디드 Redis 와 H2 는 `developmentOnly` 라 WAR 에 포함되지 않습니다(`unzip -l` 로 `embedded-redis`, `h2` 가 없는지 확인). `LocalInfraConfig` 는 `@Profile("local")` 이라 운영에서는 로드되지 않습니다.
-- `ServletInitializer` 가 WAR 부트스트랩 진입점입니다. 이미 JEUS 가 제공하는 서블릿 API/JDBC 드라이버가 있으면 중복 포함을 점검하세요(`ojdbc11` 이 WAR 의 `WEB-INF/lib` 에 들어갑니다).
+- `ServletInitializer` 가 WAR 부트스트랩 진입점입니다. 이미 JEUS 가 제공하는 서블릿 API/JDBC 드라이버가 있으면 중복 포함을 점검하세요(데모는 `ojdbc11` 을 직접 `runtimeOnly` 로 넣어 WAR 의 `WEB-INF/lib` 에 들어갑니다).
+- **라이브러리 의존성(R40):** `detection-core` 는 스타터를 끌어오지 않습니다(`spring-webmvc`, `spring-boot-autoconfigure`, `spring-jdbc`, `spring-data-redis`+`lettuce-core`, `micrometer-core`, `jackson-databind` 만; 서블릿 API 는 compileOnly). 내장 톰캣·Actuator·Bean Validation·JDBC 드라이버는 **호스트가** 가져옵니다(데모의 `build.gradle` 참고). Actuator 가 없어도 동작하며 메트릭은 내부 레지스트리에 쌓입니다.
 - **DataSource:** JNDI 를 쓰려면 `spring.datasource.jndi-name=jdbc/detectionDS` (JEUS 콘솔에서 만든 이름). URL 방식이면 `spring.datasource.url/username/password`.
 - **서버별 식별자:** 서버마다 `detection.server-id` 를 다르게 지정합니다(증적·폴백 파일명에 사용). 비우면 호스트명을 씁니다.
 - **필터 디스패치:** 탐지 필터는 `REQUEST` 디스패치에만 걸립니다. JEUS/Spring 의 `ErrorPageFilter` 로 `ERROR` 디스패치가 다시 들어와도 중복 카운트하지 않습니다.
-- **신뢰 프록시:** `detection.identity.trusted-proxies` 에 WebtoB/L4 의 CIDR 을 지정해야 `X-Forwarded-For` 의 실제 클라이언트 IP 를 씁니다. 지정하지 않으면 소켓 주소(= 프록시 IP)로 판정하므로 전 고객이 한 IP 로 보입니다.
-- **타임아웃:** Oracle 쪽은 `oracle.jdbc.ReadTimeout`(밀리초)과 커넥션 풀의 대기 시간(pool wait timeout)을 반드시 설정하세요. 증적 기록은 비동기라 요청을 막지 않지만, 풀 고갈이 룰 갱신·차단 동기화·운영 API 를 멈출 수 있습니다.
+- **신뢰 프록시:** `detection.identity.trusted-proxies` 에 WebtoB/L4 의 CIDR 을 지정해야 `X-Forwarded-For` 의 실제 클라이언트 IP 를 씁니다. 지정하지 않으면 소켓 주소(= 프록시 IP)로 판정하므로 전 고객이 한 IP 로 보입니다. **`X-Forwarded-For` 항목에 포트가 붙은 값(`1.2.3.4:5678`)은 IP 로 인정하지 않고 건너뜁니다.** WebtoB/L4 가 포트를 덧붙이면 모든 고객이 프록시 IP 로 판정되므로, 프록시가 포트 없이 IP 만 넣도록 설정하세요.
+- **타임아웃:** Oracle 쪽은 `oracle.jdbc.ReadTimeout`(밀리초)과 커넥션 풀의 대기 시간(pool wait timeout)을 반드시 설정하세요. 요청 스레드는 Oracle 을 건드리지 않습니다: 증적은 비동기 큐(7절), 자동 차단 이력(`DTC_BLOCK` SYSTEM 행)도 전용 단일 스레드가 씁니다(R37, 큐 1,000 `detection.evidence.block-queue-capacity`, 넘치거나 DB 오류면 폴백 파일). 다만 풀 고갈은 룰 갱신·차단 동기화·운영 API 를 멈출 수 있습니다.
+- **폴백 파일 경로:** 기본값 `logs/detection-evidence-<serverId>.log` 는 **JVM 작업 디렉터리(JEUS 서버의 기동 위치) 기준 상대 경로**라 위치가 서버 설정에 따라 달라집니다. 운영에서는 `detection.evidence.fallback-file` 에 서버별 **절대 경로**를 지정하세요(예: `/app/logs/detection/detection-evidence-jeus1.log`).
+- **Oracle 버전:** 스키마는 `GENERATED BY DEFAULT AS IDENTITY`, 조회는 `OFFSET ... FETCH NEXT` 를 쓰므로 **Oracle 12c 이상**이 필요합니다. 테스트는 H2(Oracle 모드)로만 돌았으니 운영 투입 전 실제 Oracle 에서 스키마 적용과 증적 배치 1회(앱 기동 → 이벤트 발생 → `DTC_EVENT` 확인), 운영 API 조회 1회를 반드시 확인하세요.
 - **스키마:** Oracle 에는 `detection-core/src/main/resources/detection/schema-oracle.sql` 을 DBA 가 적용합니다(`detection-core` jar 안에도 `detection/schema-oracle.sql` 로 들어 있음). 예: `sqlplus detection/<비밀번호>@//dbhost:1521/SERVICE @detection-core/src/main/resources/detection/schema-oracle.sql`. `DTC_EVENT`/`DTC_BLOCK` 등의 TIMESTAMP 컬럼에는 **UTC** 시각이 들어갑니다. 화면/리포트에서 KST 로 변환하세요.
 - **Redis 연결(기본 프로파일):** `demo.redis.read|write1|write2.host/port`(데모 설정). 실서비스에서는 아래 이식 체크리스트처럼 공통 모듈의 연결을 사용합니다.
 
@@ -117,8 +133,11 @@ DEVICE 차원은 `THROTTLE` 까지만 올라갑니다(IP 는 `TEMP_BLOCK`, USER 
 6. **헤더명:** 앱이 보내는 헤더가 다르면 `detection.identity.app-version-header`, `os-header`, `os-version-header`, `device-id-header` 로 맞춥니다 (기본 `X-App-Version`, `X-Device-Os`, `X-Os-Version`, `X-Device-Id`).
 7. **HMAC 비밀키:** `detection.hmac-secret` — CI·디바이스 ID 해시(HMAC-SHA256)에 쓰는 키입니다. 코드/설정 파일에 두지 말고 환경변수·비밀 저장소에서 주입하고, 바꾸면 기존 이력과 주체 해시가 이어지지 않으므로 변경 계획을 세웁니다. 원문 CI·디바이스 ID 는 Redis·로그·DB 어디에도 남지 않습니다.
 8. **운영 API 노출 위치:** `/internal/detection/**`(변경: `detection.admin.base-path`)는 사내망 전용으로 노출합니다. `detection.admin.api-key`(32자 이상 랜덤 권장; 비면 모든 요청 401), `detection.admin.allowed-ips`(IP/CIDR)로 제한하고, WebtoB 에서 외부 경로를 차단하세요. 이 경로는 탐지 대상에서 제외됩니다.
-9. **룰은 MONITOR 로 시작:** 처음에는 모든 룰을 `MONITOR`(차단 없이 이벤트만, 예상 조치 `WOULD_BE_ACTION` 기록)로 두고 `DTC_EVENT` 로 오탐을 확인·임계치를 튜닝한 뒤 룰별로 `ENFORCE` 로 전환합니다 (운영 API `PUT /rules/{ruleId}`; 30초 안에 모든 서버에 반영). `detection.force-monitor=true` 는 전체 긴급 강등 스위치입니다.
-10. **룰 시드:** yml 의 `detection.rules.*` 는 `DTC_RULE` 이 비어 있을 때만 시드로 쓰입니다. 이후에는 DB(운영 API)가 원본입니다. 데모 시드: R01·R03·R07 `ENFORCE`, 나머지 `MONITOR`; R04 경로 `/api/accounts, /api/accounts/*, /api/transactions`, R05 경로 `/api/accounts/{id}`(`idVariable: id`), R07 헤더 예외 `/web/**`(웹뷰).
+9. **룰은 MONITOR 로 시작:** 처음에는 모든 룰을 `MONITOR`(차단 없이 이벤트만, 예상 조치 `WOULD_BE_ACTION` 기록)로 두고 `DTC_EVENT` 로 오탐을 확인·임계치를 튜닝한 뒤 룰별로 `ENFORCE` 로 전환합니다 (운영 API `PUT /rules/{ruleId}`; 30초 안에 모든 서버에 반영). `detection.force-monitor=true` 는 새 위반으로 인한 **새 제한·차단만** 막는 긴급 강등 스위치입니다. **이미 걸린 차단(Redis `blk:` 키: TEMP/LONG/MANUAL)은 풀지 않습니다.** 탐지를 완전히 끄는 진짜 비상 스위치는 `detection.enabled=false`(필터·인터셉터 자체가 등록되지 않음, 재기동 필요)이고, 다시 켰을 때 남은 차단이 살아나지 않도록 운영 API 로 차단을 해제(`POST /blocks/{id}/release`)하세요.
+10. **룰 시드:** yml 의 `detection.rules.*` 는 `DTC_RULE` 이 비어 있을 때만 시드로 쓰입니다. 이후에는 DB(운영 API)가 원본입니다. 데모 시드: R01·R03·R07 `ENFORCE`, 나머지 `MONITOR`; R04 경로 `/api/accounts, /api/accounts/*, /api/transactions`, R05 경로 `/api/accounts/{id}`(`idVariable: id`), R07 헤더 예외 `/web/**`(웹뷰). `PARAMS_JSON` 과 변경 이력 스냅샷은 4,000바이트(UTF-8, 한글 3바이트) 이하여야 하며 넘으면 400 입니다.
+11. **룰 파라미터와 순차 배포:** `PARAMS_JSON` 은 모르는 필드를 거부합니다(`FAIL_ON_UNKNOWN_PROPERTIES`, R22). 새 버전이 파라미터 필드를 추가한 경우 **모든 서버가 새 버전으로 올라간 뒤에** 그 필드를 운영 API 로 쓰세요. 순차 배포 중에 쓰면 구버전 서버는 그 행을 무효로 보고 이전 값을 유지(WARN 로그)하므로 서버마다 룰이 달라집니다.
+12. **제외 대상:** `detection.exclusions.ips` 는 단일 IP(표기 무관, 정규화 비교)와 CIDR(`10.0.0.0/8`)을 받습니다. 잘못된 값은 기동 실패로 알려 줍니다. `exclusions.paths` 는 경로 패턴, `exclusions.subject-hashes` 는 HMAC 해시입니다.
+13. **알림 구현:** 사내 `DetectionAlertNotifier` 빈의 `blockStarted` 는 **요청 스레드에서** 호출됩니다(차단이 시작된 그 요청). 메신저·메일 전송처럼 느린 작업은 자체 비동기 큐로 넘기고 즉시 반환하게 구현하세요. 막히면 해당 요청 응답이 늦어집니다.
 
 ## 5. 룰·단계 요약
 
@@ -132,7 +151,9 @@ DEVICE 차원은 `THROTTLE` 까지만 올라갑니다(IP 는 `TEMP_BLOCK`, USER 
 | R06 | USER/DEVICE | 최근 20회 호출 간격 변동계수 < 0.1 이고 평균 < 2초 |
 | R07 | DEVICE/USER/IP | 필수 헤더 누락 또는 차단 User-Agent(웹뷰 경로 예외) |
 
-단계(차원별 독립): 1시간 내 위반 1회 `WARN`(통과), 2~3회 `THROTTLE`(429 `RATE_LIMITED`), 4회 이상 `TEMP_BLOCK`(10분, 429 `TEMPORARILY_BLOCKED`), 24시간 내 TEMP_BLOCK 3회 `LONG_BLOCK`(24시간). 자동 상승 상한: USER→LONG_BLOCK, IP→TEMP_BLOCK, DEVICE→THROTTLE. 응답: `{"code": "RATE_LIMITED" | "TEMPORARILY_BLOCKED" | "BLOCKED", "message": "...", "retryAfterSeconds": n}` (`BLOCKED` 는 403, 나머지는 429).
+단계(차원별 독립): 1시간 내 위반 1회 `WARN`(통과), 2~3회 `THROTTLE`(429 `RATE_LIMITED`), 4회 이상 `TEMP_BLOCK`(10분, 429 `TEMPORARILY_BLOCKED`), 24시간 내 TEMP_BLOCK 3회 `LONG_BLOCK`(24시간). 자동 상승 상한: USER→LONG_BLOCK, IP→TEMP_BLOCK, DEVICE→THROTTLE. 응답: `{"code": "RATE_LIMITED" | "TEMPORARILY_BLOCKED" | "BLOCKED", "message": "...", "retryAfterSeconds": n}` (`BLOCKED` 는 403, 나머지는 429). 여러 차원이 동시에 거절하면 코드 심각도(`BLOCKED` > `TEMPORARILY_BLOCKED` > `RATE_LIMITED`) 순, 같으면 긴 `Retry-After` 를 씁니다.
+
+`RATE_LIMITED` 의 `Retry-After` 는 위반한 룰의 **윈도우 길이**입니다(위반 룰 중 최댓값). R04(조회 1일 2,000회)로 제한되면 `Retry-After: 86400` 이 나갑니다. 실제로는 다음 일 버킷(09:00 KST)에 풀리므로 클라이언트에 "하루 뒤 재시도"로 보입니다. 앱이 이 값을 그대로 대기 시간으로 쓰지 않도록 안내하세요(값 변경은 보류된 과제).
 
 ## 6. Redis 메모리 추정
 
@@ -175,9 +196,10 @@ Redis 키는 접두사 `det:` 를 쓰고 모든 키에 TTL 이 있습니다. 판
 ## 7. 증적 · 보관 · 메트릭
 
 - **증적(Oracle):** 요청 스레드는 메모리 큐(기본 10,000)에 넣기만 하고, 별도 스레드가 500건 또는 1초마다 배치 INSERT 합니다. 큐 포화·DB 오류 시 `logs/detection-evidence-<serverId>.log`(JSON Lines, `detection.evidence.fallback-file` 로 변경)에 남깁니다. 종료 시 큐를 비우고 내려갑니다.
-- **재적재:** 폴백 파일을 Oracle 로 되돌리려면 운영 API `POST /internal/detection/evidence/reimport`. 이벤트 ID(UUID)의 유니크 제약으로 중복은 걸러집니다.
+- **재적재(R38):** **각 서버가 자기 폴백 파일을 5분마다 자동으로** Oracle 에 되돌립니다(`detection.evidence.reimport-ms`, 0 이하면 자동 재적재 끔; 파일이 서버별이라 락 없음). 운영 API `POST /internal/detection/evidence/reimport` 는 **호출을 받은 서버의 파일만** 재적재하며 응답의 `serverId` 로 어느 서버였는지 보여 줍니다(L4 뒤에서는 원하는 서버를 고를 수 없으니 자동 재적재를 기본으로 보세요). 이벤트 ID(UUID)의 유니크 제약으로 중복은 걸러집니다.
+- **차단 이력 폴백(R37):** 자동 차단의 `DTC_BLOCK` 행을 쓰지 못하면 같은 폴백 파일에 `"type":"BLOCK"` 줄로 남고, 재적재가 같은 주체·유형·시작시각(±5초)의 SYSTEM 행이 없을 때만 넣습니다(응답 `blocksRead`/`blocksInserted`). 차단 자체는 Redis 에 이미 걸려 있습니다. 자동 차단 행은 이번 요청에서 Lua 가 차단 키를 **새로 만든** 경우에만 생깁니다(R36): 한 노드에만 남은 차단은 새 행을 만들지 않습니다.
 - **보관/정리:** 기본 365일(`detection.evidence.retention-days`, 최소 1). 매일 03:30(`detection.schedule.purge-cron`, JVM 기본 시간대) 정리 배치가 도는데, 서버 여러 대가 동시에 실행하지 않도록 Redis 락을 씁니다. 사내 보관 규정이 다르면 설정만 바꿉니다.
 - **주기:** 룰 갱신 30초(`detection.schedule.rule-refresh-ms`), 차단 동기화 60초(`block-sync-ms`; Oracle 의 유효 차단을 양쪽 Redis 에 다시 써서 노드 재시작 후에도 복구).
 - **메트릭(Micrometer, `/actuator/metrics/<이름>`):** `detection.decisions`(tag `action`; 요청당 최종 판정 1회), `detection.violations`(tag `rule`, `enforce`), `detection.redis.node.errors`(tag `node`), `detection.evaluation.duration`(Redis 판정 시간), `detection.evidence.fallback`(폴백 파일로 우회한 이벤트 수), `detection.evidence.queue.size`(증적 큐 길이). 태그 값은 룰ID·조치·노드명뿐이며 고객/IP/경로는 쓰지 않습니다.
-- **알림:** Redis 노드 장애, 증적 폴백, 차단 시작, 룰 변경은 `DetectionAlertNotifier` 로 전달됩니다. 기본 구현은 로그입니다(장애성 알림은 60초에 1회로 제한). 사내 알림 시스템에 연결하려면 이 인터페이스의 빈을 등록하세요.
+- **알림:** Redis 노드 장애, 증적 폴백, 차단 시작, 룰 변경은 `DetectionAlertNotifier` 로 전달됩니다. 기본 구현은 로그입니다(장애성 알림은 60초에 1회로 제한). 사내 알림 시스템에 연결하려면 이 인터페이스의 빈을 등록하세요. `blockStarted` 는 요청 스레드에서 불리므로 **막히지 않게**(자체 비동기 전송) 구현해야 합니다(4절 13).
 - **fail-open:** 탐지 로직의 어떤 예외도 요청을 실패시키지 않습니다. Redis 2대가 모두 실패/타임아웃이면 통과시키고 오류를 기록·알림합니다.

@@ -47,6 +47,9 @@ abstract class AbstractE2E {
         r.add("spring.datasource.username", () -> "sa");
         r.add("spring.datasource.password", () -> "");
         r.add("spring.datasource.driver-class-name", () -> "org.h2.Driver");
+        // the default profile has no fallback secrets (M14)
+        r.add("detection.hmac-secret", () -> "e2e-test-hmac-secret");
+        r.add("detection.admin.api-key", () -> "demo-admin-key");
         r.add("detection.evidence.flush-interval-ms", () -> "100");
         // 50ms is the production default; a cold test JVM would turn JIT pauses into fail-open noise.
         r.add("detection.redis.node-timeout-ms", () -> "500");
