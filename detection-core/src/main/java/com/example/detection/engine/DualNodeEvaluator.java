@@ -1,6 +1,11 @@
 package com.example.detection.engine;
 
 import com.example.detection.ops.DetectionAlertNotifier;
+import com.example.detection.ops.DetectionMetrics;
+import com.example.detection.ops.LogThrottle;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -17,16 +22,39 @@ public class DualNodeEvaluator {
     private final DetectionScriptRunner runner;
     private final long timeoutMs;
     private final DetectionAlertNotifier alert;
+    private final DetectionMetrics metrics;
+    private final LogThrottle nodeWarnThrottle;
 
     public DualNodeEvaluator(DetectionRedisNodes nodes, DetectionScriptRunner runner, long timeoutMs,
             DetectionAlertNotifier alert) {
+        this(nodes, runner, timeoutMs, alert, new DetectionMetrics(new SimpleMeterRegistry()));
+    }
+
+    public DualNodeEvaluator(DetectionRedisNodes nodes, DetectionScriptRunner runner, long timeoutMs,
+            DetectionAlertNotifier alert, DetectionMetrics metrics) {
+        this(nodes, runner, timeoutMs, alert, metrics, Clock.systemUTC());
+    }
+
+    public DualNodeEvaluator(DetectionRedisNodes nodes, DetectionScriptRunner runner, long timeoutMs,
+            DetectionAlertNotifier alert, DetectionMetrics metrics, Clock clock) {
         this.nodes = nodes;
         this.runner = runner;
         this.timeoutMs = timeoutMs;
         this.alert = alert;
+        this.metrics = metrics;
+        this.nodeWarnThrottle = new LogThrottle(clock);
     }
 
     public MergedResult evaluate(long nowMs, List<SubjectCheck> checks, EscalationPolicy p) {
+        Timer.Sample sample = metrics.startEvaluation();
+        try {
+            return doEvaluate(nowMs, checks, p);
+        } finally {
+            metrics.stopEvaluation(sample);
+        }
+    }
+
+    private MergedResult doEvaluate(long nowMs, List<SubjectCheck> checks, EscalationPolicy p) {
         List<NamedNode> writeNodes = nodes.writeNodes();
         List<CompletableFuture<NodeResult>> futures = new ArrayList<>(writeNodes.size());
         for (NamedNode node : writeNodes) {
@@ -42,7 +70,12 @@ public class DualNodeEvaluator {
             if (f.isCompletedExceptionally()) {
                 String cause = describe(f);
                 failures.add(name + ": " + cause);
-                LOG.warn("Detection evaluation failed on Redis node '{}': {}", name, cause);
+                metrics.redisNodeError(name);
+                long suppressed = nodeWarnThrottle.tryAcquire(name);
+                if (suppressed >= 0) {
+                    LOG.warn("Detection evaluation failed on Redis node '{}': {}{}", name, cause,
+                            LogThrottle.suffix(suppressed));
+                }
             } else {
                 ok.add(f.join());
             }

@@ -1,7 +1,8 @@
 package com.example.detection.ops;
 
+import java.time.Clock;
 import java.time.Duration;
-import java.time.ZoneId;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,7 +35,17 @@ public class DetectionScheduler implements SmartLifecycle, DisposableBean {
     private final Object lock = new Object();
     private final List<Registration> registrations = new ArrayList<>();
     private final ConcurrentHashMap<String, long[]> lastLog = new ConcurrentHashMap<>();
+    private final Clock clock;
     private ScheduledExecutorService executor;
+
+    public DetectionScheduler() {
+        this(Clock.systemDefaultZone());
+    }
+
+    /** @param clock source of "now" and of the cron time zone (default: system clock, system zone) */
+    public DetectionScheduler(Clock clock) {
+        this.clock = clock;
+    }
 
     public void scheduleWithFixedDelay(String name, Runnable task, long delayMs) {
         if (delayMs < 1) {
@@ -61,29 +72,51 @@ public class DetectionScheduler implements SmartLifecycle, DisposableBean {
         if (r.cron() == null) {
             exec.scheduleWithFixedDelay(guarded(r), r.delayMs(), r.delayMs(), TimeUnit.MILLISECONDS);
         } else {
-            scheduleNext(exec, r, ZonedDateTime.now(ZoneId.systemDefault()));
+            ZonedDateTime next = r.cron().next(ZonedDateTime.now(clock));
+            if (next != null) {
+                scheduleFire(exec, r, next);
+            }
         }
     }
 
-    /** Next fire time is computed from the later of "now" and the previous scheduled time (no double fire). */
-    private void scheduleNext(ScheduledExecutorService exec, Registration r, ZonedDateTime from) {
-        ZonedDateTime next = r.cron().next(from);
-        if (next == null) {
-            return;
-        }
-        long delay = Math.max(1, Duration.between(ZonedDateTime.now(next.getZone()), next).toMillis());
+    /**
+     * Runs the task at {@code fire}. The executor measures delays on the monotonic clock while cron times are wall
+     * clock, and the delay is a whole number of milliseconds, so the executor can wake slightly before the fire time.
+     * Running then would put this fire and the previous one into the same wall-clock second (and the next fire
+     * computation would still be right, but observers see a double fire). So an early wake-up only re-arms the same
+     * fire for the remaining time.
+     */
+    private void scheduleFire(ScheduledExecutorService exec, Registration r, ZonedDateTime fire) {
+        long delay = delayMillis(clock.instant(), fire.toInstant());
         try {
             exec.schedule(() -> {
+                if (clock.instant().isBefore(fire.toInstant())) {
+                    scheduleFire(exec, r, fire);
+                    return;
+                }
                 try {
                     guarded(r).run();
                 } finally {
-                    ZonedDateTime now = ZonedDateTime.now(next.getZone());
-                    scheduleNext(exec, r, now.isAfter(next) ? now : next);
+                    ZonedDateTime next = nextFire(r.cron(), fire, ZonedDateTime.now(clock));
+                    if (next != null) {
+                        scheduleFire(exec, r, next);
+                    }
                 }
             }, delay, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException e) {
             // stopped meanwhile
         }
+    }
+
+    /** Milliseconds from {@code now} until {@code fire}, rounded up (never wake early), at least 1. */
+    static long delayMillis(Instant now, Instant fire) {
+        long nanos = Duration.between(now, fire).toNanos();
+        return Math.max(1, Math.floorDiv(nanos + 999_999, 1_000_000));
+    }
+
+    /** Next fire time: strictly after both {@code now} and the previous scheduled fire time (R23). */
+    static ZonedDateTime nextFire(CronExpression cron, ZonedDateTime previousFire, ZonedDateTime now) {
+        return cron.next(now.isAfter(previousFire) ? now : previousFire);
     }
 
     private Runnable guarded(Registration r) {

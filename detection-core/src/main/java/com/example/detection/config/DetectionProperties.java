@@ -57,6 +57,7 @@ public class DetectionProperties implements InitializingBean {
     @Override
     public void afterPropertiesSet() {
         validateAdminBasePath();
+        validateRetention();
         if (rulesMerged) {
             return;
         }
@@ -67,6 +68,14 @@ public class DetectionProperties implements InitializingBean {
         });
         this.rules = merged;
         this.rulesMerged = true;
+    }
+
+    /** A retention below one day would let the purge job delete current evidence. */
+    private void validateRetention() {
+        if (evidence.getRetentionDays() < 1) {
+            throw new IllegalStateException("detection.evidence.retention-days must be >= 1 but was "
+                    + evidence.getRetentionDays());
+        }
     }
 
     /**
@@ -287,11 +296,15 @@ public class DetectionProperties implements InitializingBean {
     public static class Schedule {
         private long ruleRefreshMs = 30000;
         private long blockSyncMs = 60000;
+        /** Evidence purge, Spring cron (6 fields), evaluated in the JVM's default time zone. */
+        private String purgeCron = "0 30 3 * * *";
 
         public long getRuleRefreshMs() { return ruleRefreshMs; }
         public void setRuleRefreshMs(long v) { this.ruleRefreshMs = v; }
         public long getBlockSyncMs() { return blockSyncMs; }
         public void setBlockSyncMs(long v) { this.blockSyncMs = v; }
+        public String getPurgeCron() { return purgeCron; }
+        public void setPurgeCron(String v) { this.purgeCron = v; }
     }
 
     public static class Web {

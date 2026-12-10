@@ -5,8 +5,11 @@ import com.example.detection.evidence.EvidenceFallbackLog;
 import com.example.detection.evidence.EvidenceJdbcRepository;
 import com.example.detection.evidence.EvidenceReimporter;
 import com.example.detection.ops.DetectionAlertNotifier;
+import com.example.detection.ops.DetectionMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.file.Path;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -48,8 +51,9 @@ public class DetectionEvidenceAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(com.example.detection.engine.DetectionEventSink.class)
     AsyncEvidenceWriter detectionEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog log,
-            DetectionAlertNotifier alert, DetectionProperties props) {
-        return new AsyncEvidenceWriter(repo, log, alert, props.getEvidence());
+            DetectionAlertNotifier alert, DetectionProperties props, ObjectProvider<DetectionMetrics> metrics) {
+        return new AsyncEvidenceWriter(repo, log, alert, props.getEvidence(),
+                metrics.getIfAvailable(() -> new DetectionMetrics(new SimpleMeterRegistry())));
     }
 
     @Bean

@@ -3,6 +3,8 @@ package com.example.detection.evidence;
 import com.example.detection.config.DetectionProperties;
 import com.example.detection.engine.DetectionEventSink;
 import com.example.detection.ops.DetectionAlertNotifier;
+import com.example.detection.ops.DetectionMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -25,6 +27,7 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
     private final EvidenceJdbcRepository repo;
     private final EvidenceFallbackLog fallback;
     private final DetectionAlertNotifier alert;
+    private final DetectionMetrics metrics;
     private final BlockingQueue<DetectionEvent> queue;
     private final int batchSize;
     private final long flushIntervalMs;
@@ -37,10 +40,17 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
 
     public AsyncEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog fallback,
             DetectionAlertNotifier alert, DetectionProperties.Evidence cfg) {
+        this(repo, fallback, alert, cfg, new DetectionMetrics(new SimpleMeterRegistry()));
+    }
+
+    public AsyncEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog fallback,
+            DetectionAlertNotifier alert, DetectionProperties.Evidence cfg, DetectionMetrics metrics) {
         this.repo = repo;
         this.fallback = fallback;
         this.alert = alert;
+        this.metrics = metrics;
         this.queue = new ArrayBlockingQueue<>(Math.max(1, cfg.getQueueCapacity()));
+        this.metrics.bindQueueSize(queue::size);
         this.batchSize = Math.max(1, cfg.getBatchSize());
         this.flushIntervalMs = Math.max(1, cfg.getFlushIntervalMs());
     }
@@ -195,6 +205,11 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
     }
 
     private void toFallback(List<DetectionEvent> events, String reason) {
+        try {
+            metrics.evidenceFallback(events.size());
+        } catch (RuntimeException ex) {
+            LOG.warn("evidence fallback metric failed", ex);
+        }
         try {
             fallback.write(events);
         } catch (Throwable ex) {

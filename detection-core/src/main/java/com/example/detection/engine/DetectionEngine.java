@@ -9,6 +9,8 @@ import com.example.detection.core.Stage;
 import com.example.detection.evidence.DetectionEvent;
 import com.example.detection.identity.ClientIdentity;
 import com.example.detection.ops.DetectionAlertNotifier;
+import com.example.detection.ops.DetectionMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.example.detection.rule.ClientAnomalyRule;
 import com.example.detection.rule.RequestPathMatcher;
 import com.example.detection.rule.RuleDefinition;
@@ -47,11 +49,21 @@ public class DetectionEngine {
     private final boolean forceMonitor;
     private final Set<String> excluded;
     private final Map<String, Long> r07Seen = new ConcurrentHashMap<>();
+    private final DetectionMetrics metrics;
 
     public DetectionEngine(RuleProvider rules, RequestPathMatcher matcher, ClientAnomalyRule anomalyRule,
             DualNodeEvaluator evaluator, EscalationPolicy policy, DetectionEventSink sink,
             BlockRecorder blockRecorder, DetectionAlertNotifier alert, Clock clock, String serverId,
             boolean forceMonitor, Set<String> excludedSubjectHashes) {
+        this(rules, matcher, anomalyRule, evaluator, policy, sink, blockRecorder, alert, clock, serverId,
+                forceMonitor, excludedSubjectHashes, new DetectionMetrics(new SimpleMeterRegistry()));
+    }
+
+    public DetectionEngine(RuleProvider rules, RequestPathMatcher matcher, ClientAnomalyRule anomalyRule,
+            DualNodeEvaluator evaluator, EscalationPolicy policy, DetectionEventSink sink,
+            BlockRecorder blockRecorder, DetectionAlertNotifier alert, Clock clock, String serverId,
+            boolean forceMonitor, Set<String> excludedSubjectHashes, DetectionMetrics metrics) {
+        this.metrics = metrics;
         this.rules = rules;
         this.matcher = matcher;
         this.anomalyRule = anomalyRule;
@@ -145,7 +157,7 @@ public class DetectionEngine {
         }
         MergedResult merged = evaluator.evaluate(clock.millis(), checks, policy);
         if (merged.failed()) {
-            return Decision.allow();
+            return counted(Decision.allow());
         }
         Map<String, SubjectCheck> byKey = new HashMap<>();
         checks.forEach(c -> byKey.put(c.subjectKey(), c));
@@ -161,7 +173,24 @@ public class DetectionEngine {
             publishEvents(req, id, sc.dimension(), r, d, reason.isEmpty() ? null : reason);
             recordBlock(sc.dimension(), r);
         }
-        return DecisionPolicy.strictest(decisions);
+        return counted(DecisionPolicy.strictest(decisions));
+    }
+
+    private Decision counted(Decision d) {
+        try {
+            metrics.decision(d.action());
+        } catch (RuntimeException e) {
+            LOG.debug("decision metric failed", e);
+        }
+        return d;
+    }
+
+    private void countViolation(Violation v) {
+        try {
+            metrics.violation(v.rule(), v.enforce());
+        } catch (RuntimeException e) {
+            LOG.debug("violation metric failed", e);
+        }
     }
 
     private void publishEvents(RequestInfo req, ClientIdentity id, Dimension dim, SubjectResult r, Decision d,
@@ -171,6 +200,7 @@ public class DetectionEngine {
             if (!v.first()) {
                 continue;
             }
+            countViolation(v);
             Action action = v.enforce() ? d.action() : Action.MONITOR_ONLY;
             Action would = v.enforce() ? null : Action.fromStage(r.shadowStage());
             String detail = v.rule() == RuleId.R07 ? r07Reason : null;
@@ -210,9 +240,14 @@ public class DetectionEngine {
         }
         boolean enforce = r07.enforce(forceMonitor);
         if (shouldEmitR07(id.clientIp() + "|" + reason, r07.windowSeconds())) {
+            try {
+                metrics.violation(RuleId.R07, enforce);
+            } catch (RuntimeException e) {
+                LOG.debug("violation metric failed", e);
+            }
             emitIpOnlyR07(req, id, reason, enforce);
         }
-        return enforce ? new Decision(Action.REJECT, ResponseCode.BLOCKED, 0) : Decision.allow();
+        return counted(enforce ? new Decision(Action.REJECT, ResponseCode.BLOCKED, 0) : Decision.allow());
     }
 
     /** At most one evidence event per (ip, reason) per window; the map is bounded and drops new keys when full. */

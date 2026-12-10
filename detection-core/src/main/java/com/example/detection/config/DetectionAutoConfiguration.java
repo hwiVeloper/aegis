@@ -12,6 +12,7 @@ import com.example.detection.identity.ClientIpResolver;
 import com.example.detection.identity.DefaultClientIdentityResolver;
 import com.example.detection.identity.SubjectHasher;
 import com.example.detection.ops.DetectionAlertNotifier;
+import com.example.detection.ops.DetectionMetrics;
 import com.example.detection.ops.DetectionScheduler;
 import com.example.detection.ops.LoggingAlertNotifier;
 import com.example.detection.rule.ClientAnomalyRule;
@@ -23,6 +24,8 @@ import com.example.detection.web.DetectionWebConfigurer;
 import com.example.detection.web.PostAuthDetectionInterceptor;
 import com.example.detection.web.PreAuthDetectionFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.DispatcherType;
 import java.net.InetAddress;
 import java.time.Clock;
@@ -53,7 +56,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  * Engine beans only need the sink/recorder/rule provider at injection time, never at condition time.
  */
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, RedisAutoConfiguration.class,
-        JdbcTemplateAutoConfiguration.class})
+        JdbcTemplateAutoConfiguration.class}, afterName = {
+        "org.springframework.boot.actuate.autoconfigure.metrics.MetricsAutoConfiguration",
+        "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration"})
 @EnableConfigurationProperties(DetectionProperties.class)
 @ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
 public class DetectionAutoConfiguration {
@@ -69,6 +74,13 @@ public class DetectionAutoConfiguration {
         @ConditionalOnMissingBean
         DetectionScheduler detectionScheduler() {
             return new DetectionScheduler();
+        }
+
+        /** Uses the application's MeterRegistry when there is one, else a private in-memory registry. */
+        @Bean
+        @ConditionalOnMissingBean
+        DetectionMetrics detectionMetrics(ObjectProvider<MeterRegistry> registry) {
+            return new DetectionMetrics(registry.getIfAvailable(SimpleMeterRegistry::new));
         }
 
         @Bean
@@ -133,8 +145,8 @@ public class DetectionAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean
         DualNodeEvaluator detectionDualNodeEvaluator(DetectionRedisNodes nodes, DetectionScriptRunner runner,
-                DetectionProperties props, DetectionAlertNotifier alert) {
-            return new DualNodeEvaluator(nodes, runner, props.getRedis().getNodeTimeoutMs(), alert);
+                DetectionProperties props, DetectionAlertNotifier alert, DetectionMetrics metrics) {
+            return new DualNodeEvaluator(nodes, runner, props.getRedis().getNodeTimeoutMs(), alert, metrics);
         }
 
         @Bean
@@ -142,10 +154,10 @@ public class DetectionAutoConfiguration {
         DetectionEngine detectionEngine(RuleProvider rules, RequestPathMatcher matcher, ClientAnomalyRule anomaly,
                 DualNodeEvaluator evaluator, EscalationPolicy policy, DetectionEventSink sink,
                 BlockRecorder blockRecorder, DetectionAlertNotifier alert, ObjectProvider<Clock> clock,
-                DetectionProperties props) {
+                DetectionProperties props, DetectionMetrics metrics) {
             return new DetectionEngine(rules, matcher, anomaly, evaluator, policy, sink, blockRecorder, alert,
                     clock.getIfAvailable(Clock::systemUTC), serverId(props), props.isForceMonitor(),
-                    Set.copyOf(props.getExclusions().getSubjectHashes()));
+                    Set.copyOf(props.getExclusions().getSubjectHashes()), metrics);
         }
 
         @Bean
