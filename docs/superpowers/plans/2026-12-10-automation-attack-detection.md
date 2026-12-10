@@ -10,6 +10,16 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-automation-attack-detection-design.md`
 
+## Amendment A1 (2026-12-10, 요청자 결정) — 아래 태스크 본문보다 우선한다
+
+- **Docker를 어디에도 쓰지 않는다.** docker-compose, Testcontainers 모두 제거.
+- **테스트용 Redis:** `com.github.codemonstur:embedded-redis`(testFixturesApi). `RedisTestSupport`가 JVM당 1회 빈 포트 2개로 `RedisServer` 2대를 띄우고 shutdown hook으로 내린다. Windows 바이너리가 없거나 EVAL/cjson이 동작하지 않으면 BLOCKED로 보고. `CLIENT PAUSE 500 ALL` 대신 `CLIENT PAUSE 500`. 노드 정지는 `RedisServer.stop()`.
+- **테스트용 DB:** H2 Oracle 호환 모드(testFixturesApi `com.h2database:h2`), URL `jdbc:h2:mem:<이름>;MODE=Oracle;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=TRUE`. `OracleTestSupport` 대신 `DbTestSupport`(DataSource + 스키마 적용 + truncateAll). `schema-oracle.sql`은 수정 없이 H2(Oracle 모드)와 실제 Oracle 양쪽에서 돌아야 한다.
+- 통합 테스트는 여전히 건너뛰지 않고 실제로 실행되어야 한다.
+- **배포 형태:** 실서비스는 **JEUS에 WAR 배포**. `demo-app`은 `war` 플러그인 + `ServletInitializer extends SpringBootServletInitializer` + `providedRuntime spring-boot-starter-tomcat`. `detection-core`는 WAR에 포함되는 일반 jar이며 내장 서버를 가정하지 않는다.
+- **데모 로컬 실행:** `demo-app`의 `local` 프로파일에서 `LocalInfraConfig`(@Profile("local"))가 내장 Redis 2대 + H2를 프로세스 안에서 띄운다. 기본 프로파일은 외부 Redis 3연결과 DataSource(JNDI 또는 URL)를 설정에서 받는다. README에 JEUS 배포 메모 포함.
+- **이 PC의 JDK 문제:** JDK 17 GA(17+35)는 한글이 든 임시 폴더 경로에서 파이프 생성에 실패한다. 모든 Gradle 명령은 환경변수 `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=E:/tmp`를 붙여 실행한다(`E:/tmp` 존재). 프로젝트 파일에는 하드코딩하지 않고 README에만 적는다.
+
 ## Global Constraints
 
 - Spring Boot **3.5.16**, Java **17**, Gradle wrapper **8.14.4** (로컬 캐시 `~/.gradle/wrapper/dists/gradle-8.14.4-bin`에 있음).
