@@ -29,11 +29,17 @@ public class RedisJobLock {
     private final DetectionRedisNodes nodes;
     private final String prefix;
     private final String serverId;
+    private final long timeoutMs;
 
     public RedisJobLock(DetectionRedisNodes nodes, String keyPrefix, String serverId) {
+        this(nodes, keyPrefix, serverId, 500);
+    }
+
+    public RedisJobLock(DetectionRedisNodes nodes, String keyPrefix, String serverId, long timeoutMs) {
         this.nodes = nodes;
         this.prefix = keyPrefix;
         this.serverId = serverId;
+        this.timeoutMs = timeoutMs;
     }
 
     public boolean tryLock(String name, Duration ttl) {
@@ -43,18 +49,20 @@ public class RedisJobLock {
         List<NamedNode> acquired = new ArrayList<>();
         int answered = 0;
         boolean contended = false;
-        for (NamedNode n : nodes.writeNodes()) {
+        for (BoundedCalls.Result<Boolean> r : BoundedCalls.fanOut(nodes.writeNodes(), timeoutMs, n -> {
             try (RedisConnection c = n.factory().getConnection()) {
-                Boolean ok = c.stringCommands().set(key, value, Expiration.milliseconds(ttlMs),
-                        SetOption.SET_IF_ABSENT);
-                answered++;
-                if (Boolean.TRUE.equals(ok)) {
-                    acquired.add(n);
-                } else {
-                    contended = true;
-                }
-            } catch (RuntimeException e) {
-                LOG.warn("job lock '{}' unavailable on node {}: {}", name, n.name(), e.toString());
+                return c.stringCommands().set(key, value, Expiration.milliseconds(ttlMs), SetOption.SET_IF_ABSENT);
+            }
+        })) {
+            if (!r.ok()) {
+                LOG.warn("job lock '{}' unavailable on node {}: {}", name, r.node().name(), r.error().toString());
+                continue;
+            }
+            answered++;
+            if (Boolean.TRUE.equals(r.value())) {
+                acquired.add(r.node());
+            } else {
+                contended = true;
             }
         }
         if (answered == 0) {
@@ -63,11 +71,14 @@ public class RedisJobLock {
         if (!contended) {
             return true;
         }
-        for (NamedNode n : acquired) {
+        for (BoundedCalls.Result<Boolean> r : BoundedCalls.fanOut(acquired, timeoutMs, n -> {
             try (RedisConnection c = n.factory().getConnection()) {
                 c.scriptingCommands().eval(COMPARE_AND_DELETE, ReturnType.INTEGER, 1, key, value);
-            } catch (RuntimeException e) {
-                LOG.warn("job lock '{}' release failed on node {}: {}", name, n.name(), e.toString());
+                return Boolean.TRUE;
+            }
+        })) {
+            if (!r.ok()) {
+                LOG.warn("job lock '{}' release failed on node {}: {}", name, r.node().name(), r.error().toString());
             }
         }
         return false;

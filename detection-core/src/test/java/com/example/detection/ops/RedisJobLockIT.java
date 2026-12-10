@@ -59,4 +59,21 @@ class RedisJobLockIT {
         Thread.sleep(400);
         assertThat(both("srv2").tryLock("j", Duration.ofSeconds(30))).isTrue();
     }
+
+    @Test
+    void blackHoledNode_countsAsNoAnswer_andDoesNotStall() {
+        org.springframework.data.redis.connection.RedisConnectionFactory slow =
+                org.mockito.Mockito.mock(org.springframework.data.redis.connection.RedisConnectionFactory.class);
+        org.mockito.Mockito.when(slow.getConnection()).thenAnswer(inv -> {
+            Thread.sleep(3000);
+            throw new IllegalStateException("black hole");
+        });
+        RedisJobLock lock = new RedisJobLock(
+                nodes(new com.example.detection.engine.NamedNode("slow", slow), RedisTestSupport.nodeB()), "det:",
+                "srv1", 200);
+        long start = System.nanoTime();
+        assertThat(lock.tryLock("j", Duration.ofSeconds(30))).isTrue();
+        assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(1500);
+        assertThat(get(RedisTestSupport.nodeB(), "det:lock:j")).isEqualTo("srv1");
+    }
 }

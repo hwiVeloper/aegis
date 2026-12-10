@@ -154,7 +154,8 @@ public class BlockRepository {
     }
 
     public void updateHitCount(long id, long hits) {
-        tx.executeWithoutResult(s -> jdbc.update("UPDATE DTC_BLOCK SET HIT_COUNT = ? WHERE BLOCK_ID = ?", hits, id));
+        tx.executeWithoutResult(s -> jdbc.update("UPDATE DTC_BLOCK SET HIT_COUNT = ? WHERE BLOCK_ID = ? AND (HIT_COUNT IS NULL "
+                + "OR HIT_COUNT < ?)", hits, id, hits));
     }
 
     private List<BlockRecord> query(String sql, Object... args) {

@@ -4,6 +4,7 @@ import com.example.detection.core.Dimension;
 import com.example.detection.core.RuleId;
 import com.example.detection.core.Stage;
 import com.example.detection.engine.BlockRecorder;
+import com.example.detection.identity.ClientIpResolver;
 import com.example.detection.ops.DetectionAlertNotifier;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -24,6 +25,9 @@ public class BlockService implements BlockRecorder {
     static final int MAX_OPERATOR_BYTES = 64;
     static final int MAX_REASON_BYTES = 512;
     static final String SYSTEM = "SYSTEM";
+    static final Duration DUPLICATE_WINDOW = Duration.ofSeconds(5);
+    static final Duration MAX_MANUAL_DURATION = Duration.ofDays(3650);
+    private static final java.util.regex.Pattern HEX64 = java.util.regex.Pattern.compile("[0-9a-f]{64}");
 
     private final BlockRepository repository;
     private final BlockRedisWriter redis;
@@ -44,9 +48,11 @@ public class BlockService implements BlockRecorder {
     @Override
     public void recordSystemBlock(Dimension d, String subjectHash, Stage stage, RuleId cause, long ttlMs) {
         Instant now = now();
-        // two servers (or two Redis nodes) can report the same new block; keep one history row
+        // two servers (or two Redis nodes) can report the same new block within moments; keep one history row. A
+        // later block of the same type (e.g. TEMP again after the earlier one lapsed or was released) is a new row.
         boolean duplicate = repository.findActive(d, subjectHash, now).stream()
-                .anyMatch(b -> b.blockType() == stage && SYSTEM.equals(b.createdBy()));
+                .anyMatch(b -> b.blockType() == stage && SYSTEM.equals(b.createdBy())
+                        && Duration.between(b.startedAt(), now).abs().compareTo(DUPLICATE_WINDOW) <= 0);
         if (duplicate) {
             return;
         }
@@ -63,11 +69,16 @@ public class BlockService implements BlockRecorder {
         if (d == null) {
             throw new IllegalArgumentException("dimension is required");
         }
-        requireText("subjectHash", subjectHash, MAX_SUBJECT_BYTES);
+        requireSubject(d, subjectHash);
         requireText("reason", reason, MAX_REASON_BYTES);
         requireText("operatorId", operatorId, MAX_OPERATOR_BYTES);
-        if (duration != null && (duration.isNegative() || duration.toMillis() < 1)) {
-            throw new IllegalArgumentException("duration must be positive");
+        if (duration != null && (duration.isNegative() || duration.isZero()
+                || duration.compareTo(MAX_MANUAL_DURATION) > 0)) {
+            throw new IllegalArgumentException("duration must be positive and at most " + MAX_MANUAL_DURATION.toDays()
+                    + " days");
+        }
+        if (duration != null && duration.toMillis() < 1) {
+            throw new IllegalArgumentException("duration must be at least 1 ms");
         }
         Instant now = now();
         Instant expires;
@@ -76,12 +87,8 @@ public class BlockService implements BlockRecorder {
             expires = null;
             ttlMs = longBlockSeconds * 1000L;
         } else {
-            try {
-                ttlMs = duration.toMillis();
-                expires = now.plusMillis(ttlMs);
-            } catch (ArithmeticException | java.time.DateTimeException e) {
-                throw new IllegalArgumentException("duration is too long");
-            }
+            ttlMs = duration.toMillis();
+            expires = now.plusMillis(ttlMs);
         }
         BlockRecord record = new BlockRecord(0, d, subjectHash, Stage.MANUAL_BLOCK, null, now, expires, null, null,
                 null, operatorId, reason, 0);
@@ -89,9 +96,9 @@ public class BlockService implements BlockRecorder {
         record = new BlockRecord(id, d, subjectHash, Stage.MANUAL_BLOCK, null, now, expires, null, null, null,
                 operatorId, reason, 0);
         try {
-            if (redis.writeBlock(record.subjectKey(), Stage.MANUAL_BLOCK, ttlMs) == 0) {
-                LOG.warn("manual block {} saved but no Redis node accepted it; block sync will apply it", id);
-            }
+            // write the strongest active block of the subject, not blindly this one, so a longer or equal block
+            // already in force keeps its TTL
+            applyStrongestActive(d, subjectHash, now, "manual block " + id);
         } catch (RuntimeException e) {
             LOG.warn("manual block {} saved but Redis write failed; block sync will apply it: {}", id, e.toString());
         }
@@ -120,23 +127,45 @@ public class BlockService implements BlockRecorder {
             throw new IllegalStateException("block " + blockId + " is already released");
         }
         // Oracle is committed; Redis is best-effort from here (BlockSyncJob re-applies the release)
-        if (before.isActive(now)) {
-            try {
-                if (redis.clearSubject(before.subjectKey()) == 0) {
-                    LOG.warn("block {} released but no Redis node was cleared; block sync will re-apply", blockId);
-                }
-            } catch (RuntimeException e) {
-                LOG.warn("block {} released but Redis clear failed; block sync will re-apply: {}", blockId,
-                        e.toString());
+        try {
+            if (redis.clearSubject(before.subjectKey()) == 0) {
+                LOG.warn("block {} released but no Redis node was cleared; block sync will re-apply", blockId);
             }
+            // the subject may still have other active blocks (e.g. a MANUAL next to a released LONG): put the
+            // strongest one back so releasing one row never un-blocks the others
+            applyStrongestActive(before.dimension(), before.subjectHash(), now, "release of block " + blockId);
+        } catch (RuntimeException e) {
+            LOG.warn("block {} released but Redis update failed; block sync will re-apply: {}", blockId,
+                    e.toString());
         }
         return new BlockRecord(before.blockId(), before.dimension(), before.subjectHash(), before.blockType(),
                 before.causeRule(), before.startedAt(), before.expiresAt(), now, operatorId, reason,
                 before.createdBy(), before.createReason(), before.hitCount());
     }
 
+    private void applyStrongestActive(Dimension d, String subjectHash, Instant now, String why) {
+        Blocks.strongest(repository.findActive(d, subjectHash, now)).ifPresent(b -> {
+            if (Blocks.remainingMs(b, now, longBlockSeconds) > 0
+                    && redis.writeBlock(b.subjectKey(), b.blockType(),
+                            Blocks.remainingMs(b, clock.instant(), longBlockSeconds)) == 0) {
+                LOG.warn("{}: no Redis node accepted the block; block sync will apply it", why);
+            }
+        });
+    }
+
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MILLIS);
+    }
+
+    static void requireSubject(Dimension d, String subjectHash) {
+        requireText("subjectHash", subjectHash, MAX_SUBJECT_BYTES);
+        boolean ok = d == Dimension.IP ? ClientIpResolver.isIpLiteral(subjectHash)
+                : HEX64.matcher(subjectHash).matches();
+        if (!ok) {
+            throw new IllegalArgumentException(d == Dimension.IP
+                    ? "subjectHash must be an IPv4/IPv6 literal"
+                    : "subjectHash must be 64 lowercase hex characters (HMAC-SHA256), never a raw identifier");
+        }
     }
 
     static void requireText(String field, String value, int maxBytes) {

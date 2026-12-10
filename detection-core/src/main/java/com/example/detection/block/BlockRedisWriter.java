@@ -2,7 +2,8 @@ package com.example.detection.block;
 
 import com.example.detection.core.Stage;
 import com.example.detection.engine.DetectionRedisNodes;
-import com.example.detection.engine.NamedNode;
+import com.example.detection.ops.BoundedCalls;
+import java.util.List;
 import java.nio.charset.StandardCharsets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,10 +22,16 @@ public class BlockRedisWriter {
 
     private final DetectionRedisNodes nodes;
     private final String prefix;
+    private final long timeoutMs;
 
     public BlockRedisWriter(DetectionRedisNodes nodes, String keyPrefix) {
+        this(nodes, keyPrefix, 500);
+    }
+
+    public BlockRedisWriter(DetectionRedisNodes nodes, String keyPrefix, long timeoutMs) {
         this.nodes = nodes;
         this.prefix = keyPrefix;
+        this.timeoutMs = timeoutMs;
     }
 
     /** SET {@code blk:<key>} to the stage level with the given TTL on all write nodes; returns nodes written. */
@@ -34,16 +41,12 @@ public class BlockRedisWriter {
         }
         byte[] key = bytes(prefix + "blk:" + subjectKey);
         byte[] value = bytes(Integer.toString(stage.level()));
-        int ok = 0;
-        for (NamedNode n : nodes.writeNodes()) {
+        return succeeded("block write", BoundedCalls.fanOut(nodes.writeNodes(), timeoutMs, n -> {
             try (RedisConnection c = n.factory().getConnection()) {
                 c.stringCommands().set(key, value, Expiration.milliseconds(ttlMs), SetOption.UPSERT);
-                ok++;
-            } catch (RuntimeException e) {
-                LOG.warn("block write failed on node {}: {}", n.name(), e.toString());
+                return Boolean.TRUE;
             }
-        }
-        return ok;
+        }));
     }
 
     /** Deletes the block, hit counter, violation counters and temp-block counter; returns nodes cleared. */
@@ -58,9 +61,18 @@ public class BlockRedisWriter {
 
     /** Hit counter on the read node; 0 when absent. */
     public long readHitCount(String subjectKey) {
-        try (RedisConnection c = nodes.readNode().getConnection()) {
-            byte[] v = c.stringCommands().get(bytes(prefix + "bh:" + subjectKey));
-            return v == null ? 0 : Long.parseLong(new String(v, StandardCharsets.UTF_8));
+        byte[] key = bytes(prefix + "bh:" + subjectKey);
+        try {
+            return BoundedCalls.call(timeoutMs, () -> {
+                try (RedisConnection c = nodes.readNode().getConnection()) {
+                    byte[] v = c.stringCommands().get(key);
+                    return v == null ? 0L : Long.parseLong(new String(v, StandardCharsets.UTF_8));
+                }
+            });
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("hit count read failed: " + e, e);
         }
     }
 
@@ -69,13 +81,21 @@ public class BlockRedisWriter {
         for (int i = 0; i < families.length; i++) {
             keys[i] = bytes(prefix + families[i] + subjectKey);
         }
-        int ok = 0;
-        for (NamedNode n : nodes.writeNodes()) {
+        return succeeded("block clear", BoundedCalls.fanOut(nodes.writeNodes(), timeoutMs, n -> {
             try (RedisConnection c = n.factory().getConnection()) {
                 c.keyCommands().del(keys);
+                return Boolean.TRUE;
+            }
+        }));
+    }
+
+    private static int succeeded(String what, List<BoundedCalls.Result<Boolean>> results) {
+        int ok = 0;
+        for (BoundedCalls.Result<Boolean> r : results) {
+            if (r.ok()) {
                 ok++;
-            } catch (RuntimeException e) {
-                LOG.warn("block clear failed on node {}: {}", n.name(), e.toString());
+            } else {
+                LOG.warn("{} failed on node {}: {}", what, r.node().name(), r.error().toString());
             }
         }
         return ok;

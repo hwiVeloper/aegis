@@ -61,6 +61,11 @@ public final class ClientIpResolver {
         return false;
     }
 
+    /** True for a strict IPv4/IPv6 literal (no host names, no DNS lookup, no CIDR). */
+    public static boolean isIpLiteral(String s) {
+        return literalBytes(s) != null;
+    }
+
     /** Strictly parses an IP literal; returns null otherwise. Never performs a DNS lookup. */
     private static byte[] literalBytes(String s) {
         if (s == null || s.isEmpty() || s.length() > 45) {

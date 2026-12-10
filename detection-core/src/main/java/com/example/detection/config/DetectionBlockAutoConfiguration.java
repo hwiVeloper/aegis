@@ -42,14 +42,14 @@ public class DetectionBlockAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     BlockRedisWriter detectionBlockRedisWriter(DetectionRedisNodes nodes, DetectionProperties props) {
-        return new BlockRedisWriter(nodes, props.getRedis().getKeyPrefix());
+        return new BlockRedisWriter(nodes, props.getRedis().getKeyPrefix(), blockTimeoutMs(props));
     }
 
     @Bean
     @ConditionalOnMissingBean
     RedisJobLock detectionRedisJobLock(DetectionRedisNodes nodes, DetectionProperties props) {
         return new RedisJobLock(nodes, props.getRedis().getKeyPrefix(),
-                DetectionAutoConfiguration.serverId(props));
+                DetectionAutoConfiguration.serverId(props), blockTimeoutMs(props));
     }
 
     @Bean
@@ -66,5 +66,10 @@ public class DetectionBlockAutoConfiguration {
             ObjectProvider<Clock> clock, DetectionProperties props, DetectionScheduler scheduler) {
         return new BlockSyncJob(repository, writer, lock, clock.getIfAvailable(Clock::systemUTC),
                 props.getEscalation().getLongBlockSeconds(), props.getSchedule().getBlockSyncMs(), scheduler);
+    }
+
+    /** R28: reuse the node timeout setting, but never below 500 ms (block writes are not on the request path). */
+    static long blockTimeoutMs(DetectionProperties props) {
+        return Math.max(500, props.getRedis().getNodeTimeoutMs());
     }
 }

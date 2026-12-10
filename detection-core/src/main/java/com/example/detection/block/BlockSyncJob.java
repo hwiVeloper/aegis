@@ -5,7 +5,6 @@ import com.example.detection.ops.DetectionScheduler;
 import com.example.detection.ops.RedisJobLock;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -56,53 +55,38 @@ public class BlockSyncJob {
 
     /** One cycle without the lock. */
     public void syncUnlocked() {
-        Instant now = clock.instant();
-        List<BlockRecord> active = repository.findActive(now);
-        restoreBlocks(active, now);
-        reapplyReleases(active, now);
+        List<BlockRecord> active = repository.findActive(clock.instant());
+        restoreBlocks(active);
+        // a release can land while this cycle runs (after the snapshot, before/after a restore write): decide on a
+        // fresh read taken after the restores, never on the snapshot
+        reapplyReleases(repository.findActive(clock.instant()));
         updateHitCounts(active);
     }
 
-    private void restoreBlocks(List<BlockRecord> active, Instant now) {
-        // per subject only the strongest long-lived block; the latest end (or no end) wins ties
+    private void restoreBlocks(List<BlockRecord> active) {
+        // per subject only the strongest long-lived block
         Map<String, BlockRecord> best = new HashMap<>();
         for (BlockRecord b : active) {
             if (b.blockType() != Stage.LONG_BLOCK && b.blockType() != Stage.MANUAL_BLOCK) {
                 continue;
             }
-            best.merge(b.subjectKey(), b, BlockSyncJob::stronger);
+            best.merge(b.subjectKey(), b, Blocks::stronger);
         }
         for (BlockRecord b : best.values()) {
-            long ttlMs = b.expiresAt() == null ? longBlockSeconds * 1000L
-                    : Duration.between(now, b.expiresAt()).toMillis();
             try {
-                redis.writeBlock(b.subjectKey(), b.blockType(), ttlMs);
+                Blocks.apply(redis, b, clock, longBlockSeconds);
             } catch (RuntimeException e) {
                 LOG.warn("block sync: restore of block {} failed: {}", b.blockId(), e.toString());
             }
         }
     }
 
-    private static BlockRecord stronger(BlockRecord a, BlockRecord b) {
-        int byLevel = Integer.compare(a.blockType().level(), b.blockType().level());
-        if (byLevel != 0) {
-            return byLevel > 0 ? a : b;
-        }
-        if (a.expiresAt() == null) {
-            return a;
-        }
-        if (b.expiresAt() == null) {
-            return b;
-        }
-        return a.expiresAt().isAfter(b.expiresAt()) ? a : b;
-    }
-
     /** R25: a node that was down during a release still holds the block; delete it where no block is active. */
-    private void reapplyReleases(List<BlockRecord> active, Instant now) {
+    private void reapplyReleases(List<BlockRecord> activeNow) {
         Set<String> stillBlocked = new HashSet<>();
-        active.forEach(b -> stillBlocked.add(b.subjectKey()));
+        activeNow.forEach(b -> stillBlocked.add(b.subjectKey()));
         Set<String> cleared = new HashSet<>();
-        for (BlockRecord r : repository.findReleasedSince(now.minusSeconds(longBlockSeconds))) {
+        for (BlockRecord r : repository.findReleasedSince(clock.instant().minusSeconds(longBlockSeconds))) {
             String key = r.subjectKey();
             if (stillBlocked.contains(key) || !cleared.add(key)) {
                 continue;
@@ -119,13 +103,12 @@ public class BlockSyncJob {
         for (BlockRecord b : active) {
             try {
                 long hits = redis.readHitCount(b.subjectKey());
-                // the counter only grows while a block lives; a lower value means the node lost it (restart)
+                // monotonic in SQL too: a lost counter (node restarted) never lowers the stored value
                 if (hits > b.hitCount()) {
                     repository.updateHitCount(b.blockId(), hits);
                 }
             } catch (RuntimeException e) {
                 LOG.warn("block sync: hit count of block {} failed: {}", b.blockId(), e.toString());
-                return;
             }
         }
     }

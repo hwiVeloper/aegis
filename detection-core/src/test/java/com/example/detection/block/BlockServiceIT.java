@@ -38,8 +38,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 class BlockServiceIT {
 
-    private static final String HASH = "h";
-    private static final String KEY = "U:h";
+    private static final String HASH = hex(1);
+    private static final String KEY = "U:" + HASH;
     private static final long LONG_BLOCK_SECONDS = 86400;
 
     private static final ExecutorService EXECUTOR = DetectionScriptRunner.newDefaultExecutor();
@@ -52,6 +52,10 @@ class BlockServiceIT {
     private final BlockRedisWriter writer = new BlockRedisWriter(BlockTestSupport.bothNodes(), "det:");
     private final BlockService service = new BlockService(repo, writer, new NoopAlert(), Clock.systemUTC(),
             LONG_BLOCK_SECONDS);
+
+    private static String hex(long n) {
+        return String.format("%064x", n);
+    }
 
     @BeforeEach
     void clean() {
@@ -80,9 +84,9 @@ class BlockServiceIT {
         assertThat(row.get("CAUSE_RULE")).isNull();
         assertThat(((Number) row.get("BLOCK_ID")).longValue()).isEqualTo(r.blockId());
         assertThat(r.expiresAt()).isAfter(r.startedAt());
-        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
-        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
-        assertThat(pttl(a, "det:blk:U:h")).isBetween(3_000_000L, 3_600_000L);
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(pttl(a, "det:blk:" + KEY)).isBetween(3_000_000L, 3_600_000L);
     }
 
     @Test
@@ -151,7 +155,7 @@ class BlockServiceIT {
         BlockRecord r = service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "r", "op1");
         for (NamedNode n : List.of(a, b)) {
             for (String f : List.of("bh", "vc", "mvc", "tc")) {
-                BlockTestSupport.set(n, "det:" + f + ":U:h", "3");
+                BlockTestSupport.set(n, "det:" + f + ":" + KEY, "3");
             }
         }
 
@@ -159,7 +163,7 @@ class BlockServiceIT {
 
         for (NamedNode n : List.of(a, b)) {
             for (String f : List.of("blk", "bh", "vc", "mvc", "tc")) {
-                assertThat(exists(n, "det:" + f + ":U:h")).as("%s on %s", f, n.name()).isFalse();
+                assertThat(exists(n, "det:" + f + ":" + KEY)).as("%s on %s", f, n.name()).isFalse();
             }
         }
         Map<String, Object> row = jdbc.queryForMap("SELECT * FROM DTC_BLOCK");
@@ -182,7 +186,7 @@ class BlockServiceIT {
         assertThatThrownBy(() -> service.release(r.blockId(), "ok", " "))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(repo.findActive(Instant.now())).hasSize(1);
-        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
     }
 
     @Test
@@ -201,13 +205,14 @@ class BlockServiceIT {
     }
 
     @Test
-    void release_expiredBlock_doesNotTouchRedis() {
+    void release_expiredBlock_keepsNewerActiveBlockEnforced() {
         long id = repo.insert(new BlockRecord(0, Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01,
                 Instant.now().minusSeconds(900), Instant.now().minusSeconds(300), null, null, null, "SYSTEM", null,
                 0));
-        BlockTestSupport.set(a, "det:blk:U:h", "5"); // a newer block's key
+        service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "newer", "op1");
         service.release(id, "cleanup", "op");
-        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
     }
 
     // ------------------------------------------------------------------ system block
@@ -225,8 +230,8 @@ class BlockServiceIT {
         assertThat(Duration.between(r.startedAt(), r.expiresAt())).isEqualTo(Duration.ofMinutes(10));
         assertThat(r.startedAt()).isAfter(before);
         // nothing written to Redis by the recorder
-        assertThat(exists(a, "det:blk:U:h")).isFalse();
-        assertThat(exists(b, "det:blk:U:h")).isFalse();
+        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
+        assertThat(exists(b, "det:blk:" + KEY)).isFalse();
     }
 
     @Test
@@ -263,7 +268,7 @@ class BlockServiceIT {
     @Test
     void search_filtersAndPages() {
         for (int i = 0; i < 5; i++) {
-            service.manualBlock(Dimension.USER, "u" + i, null, "r", "op");
+            service.manualBlock(Dimension.USER, hex(100 + i), null, "r", "op");
         }
         BlockRecord ip = service.manualBlock(Dimension.IP, "9.9.9.9", Duration.ofHours(1), "r", "op");
         service.release(ip.blockId(), "done", "op");
@@ -273,7 +278,7 @@ class BlockServiceIT {
         assertThat(all.items()).hasSize(4);
         assertThat(repo.search(new BlockSearch(null, null, null, null, null, 1, 4)).items()).hasSize(2);
         assertThat(repo.search(new BlockSearch(Dimension.IP, null, null, null, null, 0, 10)).total()).isEqualTo(1);
-        assertThat(repo.search(new BlockSearch(null, "u3", null, null, null, 0, 10)).total()).isEqualTo(1);
+        assertThat(repo.search(new BlockSearch(null, hex(103), null, null, null, 0, 10)).total()).isEqualTo(1);
         assertThat(repo.search(new BlockSearch(null, null, true, null, null, 0, 10)).total()).isEqualTo(5);
         assertThat(repo.search(new BlockSearch(null, null, false, null, null, 0, 10)).total()).isEqualTo(1);
         assertThat(repo.search(new BlockSearch(null, null, null, Instant.now().plusSeconds(60), null, 0, 10)).total())
@@ -295,13 +300,13 @@ class BlockServiceIT {
         try (var c = b.factory().getConnection()) {
             c.serverCommands().flushAll();
         }
-        assertThat(exists(b, "det:blk:U:h")).isFalse();
+        assertThat(exists(b, "det:blk:" + KEY)).isFalse();
 
         job(Clock.systemUTC()).sync();
 
-        assertThat(get(b, "det:blk:U:h")).isEqualTo("4");
-        assertThat(get(a, "det:blk:U:h")).isEqualTo("4");
-        assertThat(pttl(b, "det:blk:U:h")).isBetween(86_000_000L, 86_400_000L);
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("4");
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("4");
+        assertThat(pttl(b, "det:blk:" + KEY)).isBetween(86_000_000L, 86_400_000L);
     }
 
     @Test
@@ -309,24 +314,24 @@ class BlockServiceIT {
         service.manualBlock(Dimension.USER, HASH, Duration.ofMinutes(30), "r", "op");
         RedisTestSupport.flushAll();
         job(Clock.systemUTC()).sync();
-        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
-        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
-        assertThat(pttl(b, "det:blk:U:h")).isBetween(1_700_000L, 1_800_000L);
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(pttl(b, "det:blk:" + KEY)).isBetween(1_700_000L, 1_800_000L);
     }
 
     @Test
     void sync_doesNotRestoreTempBlockOrReleasedOrExpired() {
-        service.recordSystemBlock(Dimension.USER, "t", Stage.TEMP_BLOCK, RuleId.R01, 600_000);
-        BlockRecord released = service.manualBlock(Dimension.USER, "rel", null, "r", "op");
+        service.recordSystemBlock(Dimension.USER, hex(201), Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        BlockRecord released = service.manualBlock(Dimension.USER, hex(202), null, "r", "op");
         service.release(released.blockId(), "r", "op");
-        repo.insert(new BlockRecord(0, Dimension.USER, "exp", Stage.LONG_BLOCK, RuleId.R01,
+        repo.insert(new BlockRecord(0, Dimension.USER, hex(203), Stage.LONG_BLOCK, RuleId.R01,
                 Instant.now().minusSeconds(200), Instant.now().minusSeconds(100), null, null, null, "SYSTEM", null,
                 0));
         RedisTestSupport.flushAll();
 
         job(Clock.systemUTC()).sync();
 
-        for (String k : List.of("U:t", "U:rel", "U:exp")) {
+        for (String k : List.of("U:" + hex(201), "U:" + hex(202), "U:" + hex(203))) {
             assertThat(exists(a, "det:blk:" + k)).as(k).isFalse();
             assertThat(exists(b, "det:blk:" + k)).as(k).isFalse();
         }
@@ -335,13 +340,13 @@ class BlockServiceIT {
     @Test
     void sync_updatesHitCount() {
         service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
-        BlockTestSupport.set(a, "det:bh:U:h", "7");
+        BlockTestSupport.set(a, "det:bh:" + KEY, "7");
 
         job(Clock.systemUTC()).sync();
 
         assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
         // a lost counter (node restarted) must not reset the stored value
-        BlockTestSupport.set(a, "det:bh:U:h", "3");
+        BlockTestSupport.set(a, "det:bh:" + KEY, "3");
         job(Clock.systemUTC()).syncUnlocked();
         assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
     }
@@ -350,18 +355,18 @@ class BlockServiceIT {
     void sync_reappliesReleaseOnNodeThatWasDown() {
         // R25: block lands on both nodes, then the release happens while node B is unreachable
         BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
-        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
         BlockService degraded = new BlockService(repo,
                 new BlockRedisWriter(BlockTestSupport.nodes(a, BlockTestSupport.deadNode("B")), "det:"),
                 new NoopAlert(), Clock.systemUTC(), LONG_BLOCK_SECONDS);
         degraded.release(r.blockId(), "mistake", "op2");
-        assertThat(exists(a, "det:blk:U:h")).isFalse();
-        assertThat(get(b, "det:blk:U:h")).isEqualTo("5"); // still blocked on B
+        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5"); // still blocked on B
 
         job(Clock.systemUTC()).sync();
 
-        assertThat(exists(b, "det:blk:U:h")).isFalse();
-        assertThat(exists(a, "det:blk:U:h")).isFalse();
+        assertThat(exists(b, "det:blk:" + KEY)).isFalse();
+        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
     }
 
     @Test
@@ -370,18 +375,18 @@ class BlockServiceIT {
         service.release(first.blockId(), "mistake", "op2");
         service.manualBlock(Dimension.USER, HASH, null, "again", "op1");
         job(Clock.systemUTC()).sync();
-        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
-        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
     }
 
     @Test
     void sync_oldReleasesAreIgnored() {
         BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
         service.release(r.blockId(), "x", "op2");
-        BlockTestSupport.set(a, "det:blk:U:h", "3"); // unrelated fresh system block
+        BlockTestSupport.set(a, "det:blk:" + KEY, "3"); // unrelated fresh system block
         Clock later = Clock.fixed(Instant.now().plusSeconds(LONG_BLOCK_SECONDS + 3600), ZoneOffset.UTC);
         job(later).sync();
-        assertThat(get(a, "det:blk:U:h")).isEqualTo("3");
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("3");
     }
 
     @Test
@@ -391,7 +396,7 @@ class BlockServiceIT {
         assertThat(new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "other")
                 .tryLock("block-sync", Duration.ofSeconds(30))).isTrue();
         job(Clock.systemUTC()).sync();
-        assertThat(exists(a, "det:blk:U:h")).isFalse();
+        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
     }
 
     @Test
@@ -402,7 +407,7 @@ class BlockServiceIT {
                 BlockTestSupport.nodes(BlockTestSupport.deadNode("A"), b), "det:");
         new BlockSyncJob(repo, degraded, new RedisJobLock(BlockTestSupport.nodes(b), "det:", "s"), Clock.systemUTC(),
                 LONG_BLOCK_SECONDS, 60_000, null).sync();
-        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
     }
 
     @Test
@@ -413,6 +418,172 @@ class BlockServiceIT {
         assertThat(two.tryLock("j", Duration.ofSeconds(30))).isFalse();
         assertThat(get(a, "det:lock:j")).isEqualTo("srv1");
         assertThat(get(b, "det:lock:j")).isEqualTo("srv1");
+    }
+
+    // ------------------------------------------------------------------ fix round 1
+
+    private BlockRecord activeOfType(Stage type) {
+        return repo.findActive(Instant.now()).stream().filter(x -> x.blockType() == type).findFirst().orElseThrow();
+    }
+
+    @Test
+    void sync_releaseBetweenSnapshotAndRestore_doesNotReBlock() {
+        BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
+        java.util.concurrent.atomic.AtomicBoolean fired = new java.util.concurrent.atomic.AtomicBoolean();
+        BlockRepository hooked = new BlockRepository(ds) {
+            @Override
+            public List<BlockRecord> findActive(Instant now) {
+                List<BlockRecord> snapshot = super.findActive(now);
+                if (!fired.getAndSet(true)) {
+                    service.release(r.blockId(), "released mid-sync", "op2");
+                }
+                return snapshot;
+            }
+        };
+        new BlockSyncJob(hooked, writer, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+                Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
+
+        assertThat(fired).isTrue();
+        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
+        assertThat(exists(b, "det:blk:" + KEY)).isFalse();
+    }
+
+    @Test
+    void release_systemLong_whileManualActive_keepsManualEnforced() {
+        service.manualBlock(Dimension.USER, HASH, Duration.ofHours(2), "r", "op1");
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        service.release(activeOfType(Stage.LONG_BLOCK).blockId(), "not a bot", "op2");
+
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(pttl(a, "det:blk:" + KEY)).isBetween(6_000_000L, 7_200_000L);
+    }
+
+    @Test
+    void release_manual_whileTempActive_restoresTempWithRemainingTtl() {
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        BlockRecord manual = service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "r", "op1");
+        service.release(manual.blockId(), "oops", "op2");
+
+        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("3");
+        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("3");
+        assertThat(pttl(b, "det:blk:" + KEY)).isBetween(1L, 600_000L);
+        // counters of the subject are gone
+        assertThat(exists(a, "det:vc:" + KEY)).isFalse();
+    }
+
+    @Test
+    void manualBlock_doesNotShortenLongerExistingBlock() {
+        service.manualBlock(Dimension.USER, HASH, null, "indefinite", "op1");
+        service.manualBlock(Dimension.USER, HASH, Duration.ofMinutes(5), "short", "op1");
+        assertThat(pttl(a, "det:blk:" + KEY)).isGreaterThan(80_000_000L);
+        assertThat(pttl(b, "det:blk:" + KEY)).isGreaterThan(80_000_000L);
+    }
+
+    @Test
+    void manualBlock_subjectFormat_r27() {
+        String badHex = "A".repeat(64);
+        for (String bad : List.of("h", "ab", badHex, "g".repeat(64), hex(1) + "0", "raw-ci-value")) {
+            assertThatThrownBy(() -> service.manualBlock(Dimension.USER, bad, null, "r", "op"))
+                    .as(bad).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> service.manualBlock(Dimension.DEVICE, bad, null, "r", "op"))
+                    .as(bad).isInstanceOf(IllegalArgumentException.class);
+        }
+        for (String bad : List.of("example.com", "1.2.3", "256.1.1.1", "01.2.3.4x", " 1.2.3.4", "1.2.3.4/32", "::g",
+                hex(1))) {
+            assertThatThrownBy(() -> service.manualBlock(Dimension.IP, bad, null, "r", "op"))
+                    .as(bad).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isZero();
+        service.manualBlock(Dimension.DEVICE, hex(2), null, "r", "op");
+        service.manualBlock(Dimension.IP, "203.0.113.9", null, "r", "op");
+        service.manualBlock(Dimension.IP, "2001:db8::1", null, "r", "op");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void manualBlock_hugeDuration_isIllegalArgument() {
+        assertThatThrownBy(() -> service.manualBlock(Dimension.USER, HASH, Duration.ofSeconds(Long.MAX_VALUE), "r",
+                "op")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.manualBlock(Dimension.USER, HASH, Duration.ofDays(36500), "r", "op"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isZero();
+    }
+
+    @Test
+    void systemBlock_newTempAfterExpiry_isNewRow_butRepeatWithinSeconds_isDuplicate() {
+        Instant t0 = Instant.parse("2026-12-10T00:00:00Z");
+        BlockService s0 = new BlockService(repo, writer, new NoopAlert(), Clock.fixed(t0, ZoneOffset.UTC),
+                LONG_BLOCK_SECONDS);
+        s0.recordSystemBlock(Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        BlockService s1 = new BlockService(repo, writer, new NoopAlert(),
+                Clock.fixed(t0.plusSeconds(2), ZoneOffset.UTC), LONG_BLOCK_SECONDS);
+        s1.recordSystemBlock(Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isEqualTo(1);
+        // first still active, but 60s later this is a different block
+        new BlockService(repo, writer, new NoopAlert(), Clock.fixed(t0.plusSeconds(60), ZoneOffset.UTC),
+                LONG_BLOCK_SECONDS).recordSystemBlock(Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isEqualTo(2);
+        // after both expired
+        new BlockService(repo, writer, new NoopAlert(), Clock.fixed(t0.plusSeconds(1500), ZoneOffset.UTC),
+                LONG_BLOCK_SECONDS).recordSystemBlock(Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void sync_hitCountFailureOnOneBlock_doesNotSkipOthers() {
+        service.recordSystemBlock(Dimension.USER, hex(11), Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        service.recordSystemBlock(Dimension.USER, hex(12), Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        BlockTestSupport.set(a, "det:bh:U:" + hex(11), "5");
+        BlockTestSupport.set(a, "det:bh:U:" + hex(12), "9");
+        BlockRedisWriter flaky = new BlockRedisWriter(BlockTestSupport.bothNodes(), "det:") {
+            @Override
+            public long readHitCount(String subjectKey) {
+                if (subjectKey.endsWith(hex(11))) {
+                    throw new IllegalStateException("redis hiccup");
+                }
+                return super.readHitCount(subjectKey);
+            }
+        };
+        new BlockSyncJob(repo, flaky, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+                Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
+        assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK WHERE SUBJECT_HASH = ?", Long.class,
+                hex(12))).isEqualTo(9);
+    }
+
+    @Test
+    void updateHitCount_isMonotonic() {
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        long id = repo.findActive(Instant.now()).get(0).blockId();
+        repo.updateHitCount(id, 7);
+        repo.updateHitCount(id, 3);
+        assertThat(repo.findById(id).orElseThrow().hitCount()).isEqualTo(7);
+    }
+
+    @Test
+    void sync_restoreTtlIsComputedAtWriteTime() {
+        Instant base = Instant.now();
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 1_000_000);
+        java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+        Clock stepping = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return base.plusSeconds(400L * n.getAndIncrement());
+            }
+        };
+        job(stepping).syncUnlocked();
+        // snapshot at base (1000s left); the write happens at a later clock reading, so < 700s remain
+        assertThat(pttl(a, "det:blk:" + KEY)).isBetween(1L, 700_000L);
     }
 
     private static final class NoopAlert implements DetectionAlertNotifier {
