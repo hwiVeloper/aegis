@@ -26,6 +26,8 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     public static final String ATTR_SKIP = "detection.skip";
     public static final String ATTR_DEFERRED_R07 = "detection.deferredR07";
     public static final String ATTR_TRACE_ID = "detection.traceId";
+    /** The non-rejecting pre-auth {@link Decision}; the interceptor combines it with its own for the metric. */
+    public static final String ATTR_PRE_DECISION = "detection.preDecision";
     static final String TRACE_HEADER = "X-Request-Id";
 
     private static final Pattern TRACE_ID_FORMAT = Pattern.compile("[A-Za-z0-9._-]{1,64}");
@@ -98,6 +100,11 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
                             deferred::set);
                     if (deferred.get() != null) {
                         req.setAttribute(ATTR_DEFERRED_R07, deferred.get());
+                    }
+                    if (decision.rejects()) {
+                        engine.recordFinalDecision(decision);
+                    } else {
+                        req.setAttribute(ATTR_PRE_DECISION, decision);
                     }
                 }
             }

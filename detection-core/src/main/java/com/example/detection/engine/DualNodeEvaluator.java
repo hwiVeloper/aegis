@@ -46,11 +46,22 @@ public class DualNodeEvaluator {
     }
 
     public MergedResult evaluate(long nowMs, List<SubjectCheck> checks, EscalationPolicy p) {
-        Timer.Sample sample = metrics.startEvaluation();
+        Timer.Sample sample = null;
+        try {
+            sample = metrics.startEvaluation();
+        } catch (RuntimeException e) {
+            LOG.debug("evaluation metric failed", e);
+        }
         try {
             return doEvaluate(nowMs, checks, p);
         } finally {
-            metrics.stopEvaluation(sample);
+            if (sample != null) {
+                try {
+                    metrics.stopEvaluation(sample);
+                } catch (RuntimeException e) {
+                    LOG.debug("evaluation metric failed", e);
+                }
+            }
         }
     }
 
@@ -70,7 +81,11 @@ public class DualNodeEvaluator {
             if (f.isCompletedExceptionally()) {
                 String cause = describe(f);
                 failures.add(name + ": " + cause);
-                metrics.redisNodeError(name);
+                try {
+                    metrics.redisNodeError(name);
+                } catch (RuntimeException e) {
+                    LOG.debug("node error metric failed", e);
+                }
                 long suppressed = nodeWarnThrottle.tryAcquire(name);
                 if (suppressed >= 0) {
                     LOG.warn("Detection evaluation failed on Redis node '{}': {}{}", name, cause,

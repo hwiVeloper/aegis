@@ -157,7 +157,7 @@ public class DetectionEngine {
         }
         MergedResult merged = evaluator.evaluate(clock.millis(), checks, policy);
         if (merged.failed()) {
-            return counted(Decision.allow());
+            return Decision.allow();
         }
         Map<String, SubjectCheck> byKey = new HashMap<>();
         checks.forEach(c -> byKey.put(c.subjectKey(), c));
@@ -173,16 +173,19 @@ public class DetectionEngine {
             publishEvents(req, id, sc.dimension(), r, d, reason.isEmpty() ? null : reason);
             recordBlock(sc.dimension(), r);
         }
-        return counted(DecisionPolicy.strictest(decisions));
+        return DecisionPolicy.strictest(decisions);
     }
 
-    private Decision counted(Decision d) {
+    /**
+     * Counts the final decision of one request (R33). The web layer calls this exactly once per evaluated request:
+     * at the pre-auth filter when it rejects, otherwise at the post-auth interceptor with the stricter of both phases.
+     */
+    public void recordFinalDecision(Decision d) {
         try {
             metrics.decision(d.action());
         } catch (RuntimeException e) {
             LOG.debug("decision metric failed", e);
         }
-        return d;
     }
 
     private void countViolation(Violation v) {
@@ -247,7 +250,7 @@ public class DetectionEngine {
             }
             emitIpOnlyR07(req, id, reason, enforce);
         }
-        return counted(enforce ? new Decision(Action.REJECT, ResponseCode.BLOCKED, 0) : Decision.allow());
+        return enforce ? new Decision(Action.REJECT, ResponseCode.BLOCKED, 0) : Decision.allow();
     }
 
     /** At most one evidence event per (ip, reason) per window; the map is bounded and drops new keys when full. */

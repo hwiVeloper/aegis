@@ -59,6 +59,27 @@ public class DetectionScheduler implements SmartLifecycle, DisposableBean {
         register(new Registration(name, task, 0, CronExpression.parse(cron)));
     }
 
+    /**
+     * Runs {@code task} once after {@code delayMs} on the scheduler thread (queued behind tasks that are already
+     * due, so a job that re-arms itself this way interleaves with the others). Not remembered across stop/start.
+     *
+     * @return false when the scheduler is not running (the task will not run)
+     */
+    public boolean scheduleOnce(String name, Runnable task, long delayMs) {
+        synchronized (lock) {
+            if (executor == null) {
+                return false;
+            }
+            try {
+                executor.schedule(guarded(new Registration(name, task, 0, null)), Math.max(0, delayMs),
+                        TimeUnit.MILLISECONDS);
+                return true;
+            } catch (RejectedExecutionException e) {
+                return false;
+            }
+        }
+    }
+
     private void register(Registration r) {
         synchronized (lock) {
             registrations.add(r);

@@ -8,8 +8,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Default notifier: WARN lines on the {@code detection.alert} logger. Each alert type logs at most once per 60 s (R12);
- * the next line that gets through reports how many were suppressed, so an outage cannot flood the log.
+ * Default notifier: WARN lines on the {@code detection.alert} logger. Outage-type alerts (redis unavailable, evidence
+ * fallback, audit failure) log at most once per 60 s (R12); the next line that gets through reports how many were
+ * suppressed. Block and rule-change alerts are security/audit events and are never throttled.
  */
 public class LoggingAlertNotifier implements DetectionAlertNotifier {
 
@@ -27,11 +28,7 @@ public class LoggingAlertNotifier implements DetectionAlertNotifier {
 
     @Override
     public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
-        long s = throttle.tryAcquire("blockStarted");
-        if (s >= 0) {
-            LOG.warn("block started dimension={} subject={} stage={} cause={}{}", d, subjectHash, stage, cause,
-                    LogThrottle.suffix(s));
-        }
+        LOG.warn("block started dimension={} subject={} stage={} cause={}", d, subjectHash, stage, cause);
     }
 
     @Override
@@ -52,10 +49,7 @@ public class LoggingAlertNotifier implements DetectionAlertNotifier {
 
     @Override
     public void ruleChanged(RuleId id, String operator) {
-        long s = throttle.tryAcquire("ruleChanged");
-        if (s >= 0) {
-            LOG.warn("rule changed rule={} operator={}{}", id, operator, LogThrottle.suffix(s));
-        }
+        LOG.warn("rule changed rule={} operator={}", id, operator);
     }
 
     @Override

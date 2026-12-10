@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Calendar;
 import java.util.TimeZone;
+import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,9 +23,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  * pool with auto-commit=false still commits. Only {@code DTC_EVENT} is touched: block history, rule history and the
  * admin audit trail are never purged.
  *
- * <p>Runs on {@link DetectionScheduler} (cron, R19) under the cross-server {@link RedisJobLock} "evidence-purge"
- * (1 hour TTL); the loop stops after 55 minutes so the lock cannot expire mid-purge - the rest is deleted by the next
- * run. Every run that got the lock is audited in {@code DTC_ADMIN_AUDIT} (operator SYSTEM, action EVIDENCE_PURGE).
+ * <p>Scheduling (R19/R33): the cron tick takes the cross-server {@link RedisJobLock} "evidence-purge" and deletes
+ * <em>one batch</em>; while rows remain the job re-arms itself as a one-shot task on the same scheduler, so rule
+ * refresh and block sync interleave instead of waiting for a long purge. The run ends when a batch comes back short,
+ * the 50 minute budget (checked before each batch) is used up, the thread is interrupted or the scheduler stops; the
+ * lock is then released (compare-and-delete) and one audit row with the run total is written
+ * ({@code DTC_ADMIN_AUDIT}: operator SYSTEM, action EVIDENCE_PURGE).
  */
 public class EvidencePurgeJob {
 
@@ -32,10 +36,24 @@ public class EvidencePurgeJob {
 
     static final String LOCK_NAME = "evidence-purge";
     static final Duration LOCK_TTL = Duration.ofHours(1);
-    static final Duration MAX_RUN = Duration.ofMinutes(55);
+    static final Duration MAX_RUN = Duration.ofMinutes(50);
     static final int BATCH_SIZE = 10_000;
     /** One batch of 10,000 rows can take a while on a busy Oracle; the generic 10 s evidence timeout is too short. */
     static final int QUERY_TIMEOUT_SECONDS = 300;
+    /** A scheduled run that has not progressed for this long was abandoned (scheduler stopped mid-run). */
+    private static final long STALE_NANOS = Duration.ofMinutes(10).toNanos();
+
+    /** State of one purge run (cutoff is fixed for the whole run). */
+    private static final class Run {
+        Instant cutoff;
+        Timestamp cutoffTs;
+        long startNanos;
+        volatile long lastStepNanos;
+        int total;
+        boolean timeLimit;
+        boolean interrupted;
+        String result = "OK";
+    }
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -45,16 +63,20 @@ public class EvidencePurgeJob {
     private final int retentionDays;
     private final int batchSize;
     private final Duration maxRun;
+    private final LongSupplier nanoTime;
     private final String deleteSql;
+    private final DetectionScheduler scheduler;
+    private Run active; // the run driven by the scheduler; guarded by this
 
     /** @param scheduler may be null (tests call {@link #purge()} directly) */
     public EvidencePurgeJob(DataSource dataSource, RedisJobLock lock, AdminAuditRepository audit, Clock clock,
             int retentionDays, String cron, DetectionScheduler scheduler) {
-        this(dataSource, lock, audit, clock, retentionDays, cron, scheduler, BATCH_SIZE, MAX_RUN);
+        this(dataSource, lock, audit, clock, retentionDays, cron, scheduler, BATCH_SIZE, MAX_RUN, System::nanoTime);
     }
 
     EvidencePurgeJob(DataSource dataSource, RedisJobLock lock, AdminAuditRepository audit, Clock clock,
-            int retentionDays, String cron, DetectionScheduler scheduler, int batchSize, Duration maxRun) {
+            int retentionDays, String cron, DetectionScheduler scheduler, int batchSize, Duration maxRun,
+            LongSupplier nanoTime) {
         if (retentionDays < 1) {
             throw new IllegalArgumentException("evidence retention must be >= 1 day but was " + retentionDays);
         }
@@ -68,51 +90,135 @@ public class EvidencePurgeJob {
         this.retentionDays = retentionDays;
         this.batchSize = batchSize;
         this.maxRun = maxRun;
+        this.nanoTime = nanoTime;
         this.deleteSql = "DELETE FROM DTC_EVENT WHERE OCCURRED_AT < ? AND ROWNUM <= " + batchSize;
+        this.scheduler = scheduler;
         if (scheduler != null) {
-            scheduler.scheduleCron("evidence-purge", this::purge, cron);
+            scheduler.scheduleCron("evidence-purge", this::cronTick, cron);
         }
     }
 
-    /** @return the number of rows deleted by this run (0 when another server holds the lock) */
+    /**
+     * Runs a complete purge on the calling thread (all batches).
+     *
+     * @return the number of rows deleted by this run (0 when another server holds the lock)
+     */
     public int purge() {
-        if (!lock.tryLock(LOCK_NAME, LOCK_TTL)) {
-            LOG.debug("evidence purge skipped: lock not acquired");
+        Run run = begin();
+        if (run == null) {
             return 0;
         }
-        Instant cutoff = clock.instant().minus(retentionDays, ChronoUnit.DAYS);
-        Timestamp cutoffTs = Timestamp.from(cutoff);
-        Calendar utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
-        long start = System.nanoTime();
-        int total = 0;
-        boolean timeLimit = false;
-        String result = "OK";
-        try {
-            while (true) {
-                int n = deleteBatch(cutoffTs, utc);
-                total += n;
-                if (n < batchSize) {
-                    break;
-                }
-                if (System.nanoTime() - start > maxRun.toNanos()) {
-                    timeLimit = true;
-                    LOG.warn("evidence purge stopped after {} (time budget); {} rows deleted so far, the rest is "
-                            + "left for the next run", maxRun, total);
-                    break;
-                }
-            }
-        } catch (RuntimeException e) {
-            result = "FAILED";
-            LOG.error("evidence purge failed after deleting {} rows (cutoff {}): {}", total, cutoff, e.toString());
+        while (step(run)) {
+            // next batch
         }
-        LOG.info("evidence purge {}: deleted {} DTC_EVENT rows older than {}", result, total, cutoff);
-        audit.record("SYSTEM", "EVIDENCE_PURGE", "DTC_EVENT",
-                "cutoff=" + cutoff + ",deleted=" + total + (timeLimit ? ",timeLimit=true" : ""), result, null);
-        return total;
+        finish(run);
+        return run.total;
     }
 
-    private int deleteBatch(Timestamp cutoff, Calendar utc) {
-        Integer n = tx.execute(s -> jdbc.update(deleteSql, ps -> ps.setTimestamp(1, cutoff, utc)));
-        return n == null ? 0 : n;
+    // ------------------------------------------------------------------------ scheduler-driven run
+
+    private void cronTick() {
+        synchronized (this) {
+            if (active != null) {
+                if (nanoTime.getAsLong() - active.lastStepNanos < STALE_NANOS) {
+                    return; // previous run still in progress
+                }
+                LOG.warn("evidence purge: previous run made no progress for 10 minutes, abandoning it");
+                Run stale = active;
+                active = null;
+                stale.interrupted = true;
+                finish(stale);
+            }
+            active = begin();
+            if (active == null) {
+                return;
+            }
+        }
+        continueRun();
+    }
+
+    private void continueRun() {
+        Run run;
+        synchronized (this) {
+            run = active;
+        }
+        if (run == null) {
+            return;
+        }
+        boolean more = step(run);
+        if (more && scheduler != null && scheduler.scheduleOnce("evidence-purge", this::continueRun, 0)) {
+            return;
+        }
+        if (more) {
+            run.interrupted = true; // scheduler stopped between batches
+        }
+        synchronized (this) {
+            active = null;
+        }
+        finish(run);
+    }
+
+    // ------------------------------------------------------------------------ run mechanics
+
+    /** @return a new run holding the lock, or null when another server has it */
+    private Run begin() {
+        if (!lock.tryLock(LOCK_NAME, LOCK_TTL)) {
+            LOG.debug("evidence purge skipped: lock not acquired");
+            return null;
+        }
+        Run r = new Run();
+        r.cutoff = clock.instant().minus(retentionDays, ChronoUnit.DAYS);
+        r.cutoffTs = Timestamp.from(r.cutoff);
+        r.startNanos = nanoTime.getAsLong();
+        r.lastStepNanos = r.startNanos;
+        return r;
+    }
+
+    /** Deletes at most one batch. @return true when more rows probably remain and the run should continue */
+    private boolean step(Run r) {
+        if (Thread.currentThread().isInterrupted()) {
+            r.interrupted = true;
+            return false;
+        }
+        if (nanoTime.getAsLong() - r.startNanos > maxRun.toNanos()) {
+            r.timeLimit = true;
+            LOG.warn("evidence purge stopped after {} (time budget); {} rows deleted so far, the rest is left for "
+                    + "the next run", maxRun, r.total);
+            return false;
+        }
+        try {
+            Calendar utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+            Integer n = tx.execute(s -> jdbc.update(deleteSql, ps -> ps.setTimestamp(1, r.cutoffTs, utc)));
+            int deleted = n == null ? 0 : n;
+            r.total += deleted;
+            r.lastStepNanos = nanoTime.getAsLong();
+            return deleted >= batchSize;
+        } catch (RuntimeException e) {
+            r.result = "FAILED";
+            LOG.error("evidence purge failed after deleting {} rows (cutoff {}): {}", r.total, r.cutoff,
+                    e.toString());
+            return false;
+        }
+    }
+
+    /** One audit row with the run total, then the lock is released. Runs even on an interrupted thread. */
+    private void finish(Run r) {
+        boolean wasInterrupted = Thread.interrupted(); // JDBC / Redis calls below must not see the flag
+        try {
+            LOG.info("evidence purge {}: deleted {} DTC_EVENT rows older than {}{}", r.result, r.total, r.cutoff,
+                    r.interrupted ? " (interrupted)" : "");
+            audit.record("SYSTEM", "EVIDENCE_PURGE", "DTC_EVENT",
+                    "cutoff=" + r.cutoff + ",deleted=" + r.total + (r.timeLimit ? ",timeLimit=true" : "")
+                            + (r.interrupted ? ",interrupted=true" : ""), r.result, null);
+            try {
+                lock.release(LOCK_NAME);
+            } catch (RuntimeException e) {
+                LOG.warn("evidence purge: lock release failed (expires by TTL): {}", e.toString());
+            }
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 }

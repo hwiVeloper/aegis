@@ -4,9 +4,12 @@ import com.example.detection.engine.Decision;
 import com.example.detection.engine.DetectionEngine;
 import com.example.detection.engine.RequestInfo;
 import com.example.detection.identity.ClientIdentityResolver;
+import com.example.detection.engine.DecisionPolicy;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.ArrayList;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -36,6 +39,7 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
         if (Boolean.TRUE.equals(req.getAttribute(PreAuthDetectionFilter.ATTR_SKIP))) {
             return true;
         }
+        Object pre = req.getAttribute(PreAuthDetectionFilter.ATTR_PRE_DECISION);
         Decision decision;
         try {
             Object deferred = req.getAttribute(PreAuthDetectionFilter.ATTR_DEFERRED_R07);
@@ -47,10 +51,28 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
             failLog.error("Post-auth detection", t);
             return true;
         }
+        recordFinal(decision, pre);
         if (decision.rejects()) {
             writer.write(res, decision);
             return false;
         }
         return true;
+    }
+
+    private void recordFinal(Decision post, Object pre) {
+        List<Decision> both = new ArrayList<>(2);
+        both.add(post);
+        if (pre instanceof Decision d) {
+            both.add(d);
+        }
+        recordFinal(DecisionPolicy.strictest(both));
+    }
+
+    private void recordFinal(Decision finalDecision) {
+        try {
+            engine.recordFinalDecision(finalDecision);
+        } catch (Throwable t) {
+            failLog.error("Decision metric", t);
+        }
     }
 }

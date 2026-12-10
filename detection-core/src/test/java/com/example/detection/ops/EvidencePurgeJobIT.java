@@ -156,20 +156,150 @@ class EvidencePurgeJobIT {
         assertThat(rows.get(0).get("OPERATOR_ID")).isEqualTo("SYSTEM");
     }
 
+    /** Nano clock that advances 30 minutes per reading: start=0, before batch 1 = 30 min, before batch 2 = 60 min. */
+    private static java.util.function.LongSupplier thirtyMinutesPerReading() {
+        long[] t = {-Duration.ofMinutes(30).toNanos()};
+        return () -> t[0] += Duration.ofMinutes(30).toNanos();
+    }
+
+    private EvidencePurgeJob job(DataSource purgeDs, int batch, java.util.function.LongSupplier nano,
+            DetectionScheduler scheduler, String cron) {
+        return new EvidencePurgeJob(purgeDs, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv1"), audit,
+                clock, 365, cron, scheduler, batch, Duration.ofMinutes(50), nano);
+    }
+
+    private boolean lockPresent() {
+        return BlockTestSupport.exists(RedisTestSupport.nodeA(), "det:lock:evidence-purge")
+                || BlockTestSupport.exists(RedisTestSupport.nodeB(), "det:lock:evidence-purge");
+    }
+
     @Test
-    void stopsEarlyWhenTimeBudgetExceeded_andRemainsResumable() {
+    void stopsWhenTimeBudgetExceededBeforeABatch_andResumesNextRun() {
         insertEvents(3_500, NOW.minus(400, ChronoUnit.DAYS));
-        EvidencePurgeJob limited = new EvidencePurgeJob(ds, new RedisJobLock(BlockTestSupport.bothNodes(), "det:",
-                "srv1"), audit, clock, 365, "0 30 3 * * *", null, 1_000, Duration.ofNanos(1));
 
-        assertThat(limited.purge()).isEqualTo(1_000);
+        assertThat(job(ds, 1_000, thirtyMinutesPerReading(), null, "0 30 3 * * *").purge()).isEqualTo(1_000);
         assertThat(events()).isEqualTo(2_500);
-        assertThat(auditRows().get(0).get("PARAMS_SUMMARY").toString()).contains("timeLimit=true");
+        assertThat(auditRows()).hasSize(1);
+        assertThat(auditRows().get(0).get("PARAMS_SUMMARY").toString()).contains("deleted=1000")
+                .contains("timeLimit=true");
+        assertThat(lockPresent()).isFalse();
 
-        // next run (lock still held by this server's TTL -> use a fresh flush as the next day would)
-        RedisTestSupport.flushAll();
         assertThat(job("srv1").purge()).isEqualTo(2_500);
         assertThat(events()).isZero();
+    }
+
+    @Test
+    void lockIsReleasedAfterACompletedRun_andAfterAFailedOne() {
+        insertEvents(2, NOW.minus(400, ChronoUnit.DAYS));
+        job("srv1").purge();
+        assertThat(lockPresent()).isFalse();
+        // so another server (or the next run) can take it immediately
+        assertThat(new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "other")
+                .tryLock("evidence-purge", Duration.ofHours(1))).isTrue();
+        RedisTestSupport.flushAll();
+
+        DataSource broken = new org.springframework.jdbc.datasource.DelegatingDataSource(ds) {
+            @Override
+            public java.sql.Connection getConnection() throws SQLException {
+                throw new SQLException("db down");
+            }
+        };
+        job(broken, 1_000, System::nanoTime, null, "0 30 3 * * *").purge();
+        assertThat(lockPresent()).isFalse();
+    }
+
+    @Test
+    void interruptStopsBetweenBatches_auditsOnce_andReleasesLock() throws Exception {
+        insertEvents(3_500, NOW.minus(400, ChronoUnit.DAYS));
+        long[] t = {0};
+        int[] reads = {0};
+        // the 3rd reading (before batch 2) interrupts the purge thread
+        java.util.function.LongSupplier nano = () -> {
+            if (++reads[0] == 3) {
+                Thread.currentThread().interrupt();
+            }
+            return t[0];
+        };
+        int[] result = {-1};
+        Thread th = new Thread(() -> result[0] = job(ds, 1_000, nano, null, "0 30 3 * * *").purge());
+        th.start();
+        th.join(10_000);
+
+        assertThat(result[0]).isEqualTo(1_000);
+        assertThat(events()).isEqualTo(2_500);
+        assertThat(auditRows()).hasSize(1);
+        assertThat(auditRows().get(0).get("PARAMS_SUMMARY").toString()).contains("interrupted=true");
+        assertThat(lockPresent()).isFalse();
+    }
+
+    /** Slow connections so a multi-batch purge spans many scheduler time slices; records each purge connection. */
+    private DataSource slowDs(List<String> trace) {
+        return new org.springframework.jdbc.datasource.DelegatingDataSource(ds) {
+            @Override
+            public java.sql.Connection getConnection() throws SQLException {
+                trace.add("batch");
+                try {
+                    Thread.sleep(40);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return super.getConnection();
+            }
+        };
+    }
+
+    private static void await(java.util.function.BooleanSupplier c) throws InterruptedException {
+        long end = System.currentTimeMillis() + 15_000;
+        while (!c.getAsBoolean() && System.currentTimeMillis() < end) {
+            Thread.sleep(10);
+        }
+    }
+
+    @Test
+    void multiBatchPurgeLetsOtherScheduledTasksRunBetweenBatches() throws Exception {
+        insertEvents(3_500, NOW.minus(400, ChronoUnit.DAYS));
+        List<String> trace = new java.util.concurrent.CopyOnWriteArrayList<>();
+        DetectionScheduler scheduler = new DetectionScheduler();
+        scheduler.scheduleWithFixedDelay("other", () -> trace.add("other"), 5);
+        job(slowDs(trace), 500, System::nanoTime, scheduler, "* * * * * *");
+        scheduler.start();
+        try {
+            await(() -> !auditRows().isEmpty());
+            assertThat(auditRows()).hasSize(1);
+            assertThat(events()).isZero();
+            int firstBatch = trace.indexOf("batch");
+            int lastBatch = trace.lastIndexOf("batch");
+            assertThat(lastBatch).isGreaterThan(firstBatch);
+            // every gap between consecutive batches contained an execution of the other task
+            int others = 0;
+            for (int i = firstBatch; i <= lastBatch; i++) {
+                if (trace.get(i).equals("other")) {
+                    others++;
+                }
+            }
+            assertThat(others).isGreaterThanOrEqualTo(6);
+            assertThat(auditRows().get(0).get("PARAMS_SUMMARY").toString()).endsWith("deleted=3500");
+            assertThat(lockPresent()).isFalse();
+        } finally {
+            scheduler.stop();
+        }
+    }
+
+    @Test
+    void schedulerStopMidRun_stopsDeleting_andReleasesLock() throws Exception {
+        insertEvents(5_000, NOW.minus(400, ChronoUnit.DAYS));
+        List<String> trace = new java.util.concurrent.CopyOnWriteArrayList<>();
+        DetectionScheduler scheduler = new DetectionScheduler();
+        job(slowDs(trace), 500, System::nanoTime, scheduler, "* * * * * *");
+        scheduler.start();
+        await(() -> events() < 5_000);
+        scheduler.stop();
+        Thread.sleep(300);
+        long left = events();
+        Thread.sleep(300);
+        assertThat(events()).isEqualTo(left).isGreaterThan(0);
+        await(() -> !auditRows().isEmpty());
+        assertThat(lockPresent()).isFalse();
     }
 
     @Test

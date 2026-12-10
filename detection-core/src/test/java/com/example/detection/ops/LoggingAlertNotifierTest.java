@@ -76,4 +76,13 @@ class LoggingAlertNotifierTest {
         notifier.evidenceFallback(1, "DB_ERROR");
         assertThat(messages()).hasSize(5);
     }
+
+    @Test
+    void securityAndAuditAlertsAreNeverThrottled() {
+        for (int i = 0; i < 3; i++) {
+            notifier.blockStarted(Dimension.IP, "h" + i, Stage.TEMP_BLOCK, RuleId.R01);
+            notifier.ruleChanged(RuleId.R01, "op" + i);
+        }
+        assertThat(messages()).hasSize(6).noneMatch(m -> m.contains("suppressed"));
+    }
 }

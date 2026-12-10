@@ -76,4 +76,17 @@ class RedisJobLockIT {
         assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(1500);
         assertThat(get(RedisTestSupport.nodeB(), "det:lock:j")).isEqualTo("srv1");
     }
+
+    @Test
+    void release_removesOwnLockOnly() {
+        RedisJobLock mine = both("srv1");
+        assertThat(mine.tryLock("j", Duration.ofSeconds(30))).isTrue();
+        mine.release("j");
+        assertThat(exists(RedisTestSupport.nodeA(), "det:lock:j")).isFalse();
+        assertThat(exists(RedisTestSupport.nodeB(), "det:lock:j")).isFalse();
+
+        assertThat(both("srv2").tryLock("j", Duration.ofSeconds(30))).isTrue();
+        mine.release("j"); // not ours any more
+        assertThat(get(RedisTestSupport.nodeA(), "det:lock:j")).isEqualTo("srv2");
+    }
 }

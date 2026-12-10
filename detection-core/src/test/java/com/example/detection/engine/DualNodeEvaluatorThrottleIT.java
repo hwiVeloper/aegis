@@ -109,4 +109,31 @@ class DualNodeEvaluatorThrottleIT {
         assertThat(nodeWarnings("DEAD_A")).hasSize(1);
         assertThat(nodeWarnings("DEAD_B")).hasSize(1);
     }
+
+    @Test
+    void failingMeterRegistryNeverAffectsEvaluation() {
+        DetectionMetrics broken = new DetectionMetrics(registry) {
+            @Override
+            public io.micrometer.core.instrument.Timer.Sample startEvaluation() {
+                throw new IllegalStateException("registry down");
+            }
+
+            @Override
+            public void stopEvaluation(io.micrometer.core.instrument.Timer.Sample s) {
+                throw new IllegalStateException("registry down");
+            }
+
+            @Override
+            public void redisNodeError(String node) {
+                throw new IllegalStateException("registry down");
+            }
+        };
+        NamedNode dead = BlockTestSupport.deadNode("DEAD");
+        DualNodeEvaluator e = new DualNodeEvaluator(BlockTestSupport.nodes(RedisTestSupport.nodeA(), dead), runner,
+                1000, mock(DetectionAlertNotifier.class), broken, clock);
+        MergedResult r = evaluate(e);
+        assertThat(r.failed()).isFalse();
+        assertThat(r.succeededNodes()).isEqualTo(1);
+        assertThat(nodeWarnings("DEAD")).hasSize(1);
+    }
 }

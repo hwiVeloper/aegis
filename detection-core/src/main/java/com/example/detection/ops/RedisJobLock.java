@@ -83,4 +83,23 @@ public class RedisJobLock {
         }
         return false;
     }
+
+    /**
+     * Removes this server's lock on every write node (compare-and-delete: a lock now held by another server, e.g.
+     * after our TTL expired, is left alone). Best effort - an unreachable node keeps its key until the TTL.
+     */
+    public void release(String name) {
+        byte[] key = (prefix + "lock:" + name).getBytes(StandardCharsets.UTF_8);
+        byte[] value = serverId.getBytes(StandardCharsets.UTF_8);
+        for (BoundedCalls.Result<Boolean> r : BoundedCalls.fanOut(nodes.writeNodes(), timeoutMs, n -> {
+            try (RedisConnection c = n.factory().getConnection()) {
+                c.scriptingCommands().eval(COMPARE_AND_DELETE, ReturnType.INTEGER, 1, key, value);
+                return Boolean.TRUE;
+            }
+        })) {
+            if (!r.ok()) {
+                LOG.warn("job lock '{}' release failed on node {}: {}", name, r.node().name(), r.error().toString());
+            }
+        }
+    }
 }

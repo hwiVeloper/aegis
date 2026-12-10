@@ -50,7 +50,8 @@ class DetectionPurgeAutoConfigurationTest {
                         DetectionEvidenceAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
                         DetectionBlockAutoConfiguration.class, DetectionFallbackAutoConfiguration.class,
                         DetectionPurgeAutoConfiguration.class))
-                .withPropertyValues("detection.hmac-secret=s3cret");
+                .withPropertyValues("detection.hmac-secret=s3cret",
+                        "detection.evidence.fallback-file=build/tmp/purge-autoconfig-fallback.log");
     }
 
     @Test
@@ -100,6 +101,16 @@ class DetectionPurgeAutoConfigurationTest {
             assertThat(registry.get("detection.redis.node.errors").tag("node", "A").counter().count()).isEqualTo(1);
             // the evidence writer's queue gauge lands in the same registry
             assertThat(registry.get("detection.evidence.queue.size").gauge().value()).isZero();
+            // evidence diverted to the fallback file is counted through the real writer bean
+            com.example.detection.evidence.AsyncEvidenceWriter writer =
+                    ctx.getBean(com.example.detection.evidence.AsyncEvidenceWriter.class);
+            writer.stop();
+            writer.publish(new com.example.detection.evidence.DetectionEvent("e1", java.time.Instant.now(), "srv",
+                    com.example.detection.core.Dimension.USER, "h", "10.0.0.1", null, null, null, null, null, "GET",
+                    "/x", com.example.detection.core.RuleId.R01, com.example.detection.core.RuleMode.ENFORCE, 1.0,
+                    1.0, com.example.detection.core.Stage.NORMAL, com.example.detection.core.Stage.WARN,
+                    com.example.detection.core.Action.WARN, null, "t", null));
+            assertThat(registry.get("detection.evidence.fallback").counter().count()).isEqualTo(1);
         });
     }
 
