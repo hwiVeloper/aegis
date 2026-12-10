@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.example.detection.config.DetectionProperties;
 import com.example.detection.core.Action;
 import com.example.detection.core.Dimension;
 import com.example.detection.core.ResponseCode;
@@ -19,6 +20,9 @@ import com.example.detection.core.RuleMode;
 import com.example.detection.core.Stage;
 import com.example.detection.evidence.DetectionEvent;
 import com.example.detection.identity.ClientIdentity;
+import com.example.detection.identity.ClientIpResolver;
+import com.example.detection.identity.DefaultClientIdentityResolver;
+import com.example.detection.identity.SubjectHasher;
 import com.example.detection.ops.DetectionAlertNotifier;
 import com.example.detection.rule.ClientAnomalyRule;
 import com.example.detection.rule.RequestPathMatcher;
@@ -35,6 +39,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 class DetectionEngineTest {
     private static final EscalationPolicy P = new EscalationPolicy(2, 4, 3600, 600, 3, 86400, 86400);
@@ -274,22 +279,85 @@ class DetectionEngineTest {
         verifyNoInteractions(evaluator);
     }
 
-    @Test void invalidPathPattern_failsOpen() {
+    @Test void invalidPathPattern_skipsOnlyThatRule() {
         ruleList = new ArrayList<>(ruleList);
         ruleList.set(4, new RuleDefinition(RuleId.R05, true, RuleMode.ENFORCE, 100, 600,
                 new RuleParams(List.of("/api/{id"), "id", 20, null, null, null, null, null)));
         evaluatorReturns();
         assertThat(engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null)).isEqualTo(Decision.allow());
+        assertThat(rulesOf(sentChecks().get(0))).containsExactly(RuleId.R01, RuleId.R02, RuleId.R06);
+    }
+
+    @Test void invalidPathPattern_preAuthStillSendsIpAndDevice() {
+        ruleList = new ArrayList<>(ruleList);
+        ruleList.set(4, new RuleDefinition(RuleId.R05, true, RuleMode.ENFORCE, 100, 600,
+                new RuleParams(List.of("/api/{id"), "id", 20, null, null, null, null, null)));
+        ruleList.set(6, new RuleDefinition(RuleId.R07, true, RuleMode.MONITOR, 0, 60,
+                new RuleParams(null, null, null, null, null, null, List.of("curl"), List.of("/web/{x"))));
+        evaluatorReturns();
+        engine().evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { });
+        List<SubjectCheck> checks = sentChecks();
+        assertThat(checks).hasSize(2);
+        assertThat(rulesOf(checks.get(0))).containsExactly(RuleId.R03);
+        assertThat(rulesOf(checks.get(1))).containsExactly(RuleId.R01, RuleId.R02, RuleId.R06);
+    }
+
+    @Test void disabledRules_subjectStillSent_manualBlockEnforced() {
+        ruleList = new ArrayList<>(ruleList);
+        ruleList.set(2, new RuleDefinition(RuleId.R03, false, RuleMode.ENFORCE, 600, 60,
+                new RuleParams(null, null, null, null, null, null, null, null)));
+        evaluatorReturns(new SubjectResult("I:9.9.9.9", Stage.MANUAL_BLOCK, 3000, Stage.NORMAL, Stage.NORMAL,
+                Stage.NORMAL, List.of()));
+        Decision d = engine().evaluatePreAuth(REQ, id("u1", null, "okhttp"), s -> { });
+        List<SubjectCheck> checks = sentChecks();
+        assertThat(checks).hasSize(1);
+        assertThat(checks.get(0).subjectKey()).isEqualTo("I:9.9.9.9");
+        assertThat(checks.get(0).checks()).isEmpty();
+        assertThat(d).isEqualTo(new Decision(Action.MANUAL_BLOCK, ResponseCode.BLOCKED, 3));
+    }
+
+    @Test void ipOnlyR07_dedupesEventsWithinWindow() {
+        ruleList = rules(RuleMode.ENFORCE, RuleMode.ENFORCE);
+        DetectionEngine e = engine();
+        Decision d1 = e.evaluatePostAuth(REQ, id(null, null, "curl/8"), "BAD_UA:curl");
+        Decision d2 = e.evaluatePostAuth(REQ, id(null, null, "curl/8"), "BAD_UA:curl");
+        assertThat(d1.rejects()).isTrue();
+        assertThat(d2.rejects()).isTrue();
+        assertThat(events).hasSize(1);
+        e.evaluatePostAuth(REQ, id(null, null, "curl/8"), "MISSING_HEADER:OS");
+        assertThat(events).hasSize(2);
     }
 
     @Test void eventNeverContainsRawCi() {
-        evaluatorReturns(new SubjectResult("U:hash1", Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.WARN,
-                List.of(new Violation(RuleId.R01, true, true, 11, 10))));
-        engine().evaluatePostAuth(REQ, id("hash1", "devhash", "okhttp"), null);
-        assertThat(events).isNotEmpty();
-        for (DetectionEvent e : events) {
-            assertThat(e.toString()).doesNotContain("enc-ci-raw");
+        SubjectHasher hasher = new SubjectHasher("secret");
+        DetectionProperties.Identity props = new DetectionProperties.Identity();
+        DefaultClientIdentityResolver resolver =
+                new DefaultClientIdentityResolver(hasher, new ClientIpResolver(List.of()), props);
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.setRemoteAddr("203.0.113.9");
+        http.setAttribute(props.getEncryptedCiAttribute(), "enc-ci-raw");
+        http.addHeader(props.getDeviceIdHeader(), "raw-device-123");
+        http.addHeader("User-Agent", "okhttp");
+        ClientIdentity ident = resolver.resolve(http);
+        evaluatorReturns(
+                new SubjectResult("I:203.0.113.9", Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.WARN,
+                        List.of(new Violation(RuleId.R03, true, true, 601, 600))),
+                new SubjectResult("D:" + ident.deviceHash(), Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.WARN,
+                        List.of(new Violation(RuleId.R01, true, true, 11, 10))),
+                new SubjectResult("U:" + ident.userHash(), Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.WARN,
+                        List.of(new Violation(RuleId.R01, true, true, 11, 10),
+                                new Violation(RuleId.R07, true, true, 1, 0))));
+        DetectionEngine e = engine();
+        e.evaluatePreAuth(new RequestInfo("GET", "/api/other", "t"), ident, s -> { });
+        e.evaluatePostAuth(new RequestInfo("GET", "/api/other", "t"), ident, "BAD_UA:curl");
+        assertThat(events).hasSizeGreaterThanOrEqualTo(3);
+        for (DetectionEvent ev : events) {
+            for (Object field : List.of(ev.eventId(), ev.subjectHash(), String.valueOf(ev.clientIp()),
+                    String.valueOf(ev.deviceHash()), String.valueOf(ev.userAgent()), String.valueOf(ev.path()),
+                    String.valueOf(ev.detail()), String.valueOf(ev.traceId()), ev.toString())) {
+                assertThat((String) field).doesNotContain("enc-ci-raw").doesNotContain("raw-device-123");
+            }
         }
-        verify(evaluator).evaluate(eq(clock.millis()), anyList(), eq(P));
+        assertThat(events).anyMatch(ev -> ev.deviceHash() != null && ev.dimension() == Dimension.DEVICE);
     }
 }

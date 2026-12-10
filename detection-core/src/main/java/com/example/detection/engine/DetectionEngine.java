@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,8 @@ import org.slf4j.LoggerFactory;
 public class DetectionEngine {
 
     private static final Logger LOG = LoggerFactory.getLogger(DetectionEngine.class);
+
+    private static final int R07_SEEN_MAX = 10_000;
 
     private final RuleProvider rules;
     private final RequestPathMatcher matcher;
@@ -43,6 +46,7 @@ public class DetectionEngine {
     private final String serverId;
     private final boolean forceMonitor;
     private final Set<String> excluded;
+    private final Map<String, Long> r07Seen = new ConcurrentHashMap<>();
 
     public DetectionEngine(RuleProvider rules, RequestPathMatcher matcher, ClientAnomalyRule anomalyRule,
             DualNodeEvaluator evaluator, EscalationPolicy policy, DetectionEventSink sink,
@@ -66,7 +70,7 @@ public class DetectionEngine {
         try {
             Map<RuleId, RuleDefinition> defs = definitions();
             CheckPlanner planner = new CheckPlanner(defs, matcher, forceMonitor);
-            String r07 = anomalyRule.check(id, req.path(), defs.get(RuleId.R07)).orElse(null);
+            String r07 = r07Reason(id, req.path(), defs.get(RuleId.R07));
             String deviceReason = null;
             if (r07 != null) {
                 if (id.hasDevice()) {
@@ -115,10 +119,19 @@ public class DetectionEngine {
     private void add(List<SubjectCheck> out, CheckPlanner planner, ClientIdentity id, Dimension d, Stage cap,
             List<CheckSpec> specs) {
         Optional<String> key = id.subjectKey(d);
-        if (key.isEmpty() || specs.isEmpty() || excluded.contains(hashOf(d, key.get()))) {
+        if (key.isEmpty() || excluded.contains(hashOf(d, key.get()))) {
             return;
         }
         out.add(planner.subject(d, key.get(), cap, specs));
+    }
+
+    private String r07Reason(ClientIdentity id, String path, RuleDefinition r07) {
+        try {
+            return anomalyRule.check(id, path, r07).orElse(null);
+        } catch (RuntimeException e) {
+            CheckPlanner.logOnce(RuleId.R07, "headerExemptPaths", e);
+            return null;
+        }
     }
 
     private static String hashOf(Dimension d, String key) {
@@ -196,13 +209,39 @@ public class DetectionEngine {
             return Decision.allow();
         }
         boolean enforce = r07.enforce(forceMonitor);
+        if (shouldEmitR07(id.clientIp() + "|" + reason, r07.windowSeconds())) {
+            emitIpOnlyR07(req, id, reason, enforce);
+        }
+        return enforce ? new Decision(Action.REJECT, ResponseCode.BLOCKED, 0) : Decision.allow();
+    }
+
+    /** At most one evidence event per (ip, reason) per window; the map is bounded and drops new keys when full. */
+    private boolean shouldEmitR07(String key, long windowSeconds) {
+        long now = clock.millis();
+        if (r07Seen.size() >= R07_SEEN_MAX && !r07Seen.containsKey(key)) {
+            r07Seen.values().removeIf(expiry -> expiry <= now);
+            if (r07Seen.size() >= R07_SEEN_MAX) {
+                return false;
+            }
+        }
+        boolean[] emit = {false};
+        r07Seen.compute(key, (k, expiry) -> {
+            if (expiry == null || expiry <= now) {
+                emit[0] = true;
+                return now + windowSeconds * 1000L;
+            }
+            return expiry;
+        });
+        return emit[0];
+    }
+
+    private void emitIpOnlyR07(RequestInfo req, ClientIdentity id, String reason, boolean enforce) {
         emit(new DetectionEvent(UUID.randomUUID().toString(), clock.instant(), serverId, Dimension.IP,
                 id.clientIp(), id.clientIp(), id.deviceHash(), id.appVersion(), id.os(), id.osVersion(),
                 id.userAgent(), req.method(), req.path(), RuleId.R07,
                 enforce ? RuleMode.ENFORCE : RuleMode.MONITOR, null, null, Stage.NORMAL, Stage.NORMAL,
                 enforce ? Action.REJECT : Action.MONITOR_ONLY, enforce ? null : Action.REJECT, req.traceId(),
                 reason));
-        return enforce ? new Decision(Action.REJECT, ResponseCode.BLOCKED, 0) : Decision.allow();
     }
 
     private void emit(DetectionEvent e) {

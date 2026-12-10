@@ -10,9 +10,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Builds the per-rule {@link CheckSpec}s for a request. Package-private helper of {@link DetectionEngine}. */
 final class CheckPlanner {
+
+    private static final Logger LOG = LoggerFactory.getLogger(CheckPlanner.class);
+    private static final Set<String> LOGGED = ConcurrentHashMap.newKeySet();
 
     private final Map<RuleId, RuleDefinition> rules;
     private final RequestPathMatcher matcher;
@@ -45,7 +52,7 @@ final class CheckPlanner {
         rate(out, RuleId.R01);
         rate(out, RuleId.R02);
         RuleDefinition r04 = active(RuleId.R04);
-        if (r04 != null && r04.params() != null && matcher.matches(r04.params().pathPatterns(), path)) {
+        if (r04 != null && r04.params() != null && matches(RuleId.R04, r04.params().pathPatterns(), path)) {
             out.add(new CheckSpec(RuleId.R04, CheckType.RATE, r04.enforce(forceMonitor), r04.threshold(),
                     r04.windowSeconds(), null, null, null, null, null));
         }
@@ -78,7 +85,7 @@ final class CheckPlanner {
             return;
         }
         RuleParams p = def.params();
-        Optional<String> value = matcher.extract(p.pathPatterns(), path, p.idVariable());
+        Optional<String> value = extract(p, path);
         value.ifPresent(v -> out.add(new CheckSpec(RuleId.R05, CheckType.ENUM, def.enforce(forceMonitor),
                 def.threshold(), def.windowSeconds(), v, p.seqThreshold(), null, null, null)));
     }
@@ -98,6 +105,31 @@ final class CheckPlanner {
         if (reason != null && def != null) {
             out.add(new CheckSpec(RuleId.R07, CheckType.FLAG, def.enforce(forceMonitor), def.threshold(),
                     def.windowSeconds(), null, null, null, null, null));
+        }
+    }
+
+    private boolean matches(RuleId id, List<String> patterns, String path) {
+        try {
+            return matcher.matches(patterns, path);
+        } catch (RuntimeException e) {
+            logOnce(id, patterns, e);
+            return false;
+        }
+    }
+
+    private Optional<String> extract(RuleParams p, String path) {
+        try {
+            return matcher.extract(p.pathPatterns(), path, p.idVariable());
+        } catch (RuntimeException e) {
+            logOnce(RuleId.R05, p.pathPatterns(), e);
+            return Optional.empty();
+        }
+    }
+
+    /** A malformed pattern skips only its rule; it is logged once per rule and pattern set, without a stack trace. */
+    static void logOnce(RuleId id, Object patterns, RuntimeException e) {
+        if (LOGGED.size() < 1000 && LOGGED.add(id + "|" + patterns)) {
+            LOG.warn("Rule {} skipped: invalid path pattern {} ({})", id, patterns, e.getMessage());
         }
     }
 }
