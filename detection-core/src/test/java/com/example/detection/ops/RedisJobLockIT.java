@@ -1,0 +1,62 @@
+package com.example.detection.ops;
+
+import static com.example.detection.block.BlockTestSupport.deadNode;
+import static com.example.detection.block.BlockTestSupport.exists;
+import static com.example.detection.block.BlockTestSupport.get;
+import static com.example.detection.block.BlockTestSupport.nodes;
+import static com.example.detection.block.BlockTestSupport.set;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.example.detection.support.RedisTestSupport;
+import java.time.Duration;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class RedisJobLockIT {
+
+    @BeforeEach
+    void flush() {
+        RedisTestSupport.flushAll();
+    }
+
+    private RedisJobLock both(String serverId) {
+        return new RedisJobLock(nodes(RedisTestSupport.nodeA(), RedisTestSupport.nodeB()), "det:", serverId);
+    }
+
+    @Test
+    void oneNodeDown_lockAcquiredWithTheOther() {
+        RedisJobLock lock = new RedisJobLock(nodes(deadNode("A"), RedisTestSupport.nodeB()), "det:", "srv1");
+        assertThat(lock.tryLock("j", Duration.ofSeconds(30))).isTrue();
+        assertThat(get(RedisTestSupport.nodeB(), "det:lock:j")).isEqualTo("srv1");
+    }
+
+    @Test
+    void bothNodesDown_notAcquired() {
+        RedisJobLock lock = new RedisJobLock(nodes(deadNode("A"), deadNode("B")), "det:", "srv1");
+        assertThat(lock.tryLock("j", Duration.ofSeconds(30))).isFalse();
+    }
+
+    @Test
+    void secondCaller_failsWhenFirstHoldsBothNodes() {
+        assertThat(both("srv1").tryLock("j", Duration.ofSeconds(30))).isTrue();
+        assertThat(both("srv2").tryLock("j", Duration.ofSeconds(30))).isFalse();
+        assertThat(get(RedisTestSupport.nodeA(), "det:lock:j")).isEqualTo("srv1");
+        assertThat(get(RedisTestSupport.nodeB(), "det:lock:j")).isEqualTo("srv1");
+    }
+
+    @Test
+    void oneNodeLockedByOtherServer_failsAndOurKeyIsRemoved() {
+        // another server holds the lock on B only (it could not reach A)
+        set(RedisTestSupport.nodeB(), "det:lock:j", "other");
+        assertThat(both("srv1").tryLock("j", Duration.ofSeconds(30))).isFalse();
+        assertThat(exists(RedisTestSupport.nodeA(), "det:lock:j")).isFalse();
+        assertThat(get(RedisTestSupport.nodeB(), "det:lock:j")).isEqualTo("other");
+    }
+
+    @Test
+    void lockExpires() throws Exception {
+        assertThat(both("srv1").tryLock("j", Duration.ofMillis(200))).isTrue();
+        Thread.sleep(400);
+        assertThat(both("srv2").tryLock("j", Duration.ofSeconds(30))).isTrue();
+    }
+}

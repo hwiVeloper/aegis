@@ -1,0 +1,435 @@
+package com.example.detection.block;
+
+import static com.example.detection.block.BlockTestSupport.exists;
+import static com.example.detection.block.BlockTestSupport.get;
+import static com.example.detection.block.BlockTestSupport.pttl;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.example.detection.config.DetectionProperties;
+import com.example.detection.core.Dimension;
+import com.example.detection.core.PageResponse;
+import com.example.detection.core.RuleId;
+import com.example.detection.core.Stage;
+import com.example.detection.engine.DetectionScriptRunner;
+import com.example.detection.engine.EscalationPolicy;
+import com.example.detection.engine.NamedNode;
+import com.example.detection.engine.NodeResult;
+import com.example.detection.engine.SubjectCheck;
+import com.example.detection.engine.SubjectResult;
+import com.example.detection.ops.DetectionAlertNotifier;
+import com.example.detection.ops.RedisJobLock;
+import com.example.detection.support.DbTestSupport;
+import com.example.detection.support.RedisTestSupport;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+class BlockServiceIT {
+
+    private static final String HASH = "h";
+    private static final String KEY = "U:h";
+    private static final long LONG_BLOCK_SECONDS = 86400;
+
+    private static final ExecutorService EXECUTOR = DetectionScriptRunner.newDefaultExecutor();
+
+    private final DataSource ds = DbTestSupport.dataSource();
+    private final JdbcTemplate jdbc = new JdbcTemplate(ds);
+    private final NamedNode a = RedisTestSupport.nodeA();
+    private final NamedNode b = RedisTestSupport.nodeB();
+    private final BlockRepository repo = new BlockRepository(ds);
+    private final BlockRedisWriter writer = new BlockRedisWriter(BlockTestSupport.bothNodes(), "det:");
+    private final BlockService service = new BlockService(repo, writer, new NoopAlert(), Clock.systemUTC(),
+            LONG_BLOCK_SECONDS);
+
+    @BeforeEach
+    void clean() {
+        DbTestSupport.truncateAll();
+        RedisTestSupport.flushAll();
+    }
+
+    @AfterAll
+    static void stop() {
+        EXECUTOR.shutdownNow();
+    }
+
+    // ------------------------------------------------------------------ manual block
+
+    @Test
+    void manualBlock_writesOracleAndBothRedisNodes() {
+        BlockRecord r = service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "fraud ring", "op1");
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isEqualTo(1);
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM DTC_BLOCK");
+        assertThat(row.get("BLOCK_TYPE")).isEqualTo("MANUAL_BLOCK");
+        assertThat(row.get("DIMENSION")).isEqualTo("USER");
+        assertThat(row.get("SUBJECT_HASH")).isEqualTo(HASH);
+        assertThat(row.get("CREATED_BY")).isEqualTo("op1");
+        assertThat(row.get("CREATE_REASON")).isEqualTo("fraud ring");
+        assertThat(row.get("CAUSE_RULE")).isNull();
+        assertThat(((Number) row.get("BLOCK_ID")).longValue()).isEqualTo(r.blockId());
+        assertThat(r.expiresAt()).isAfter(r.startedAt());
+        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
+        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
+        assertThat(pttl(a, "det:blk:U:h")).isBetween(3_000_000L, 3_600_000L);
+    }
+
+    @Test
+    void manualBlock_indefinite_usesLongBlockTtlAndNullExpiry() {
+        BlockRecord r = service.manualBlock(Dimension.IP, "10.0.0.1", null, "abuse", "op1");
+        assertThat(r.expiresAt()).isNull();
+        assertThat(jdbc.queryForObject("SELECT EXPIRES_AT FROM DTC_BLOCK", java.sql.Timestamp.class)).isNull();
+        assertThat(pttl(a, "det:blk:I:10.0.0.1")).isBetween(86_000_000L, 86_400_000L);
+        assertThat(repo.findActive(Instant.now())).extracting(BlockRecord::blockId).containsExactly(r.blockId());
+    }
+
+    @Test
+    void manualBlock_thenEngineRequest_isBlocked() throws Exception {
+        service.manualBlock(Dimension.USER, HASH, Duration.ofMinutes(10), "reason", "op1");
+
+        DetectionScriptRunner runner = new DetectionScriptRunner(new ObjectMapper(), "det:", EXECUTOR);
+        EscalationPolicy policy = EscalationPolicy.from(new DetectionProperties.Escalation());
+        for (NamedNode node : List.of(a, b)) {
+            NodeResult res = runner.run(node, System.currentTimeMillis(),
+                    List.of(new SubjectCheck(KEY, Dimension.USER, Stage.LONG_BLOCK, List.of())), policy)
+                    .get(5, TimeUnit.SECONDS);
+            SubjectResult s = res.subjects().get(0);
+            assertThat(s.blockedStage()).isEqualTo(Stage.MANUAL_BLOCK);
+            assertThat(s.blockTtlMs()).isPositive();
+        }
+    }
+
+    @Test
+    void manualBlock_redisDown_stillRecordedInOracle() {
+        BlockService svc = new BlockService(repo,
+                new BlockRedisWriter(BlockTestSupport.nodes(BlockTestSupport.deadNode("X")), "det:"),
+                new NoopAlert(), Clock.systemUTC(), LONG_BLOCK_SECONDS);
+        BlockRecord r = svc.manualBlock(Dimension.USER, HASH, null, "r", "op");
+        assertThat(repo.findById(r.blockId())).isPresent();
+    }
+
+    @Test
+    void manualBlock_validation() {
+        assertThatThrownBy(() -> service.manualBlock(Dimension.USER, HASH, null, " ", "op"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.manualBlock(Dimension.USER, HASH, null, "r", ""))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.manualBlock(Dimension.USER, "", null, "r", "op"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.manualBlock(null, HASH, null, "r", "op"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.manualBlock(Dimension.USER, HASH, Duration.ZERO, "r", "op"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.manualBlock(Dimension.USER, HASH, Duration.ofMinutes(-1), "r", "op"))
+                .isInstanceOf(IllegalArgumentException.class);
+        // R24: byte length, not char length (Korean = 3 bytes/char): 200 chars = 600 bytes > 512
+        assertThatThrownBy(() -> service.manualBlock(Dimension.USER, HASH, null, "가".repeat(200), "op"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("reason");
+        assertThatThrownBy(() -> service.manualBlock(Dimension.USER, HASH, null, "r", "가".repeat(25)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("operatorId");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isZero();
+        // 170 chars = 510 bytes fits
+        service.manualBlock(Dimension.USER, HASH, null, "가".repeat(170), "op");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ release
+
+    @Test
+    void release_clearsCountersOnBothNodes() {
+        BlockRecord r = service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "r", "op1");
+        for (NamedNode n : List.of(a, b)) {
+            for (String f : List.of("bh", "vc", "mvc", "tc")) {
+                BlockTestSupport.set(n, "det:" + f + ":U:h", "3");
+            }
+        }
+
+        BlockRecord released = service.release(r.blockId(), "false positive", "op2");
+
+        for (NamedNode n : List.of(a, b)) {
+            for (String f : List.of("blk", "bh", "vc", "mvc", "tc")) {
+                assertThat(exists(n, "det:" + f + ":U:h")).as("%s on %s", f, n.name()).isFalse();
+            }
+        }
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM DTC_BLOCK");
+        assertThat(row.get("RELEASED_BY")).isEqualTo("op2");
+        assertThat(row.get("RELEASE_REASON")).isEqualTo("false positive");
+        assertThat(row.get("RELEASED_AT")).isNotNull();
+        assertThat(released.releasedBy()).isEqualTo("op2");
+        assertThat(repo.findActive(Instant.now())).isEmpty();
+    }
+
+    @Test
+    void release_requiresReason() {
+        BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
+        assertThatThrownBy(() -> service.release(r.blockId(), "  ", "op2"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.release(r.blockId(), null, "op2"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.release(r.blockId(), "x".repeat(513), "op2"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.release(r.blockId(), "ok", " "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(repo.findActive(Instant.now())).hasSize(1);
+        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
+    }
+
+    @Test
+    void releaseTwice_fails() {
+        BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
+        service.release(r.blockId(), "first", "op2");
+        assertThatThrownBy(() -> service.release(r.blockId(), "second", "op3"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(jdbc.queryForObject("SELECT RELEASED_BY FROM DTC_BLOCK", String.class)).isEqualTo("op2");
+    }
+
+    @Test
+    void release_unknownId_isRejected() {
+        assertThatThrownBy(() -> service.release(424242, "r", "op"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void release_expiredBlock_doesNotTouchRedis() {
+        long id = repo.insert(new BlockRecord(0, Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01,
+                Instant.now().minusSeconds(900), Instant.now().minusSeconds(300), null, null, null, "SYSTEM", null,
+                0));
+        BlockTestSupport.set(a, "det:blk:U:h", "5"); // a newer block's key
+        service.release(id, "cleanup", "op");
+        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
+    }
+
+    // ------------------------------------------------------------------ system block
+
+    @Test
+    void systemBlock_recordedWithExpiry() {
+        Instant before = Instant.now().minusSeconds(1);
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM DTC_BLOCK");
+        assertThat(row.get("CREATED_BY")).isEqualTo("SYSTEM");
+        assertThat(row.get("BLOCK_TYPE")).isEqualTo("TEMP_BLOCK");
+        assertThat(row.get("CAUSE_RULE")).isEqualTo("R01");
+        BlockRecord r = repo.findActive(Instant.now()).get(0);
+        assertThat(Duration.between(r.startedAt(), r.expiresAt())).isEqualTo(Duration.ofMinutes(10));
+        assertThat(r.startedAt()).isAfter(before);
+        // nothing written to Redis by the recorder
+        assertThat(exists(a, "det:blk:U:h")).isFalse();
+        assertThat(exists(b, "det:blk:U:h")).isFalse();
+    }
+
+    @Test
+    void systemBlock_sameBlockReportedTwice_oneRow() {
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isEqualTo(1);
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_BLOCK", Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void timestampsAreUtcRegardlessOfJvmZone() {
+        java.util.TimeZone old = java.util.TimeZone.getDefault();
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Seoul"));
+            Instant t = Instant.parse("2026-12-10T01:02:03Z");
+            BlockService svc = new BlockService(repo, writer, new NoopAlert(), Clock.fixed(t, ZoneOffset.UTC),
+                    LONG_BLOCK_SECONDS);
+            svc.recordSystemBlock(Dimension.IP, "1.2.3.4", Stage.TEMP_BLOCK, RuleId.R03, 60_000);
+            BlockRecord r = repo.findById(jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", Long.class))
+                    .orElseThrow();
+            assertThat(r.startedAt()).isEqualTo(t);
+            assertThat(r.expiresAt()).isEqualTo(t.plusSeconds(60));
+            assertThat(repo.findActive(t.plusSeconds(30))).hasSize(1);
+            assertThat(repo.findActive(t.plusSeconds(61))).isEmpty();
+        } finally {
+            java.util.TimeZone.setDefault(old);
+        }
+    }
+
+    // ------------------------------------------------------------------ search
+
+    @Test
+    void search_filtersAndPages() {
+        for (int i = 0; i < 5; i++) {
+            service.manualBlock(Dimension.USER, "u" + i, null, "r", "op");
+        }
+        BlockRecord ip = service.manualBlock(Dimension.IP, "9.9.9.9", Duration.ofHours(1), "r", "op");
+        service.release(ip.blockId(), "done", "op");
+
+        PageResponse<BlockRecord> all = repo.search(new BlockSearch(null, null, null, null, null, 0, 4));
+        assertThat(all.total()).isEqualTo(6);
+        assertThat(all.items()).hasSize(4);
+        assertThat(repo.search(new BlockSearch(null, null, null, null, null, 1, 4)).items()).hasSize(2);
+        assertThat(repo.search(new BlockSearch(Dimension.IP, null, null, null, null, 0, 10)).total()).isEqualTo(1);
+        assertThat(repo.search(new BlockSearch(null, "u3", null, null, null, 0, 10)).total()).isEqualTo(1);
+        assertThat(repo.search(new BlockSearch(null, null, true, null, null, 0, 10)).total()).isEqualTo(5);
+        assertThat(repo.search(new BlockSearch(null, null, false, null, null, 0, 10)).total()).isEqualTo(1);
+        assertThat(repo.search(new BlockSearch(null, null, null, Instant.now().plusSeconds(60), null, 0, 10)).total())
+                .isZero();
+        assertThat(repo.search(new BlockSearch(null, null, null, null, Instant.now().minusSeconds(3600), 0, 10))
+                .total()).isZero();
+    }
+
+    // ------------------------------------------------------------------ sync
+
+    private BlockSyncJob job(Clock clock) {
+        return new BlockSyncJob(repo, writer, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv1"), clock,
+                LONG_BLOCK_SECONDS, 60_000, null);
+    }
+
+    @Test
+    void sync_restoresLongBlockAfterNodeFlush() {
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        try (var c = b.factory().getConnection()) {
+            c.serverCommands().flushAll();
+        }
+        assertThat(exists(b, "det:blk:U:h")).isFalse();
+
+        job(Clock.systemUTC()).sync();
+
+        assertThat(get(b, "det:blk:U:h")).isEqualTo("4");
+        assertThat(get(a, "det:blk:U:h")).isEqualTo("4");
+        assertThat(pttl(b, "det:blk:U:h")).isBetween(86_000_000L, 86_400_000L);
+    }
+
+    @Test
+    void sync_restoresManualBlockWithRemainingTtl() {
+        service.manualBlock(Dimension.USER, HASH, Duration.ofMinutes(30), "r", "op");
+        RedisTestSupport.flushAll();
+        job(Clock.systemUTC()).sync();
+        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
+        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
+        assertThat(pttl(b, "det:blk:U:h")).isBetween(1_700_000L, 1_800_000L);
+    }
+
+    @Test
+    void sync_doesNotRestoreTempBlockOrReleasedOrExpired() {
+        service.recordSystemBlock(Dimension.USER, "t", Stage.TEMP_BLOCK, RuleId.R01, 600_000);
+        BlockRecord released = service.manualBlock(Dimension.USER, "rel", null, "r", "op");
+        service.release(released.blockId(), "r", "op");
+        repo.insert(new BlockRecord(0, Dimension.USER, "exp", Stage.LONG_BLOCK, RuleId.R01,
+                Instant.now().minusSeconds(200), Instant.now().minusSeconds(100), null, null, null, "SYSTEM", null,
+                0));
+        RedisTestSupport.flushAll();
+
+        job(Clock.systemUTC()).sync();
+
+        for (String k : List.of("U:t", "U:rel", "U:exp")) {
+            assertThat(exists(a, "det:blk:" + k)).as(k).isFalse();
+            assertThat(exists(b, "det:blk:" + k)).as(k).isFalse();
+        }
+    }
+
+    @Test
+    void sync_updatesHitCount() {
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        BlockTestSupport.set(a, "det:bh:U:h", "7");
+
+        job(Clock.systemUTC()).sync();
+
+        assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
+        // a lost counter (node restarted) must not reset the stored value
+        BlockTestSupport.set(a, "det:bh:U:h", "3");
+        job(Clock.systemUTC()).syncUnlocked();
+        assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
+    }
+
+    @Test
+    void sync_reappliesReleaseOnNodeThatWasDown() {
+        // R25: block lands on both nodes, then the release happens while node B is unreachable
+        BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
+        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
+        BlockService degraded = new BlockService(repo,
+                new BlockRedisWriter(BlockTestSupport.nodes(a, BlockTestSupport.deadNode("B")), "det:"),
+                new NoopAlert(), Clock.systemUTC(), LONG_BLOCK_SECONDS);
+        degraded.release(r.blockId(), "mistake", "op2");
+        assertThat(exists(a, "det:blk:U:h")).isFalse();
+        assertThat(get(b, "det:blk:U:h")).isEqualTo("5"); // still blocked on B
+
+        job(Clock.systemUTC()).sync();
+
+        assertThat(exists(b, "det:blk:U:h")).isFalse();
+        assertThat(exists(a, "det:blk:U:h")).isFalse();
+    }
+
+    @Test
+    void sync_releaseNotReappliedWhenSubjectBlockedAgain() {
+        BlockRecord first = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
+        service.release(first.blockId(), "mistake", "op2");
+        service.manualBlock(Dimension.USER, HASH, null, "again", "op1");
+        job(Clock.systemUTC()).sync();
+        assertThat(get(a, "det:blk:U:h")).isEqualTo("5");
+        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
+    }
+
+    @Test
+    void sync_oldReleasesAreIgnored() {
+        BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
+        service.release(r.blockId(), "x", "op2");
+        BlockTestSupport.set(a, "det:blk:U:h", "3"); // unrelated fresh system block
+        Clock later = Clock.fixed(Instant.now().plusSeconds(LONG_BLOCK_SECONDS + 3600), ZoneOffset.UTC);
+        job(later).sync();
+        assertThat(get(a, "det:blk:U:h")).isEqualTo("3");
+    }
+
+    @Test
+    void sync_withLockHeldByOtherServer_doesNothing() {
+        service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
+        RedisTestSupport.flushAll();
+        assertThat(new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "other")
+                .tryLock("block-sync", Duration.ofSeconds(30))).isTrue();
+        job(Clock.systemUTC()).sync();
+        assertThat(exists(a, "det:blk:U:h")).isFalse();
+    }
+
+    @Test
+    void sync_oneNodeDown_stillAppliesToLiveNode() {
+        service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
+        RedisTestSupport.flushAll();
+        BlockRedisWriter degraded = new BlockRedisWriter(
+                BlockTestSupport.nodes(BlockTestSupport.deadNode("A"), b), "det:");
+        new BlockSyncJob(repo, degraded, new RedisJobLock(BlockTestSupport.nodes(b), "det:", "s"), Clock.systemUTC(),
+                LONG_BLOCK_SECONDS, 60_000, null).sync();
+        assertThat(get(b, "det:blk:U:h")).isEqualTo("5");
+    }
+
+    @Test
+    void jobLock_secondCallerFails() {
+        RedisJobLock one = new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv1");
+        RedisJobLock two = new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv2");
+        assertThat(one.tryLock("j", Duration.ofSeconds(30))).isTrue();
+        assertThat(two.tryLock("j", Duration.ofSeconds(30))).isFalse();
+        assertThat(get(a, "det:lock:j")).isEqualTo("srv1");
+        assertThat(get(b, "det:lock:j")).isEqualTo("srv1");
+    }
+
+    private static final class NoopAlert implements DetectionAlertNotifier {
+        @Override
+        public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
+        }
+
+        @Override
+        public void redisUnavailable(String detail) {
+        }
+
+        @Override
+        public void evidenceFallback(int count, String reason) {
+        }
+
+        @Override
+        public void ruleChanged(RuleId id, String operator) {
+        }
+    }
+}
