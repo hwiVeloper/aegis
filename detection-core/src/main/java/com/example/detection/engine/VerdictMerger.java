@@ -8,8 +8,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Merges per-node results into the stricter outcome: max of every stage and block TTL per subject, and violations
- * unioned by (rule, threshold) so that one rule emitting two distinct violations (R05) keeps both.
+ * Merges per-node results into the stricter outcome: max of every stage (the created level included, R36) and block
+ * TTL per subject, and violations unioned by (rule, threshold) so that one rule emitting two distinct violations (R05)
+ * keeps both.
  */
 public final class VerdictMerger {
 
@@ -34,7 +35,8 @@ public final class VerdictMerger {
                 max(a.prevStage(), b.prevStage()),
                 max(a.stage(), b.stage()),
                 max(a.shadowStage(), b.shadowStage()),
-                mergeViolations(a.violations(), b.violations()));
+                mergeViolations(a.violations(), b.violations()),
+                max(a.createdStage(), b.createdStage()));
     }
 
     private static Stage max(Stage a, Stage b) {

@@ -151,6 +151,56 @@ class DetectionScriptRunnerIT {
         assertThat(after.blockedStage()).isEqualTo(Stage.LONG_BLOCK);
     }
 
+    // R36: "created" is the block level this call set, 0 otherwise
+    @Test
+    void created_onlyOnTheCallThatSetsTheBlockKey() {
+        SubjectCheck check = user(Stage.LONG_BLOCK, rate(RuleId.R01, 10, 1, true));
+        long now = T0;
+        SubjectResult r = null;
+        for (int round = 0; round < 3; round++) {
+            now = T0 + round * 1000L;
+            r = burst(now, check, 11);
+            assertThat(r.createdStage()).as("round %d", round + 1).isEqualTo(Stage.NORMAL);
+        }
+        now += 1000;
+        for (int i = 0; i < 10; i++) {
+            assertThat(eval(now, check).createdStage()).isEqualTo(Stage.NORMAL);
+        }
+        SubjectResult crossing = eval(now, check);
+        assertThat(crossing.stage()).isEqualTo(Stage.TEMP_BLOCK);
+        assertThat(crossing.createdStage()).isEqualTo(Stage.TEMP_BLOCK);
+
+        SubjectResult blocked = eval(now + 1, check);
+        assertThat(blocked.blockedStage()).isEqualTo(Stage.TEMP_BLOCK);
+        assertThat(blocked.stage()).isEqualTo(Stage.TEMP_BLOCK);
+        assertThat(blocked.createdStage()).as("block found, not created").isEqualTo(Stage.NORMAL);
+    }
+
+    @Test
+    void created_longBlock() {
+        SubjectCheck check = user(Stage.LONG_BLOCK, rate(RuleId.R01, 10, 1, true));
+        long now = reachTempBlock(T0, check);
+        for (int temp = 2; temp <= 3; temp++) {
+            del("det:blk:" + USER);
+            now += 1000;
+            SubjectResult r = burst(now, check, 11);
+            assertThat(r.createdStage()).isEqualTo(temp == 3 ? Stage.LONG_BLOCK : Stage.TEMP_BLOCK);
+        }
+    }
+
+    @Test
+    void created_manualBlockPresent_freshViolationsNeverCreate() {
+        SubjectCheck check = user(Stage.LONG_BLOCK, rate(RuleId.R01, 10, 1, true));
+        try (RedisConnection c = node.factory().getConnection()) {
+            c.stringCommands().set(("det:blk:" + USER).getBytes(StandardCharsets.UTF_8),
+                    "5".getBytes(StandardCharsets.UTF_8));
+            c.keyCommands().pExpire(("det:blk:" + USER).getBytes(StandardCharsets.UTF_8), 60_000);
+        }
+        SubjectResult r = burst(T0, check, 11);
+        assertThat(r.blockedStage()).isEqualTo(Stage.MANUAL_BLOCK);
+        assertThat(r.createdStage()).isEqualTo(Stage.NORMAL);
+    }
+
     @Test
     void cap_deviceNeverBlocks() {
         SubjectCheck check = new SubjectCheck("D:dev", Dimension.DEVICE, Stage.THROTTLE,

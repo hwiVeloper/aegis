@@ -141,13 +141,33 @@ class DetectionEngineTest {
                 .doesNotContain(CheckType.FLAG);
     }
 
-    @Test void preAuth_deviceWithBadUa_addsFlagToDevice() {
+    /** M2: with a device the R07 reason is counted for DEVICE now and also carried to post-auth for USER. */
+    @Test void preAuth_deviceWithBadUa_addsFlagToDevice_andCarriesReasonToPostAuth() {
         evaluatorReturns();
         AtomicReference<String> deferred = new AtomicReference<>();
         engine().evaluatePreAuth(REQ, id("u1", "dev1", "curl/8.4"), deferred::set);
-        assertThat(deferred.get()).isNull();
+        assertThat(deferred.get()).isEqualTo("BAD_UA:curl");
         SubjectCheck dev = sentChecks().get(1);
         assertThat(rulesOf(dev)).contains(RuleId.R07);
+    }
+
+    /** M2: a logged-in curl bot with a device header escalates on USER too (once per request). */
+    @Test void postAuth_userWithDevice_r07CountedOnceForUser() {
+        evaluatorReturns();
+        engine().evaluatePostAuth(REQ, id("u1", "dev1", "curl/8.4"), "BAD_UA:curl");
+        List<SubjectCheck> checks = sentChecks();
+        assertThat(checks).hasSize(1);
+        assertThat(checks.get(0).dimension()).isEqualTo(Dimension.USER);
+        assertThat(rulesOf(checks.get(0)).stream().filter(r -> r == RuleId.R07)).hasSize(1);
+    }
+
+    /** M2: without a user the DEVICE subject already counted R07 in pre-auth; no IP-only rejection on top. */
+    @Test void postAuth_noUserWithDevice_r07NotRejectedIpOnly() {
+        ruleList = rules(RuleMode.ENFORCE, RuleMode.ENFORCE);
+        Decision d = engine().evaluatePostAuth(REQ, id(null, "dev1", "curl/8.4"), "BAD_UA:curl");
+        assertThat(d).isEqualTo(Decision.allow());
+        assertThat(events).isEmpty();
+        verifyNoInteractions(evaluator);
     }
 
     @Test void postAuth_userGetsR04OnlyOnLookupPaths() {
@@ -249,7 +269,8 @@ class DetectionEngineTest {
 
     @Test void escalationToTemp_recordsBlockAndAlerts() {
         evaluatorReturns(clean("I:9.9.9.9"), new SubjectResult("D:dev1", Stage.NORMAL, 0, Stage.THROTTLE,
-                Stage.TEMP_BLOCK, Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R01, true, true, 11, 10))));
+                Stage.TEMP_BLOCK, Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R01, true, true, 11, 10)),
+                Stage.TEMP_BLOCK));
         Decision d = engine().evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { });
         assertThat(d).isEqualTo(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 600));
         verify(recorder).recordSystemBlock(Dimension.DEVICE, "dev1", Stage.TEMP_BLOCK, RuleId.R01, 600_000L);
@@ -258,7 +279,7 @@ class DetectionEngineTest {
 
     @Test void reBlockAfterTempExpiry_recordsBlockAgain() {
         evaluatorReturns(new SubjectResult("I:9.9.9.9", Stage.NORMAL, 0, Stage.TEMP_BLOCK, Stage.TEMP_BLOCK,
-                Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R03, true, true, 601, 600))));
+                Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R03, true, true, 601, 600)), Stage.TEMP_BLOCK));
         engine().evaluatePreAuth(REQ, id("u1", null, "okhttp"), s -> { });
         verify(recorder).recordSystemBlock(Dimension.IP, "9.9.9.9", Stage.TEMP_BLOCK, RuleId.R03, 600_000L);
         verify(alert).blockStarted(Dimension.IP, "9.9.9.9", Stage.TEMP_BLOCK, RuleId.R03);
@@ -270,6 +291,68 @@ class DetectionEngineTest {
         Decision d = engine().evaluatePreAuth(REQ, id("u1", null, "okhttp"), s -> { });
         assertThat(d).isEqualTo(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 5));
         verifyNoInteractions(recorder, alert);
+    }
+
+    // ---- R36: only a block this request created is recorded ----------------------------------------------
+
+    /** Node A holds a MANUAL block (stage reported as 5), node B counts a fresh enforced violation. */
+    @Test void blockOnOneNode_freshViolationOnOther_recordsNothing() {
+        SubjectResult nodeA = new SubjectResult("U:u1", Stage.MANUAL_BLOCK, 5000, Stage.MANUAL_BLOCK,
+                Stage.MANUAL_BLOCK, Stage.NORMAL, List.of(), Stage.NORMAL);
+        SubjectResult nodeB = new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                List.of(new Violation(RuleId.R01, true, true, 11, 10)), Stage.NORMAL);
+        SubjectResult merged = VerdictMerger.merge(List.of(new NodeResult("A", List.of(nodeA)),
+                new NodeResult("B", List.of(nodeB)))).get(0);
+        evaluatorReturns(merged);
+        Decision d = engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        assertThat(d.code()).isEqualTo(ResponseCode.BLOCKED);
+        verify(recorder, never()).recordSystemBlock(any(), any(), any(), any(), anyLong());
+        verify(alert, never()).blockStarted(any(), any(), any(), any());
+    }
+
+    @Test void tempBlockOnOneNode_freshViolationOnOther_recordsNothing() {
+        SubjectResult nodeA = new SubjectResult("U:u1", Stage.TEMP_BLOCK, 5000, Stage.TEMP_BLOCK,
+                Stage.TEMP_BLOCK, Stage.NORMAL, List.of(), Stage.NORMAL);
+        SubjectResult nodeB = new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.THROTTLE, Stage.THROTTLE,
+                Stage.NORMAL, List.of(new Violation(RuleId.R01, true, true, 11, 10)), Stage.NORMAL);
+        evaluatorReturns(VerdictMerger.merge(List.of(new NodeResult("A", List.of(nodeA)),
+                new NodeResult("B", List.of(nodeB)))).get(0));
+        engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        verify(recorder, never()).recordSystemBlock(any(), any(), any(), any(), anyLong());
+    }
+
+    @Test void oneNodeCreatesTemp_recordsTempWithTempTtl() {
+        SubjectResult nodeA = new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.THROTTLE, Stage.TEMP_BLOCK,
+                Stage.NORMAL, List.of(new Violation(RuleId.R01, true, true, 11, 10)), Stage.TEMP_BLOCK);
+        SubjectResult nodeB = new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                List.of(new Violation(RuleId.R01, true, true, 11, 10)), Stage.NORMAL);
+        evaluatorReturns(VerdictMerger.merge(List.of(new NodeResult("A", List.of(nodeA)),
+                new NodeResult("B", List.of(nodeB)))).get(0));
+        engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        verify(recorder).recordSystemBlock(Dimension.USER, "u1", Stage.TEMP_BLOCK, RuleId.R01, 600_000L);
+        verify(alert).blockStarted(Dimension.USER, "u1", Stage.TEMP_BLOCK, RuleId.R01);
+    }
+
+    @Test void createdLong_recordsLongWithLongTtl() {
+        evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.THROTTLE, Stage.LONG_BLOCK,
+                Stage.NORMAL, List.of(new Violation(RuleId.R02, true, true, 301, 300)), Stage.LONG_BLOCK));
+        engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        verify(recorder).recordSystemBlock(Dimension.USER, "u1", Stage.LONG_BLOCK, RuleId.R02, 86_400_000L);
+    }
+
+    @Test void createdManual_neverRecorded() {
+        evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.THROTTLE, Stage.MANUAL_BLOCK,
+                Stage.NORMAL, List.of(new Violation(RuleId.R02, true, true, 301, 300)), Stage.MANUAL_BLOCK));
+        engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        verify(recorder, never()).recordSystemBlock(any(), any(), any(), any(), anyLong());
+    }
+
+    /** A stale TEMP stage without a created key (block key expired, vc still high) is not a new block. */
+    @Test void staleBlockStage_withoutCreated_notRecorded() {
+        evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.TEMP_BLOCK, Stage.TEMP_BLOCK,
+                Stage.NORMAL, List.of(new Violation(RuleId.R01, true, true, 11, 10)), Stage.NORMAL));
+        engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        verify(recorder, never()).recordSystemBlock(any(), any(), any(), any(), anyLong());
     }
 
     @Test void excludedSubject_skipsRedis() {

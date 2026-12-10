@@ -60,12 +60,28 @@ public final class DecisionPolicy {
         return Decision.allow();
     }
 
+    /**
+     * The strictest decision: by response-code severity first (BLOCKED &gt; TEMPORARILY_BLOCKED &gt; RATE_LIMITED &gt;
+     * proceed), then the longest Retry-After, then the action. A 24h R04 throttle therefore never outranks a TEMP
+     * block (M1).
+     */
     public static Decision strictest(List<Decision> ds) {
         return ds.stream().max(Comparator
-                .comparing(Decision::rejects)
-                .thenComparing(d -> d.code() == ResponseCode.BLOCKED)
+                .comparingInt((Decision d) -> severity(d.code()))
                 .thenComparingLong(Decision::retryAfterSeconds)
                 .thenComparing(d -> d.action().ordinal()))
                 .orElse(Decision.allow());
+    }
+
+    private static int severity(ResponseCode code) {
+        if (code == null) {
+            return 0;
+        }
+        return switch (code) {
+            case BLOCKED -> 4;
+            case TEMPORARILY_BLOCKED -> 3;
+            case RATE_LIMITED -> 2;
+            default -> 1;
+        };
     }
 }

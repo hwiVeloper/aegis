@@ -83,13 +83,11 @@ public class DetectionEngine {
             Map<RuleId, RuleDefinition> defs = definitions();
             CheckPlanner planner = new CheckPlanner(defs, matcher, forceMonitor);
             String r07 = r07Reason(id, req.path(), defs.get(RuleId.R07));
-            String deviceReason = null;
-            if (r07 != null) {
-                if (id.hasDevice()) {
-                    deviceReason = r07;
-                } else if (deferR07 != null) {
-                    deferR07.accept(r07);
-                }
+            String deviceReason = id.hasDevice() ? r07 : null;
+            if (r07 != null && deferR07 != null) {
+                // M2: carried to post-auth in every case, so a logged-in client is also counted on USER (once);
+                // without a user it becomes the IP-only rejection unless DEVICE already counted it here
+                deferR07.accept(r07);
             }
             List<SubjectCheck> checks = new ArrayList<>();
             add(checks, planner, id, Dimension.IP, Stage.TEMP_BLOCK, planner.ipChecks());
@@ -110,7 +108,7 @@ public class DetectionEngine {
                 add(checks, planner, id, Dimension.USER, Stage.LONG_BLOCK, planner.userChecks(req.path(), deferredR07));
                 return run(req, id, defs, checks, Map.of(Dimension.USER, deferredR07 == null ? "" : deferredR07), false);
             }
-            if (deferredR07 != null) {
+            if (deferredR07 != null && !id.hasDevice()) {
                 return ipOnlyR07(req, id, defs, deferredR07);
             }
             return Decision.allow();
@@ -220,23 +218,28 @@ public class DetectionEngine {
         }
     }
 
+    /**
+     * R36: records a SYSTEM block only when the script created one in this request on at least one node (merged
+     * {@code createdStage}, TEMP or LONG). A block that was only found on a node (e.g. a MANUAL or LONG block on node
+     * A while node B counts a fresh violation) is never recorded again: its merged stage would otherwise produce a fake
+     * SYSTEM row with a fresh expiry that survives an operator release.
+     */
     private void recordBlock(Dimension dim, SubjectResult r) {
-        if (!r.stage().isBlock()) {
+        Stage created = r.createdStage();
+        if (created != Stage.TEMP_BLOCK && created != Stage.LONG_BLOCK) {
             return;
         }
-        Violation cause = r.violations().stream().filter(v -> v.first() && v.enforce()).findFirst().orElse(null);
-        if (cause == null) {
-            return;
-        }
+        RuleId cause = r.violations().stream().filter(v -> v.first() && v.enforce()).map(Violation::rule)
+                .findFirst().orElse(null);
         String hash = hashOf(dim, r.subjectKey());
-        long ttlMs = (r.stage() == Stage.TEMP_BLOCK ? policy.tempBlockSeconds() : policy.longBlockSeconds()) * 1000L;
+        long ttlMs = (created == Stage.TEMP_BLOCK ? policy.tempBlockSeconds() : policy.longBlockSeconds()) * 1000L;
         try {
-            blockRecorder.recordSystemBlock(dim, hash, r.stage(), cause.rule(), ttlMs);
+            blockRecorder.recordSystemBlock(dim, hash, created, cause, ttlMs);
         } catch (RuntimeException e) {
             LOG.warn("Failed to record system block", e);
         }
         try {
-            alert.blockStarted(dim, hash, r.stage(), cause.rule());
+            alert.blockStarted(dim, hash, created, cause);
         } catch (RuntimeException e) {
             LOG.warn("Failed to raise block alert", e);
         }

@@ -81,4 +81,25 @@ class VerdictMergerTest {
         List<SubjectResult> m = VerdictMerger.merge(List.of(node("A", u, ip), node("B", ip)));
         assertThat(m).extracting(SubjectResult::subjectKey).containsExactly("U:x", "I:1");
     }
+
+    // R36: the created level is merged with max, independently of blocked/stage
+    @Test
+    void createdLevel_mergedWithMax() {
+        SubjectResult blockedOnA = new SubjectResult("U:x", Stage.MANUAL_BLOCK, 5000, Stage.MANUAL_BLOCK,
+                Stage.MANUAL_BLOCK, Stage.NORMAL, List.of(), Stage.NORMAL);
+        SubjectResult freshOnB = new SubjectResult("U:x", Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                List.of(new Violation(RuleId.R01, true, true, 11, 10)), Stage.NORMAL);
+        SubjectResult m = VerdictMerger.merge(List.of(node("A", blockedOnA), node("B", freshOnB))).get(0);
+        assertThat(m.stage()).isEqualTo(Stage.MANUAL_BLOCK);
+        assertThat(m.createdStage()).isEqualTo(Stage.NORMAL);
+
+        SubjectResult tempOnA = new SubjectResult("U:x", Stage.NORMAL, 0, Stage.THROTTLE, Stage.TEMP_BLOCK,
+                Stage.NORMAL, List.of(new Violation(RuleId.R01, true, true, 11, 10)), Stage.TEMP_BLOCK);
+        SubjectResult longOnB = new SubjectResult("U:x", Stage.NORMAL, 0, Stage.THROTTLE, Stage.LONG_BLOCK,
+                Stage.NORMAL, List.of(new Violation(RuleId.R01, true, true, 11, 10)), Stage.LONG_BLOCK);
+        assertThat(VerdictMerger.merge(List.of(node("A", tempOnA), node("B", longOnB))).get(0).createdStage())
+                .isEqualTo(Stage.LONG_BLOCK);
+        assertThat(VerdictMerger.merge(List.of(node("A", tempOnA), node("B", freshOnB))).get(0).createdStage())
+                .isEqualTo(Stage.TEMP_BLOCK);
+    }
 }

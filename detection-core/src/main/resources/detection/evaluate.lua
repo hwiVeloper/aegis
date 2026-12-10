@@ -7,8 +7,10 @@
 --     longBlockAfterTemps,tempCountWindowSeconds,longBlockSeconds},
 --    "subjects":[{"key","cap":level,"checks":[{rule,type,enforce,threshold,window,value,seq,samples,cv,maxMean}]}]}
 -- Returns (JSON):
---   {"subjects":[{"key","blocked":level,"blockTtl":ms,"prev":level,"stage":level,"shadow":level,
+--   {"subjects":[{"key","blocked":level,"blockTtl":ms,"prev":level,"stage":level,"shadow":level,"created":level,
 --     "violations":[{rule,enforce,first,observed,threshold}]}]}
+--   "created" is the block level this call SET on this node (TEMP_BLOCK/LONG_BLOCK), 0 otherwise: a block that was
+--   merely found ("blocked") is never reported as created, so the caller records only blocks it started (R36).
 
 -- Effects replication (no-op on Redis 7): replicas receive the resulting writes, and writes after time-dependent
 -- reads such as PTTL stay legal on Redis versions that flag them non-deterministic.
@@ -170,7 +172,8 @@ local function blockedResult(key, blk)
     redis.call('PEXPIRE', bh, int(esc.longBlockSeconds * 1000))
   end
   local level = tonumber(blk)
-  return { key = key, blocked = level, blockTtl = ttl, prev = level, stage = level, shadow = 0, violations = {} }
+  return { key = key, blocked = level, blockTtl = ttl, prev = level, stage = level, shadow = 0, created = 0,
+    violations = {} }
 end
 
 local function evaluate(subject)
@@ -205,17 +208,21 @@ local function evaluate(subject)
   local stage = math.min(stageOf(vc), cap)
   local shadow = math.min(stageOf(mvc), cap)
 
+  local created = 0
   if n > 0 and stage == TEMP_BLOCK then
     local blkKey = P .. 'blk:' .. key
     redis.call('SET', blkKey, TEMP_BLOCK, 'PX', int(esc.tempBlockSeconds * 1000))
+    created = TEMP_BLOCK
     local tc = addCount(P .. 'tc:' .. key, 1, esc.tempCountWindowSeconds)
     if tc >= esc.longBlockAfterTemps and cap >= LONG_BLOCK then
       redis.call('SET', blkKey, LONG_BLOCK, 'PX', int(esc.longBlockSeconds * 1000))
       stage = LONG_BLOCK
+      created = LONG_BLOCK
     end
   end
 
-  return { key = key, blocked = 0, blockTtl = 0, prev = prev, stage = stage, shadow = shadow, violations = violations }
+  return { key = key, blocked = 0, blockTtl = 0, prev = prev, stage = stage, shadow = shadow, created = created,
+    violations = violations }
 end
 
 local results = {}

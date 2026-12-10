@@ -207,7 +207,9 @@ public class DetectionScriptRunner {
                     Stage.ofLevel(s.get("prev").asInt()),
                     Stage.ofLevel(s.get("stage").asInt()),
                     Stage.ofLevel(s.get("shadow").asInt()),
-                    violations));
+                    violations,
+                    // absent only from a script older than R36 (rolling deploy): treat as "created nothing"
+                    Stage.ofLevel(s.path("created").asInt(0))));
         }
         return out;
     }

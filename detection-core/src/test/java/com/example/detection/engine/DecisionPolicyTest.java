@@ -95,4 +95,22 @@ class DecisionPolicyTest {
         assertThat(DecisionPolicy.strictest(List.of(Decision.allow(), t))).isEqualTo(t);
         assertThat(DecisionPolicy.strictest(List.of())).isEqualTo(Decision.allow());
     }
+
+    /** M1: code severity first (403 > 429 temp block > 429 rate limit), then the longest Retry-After. */
+    @Test void strictest_tempBlockBeatsRateLimitWithLongerRetry() {
+        Decision temp = new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 600);
+        Decision r04 = new Decision(Action.THROTTLE, ResponseCode.RATE_LIMITED, 86400);
+        assertThat(DecisionPolicy.strictest(List.of(r04, temp))).isEqualTo(temp);
+        assertThat(DecisionPolicy.strictest(List.of(temp, r04))).isEqualTo(temp);
+    }
+
+    @Test void strictest_sameCode_longestRetryAfterWins() {
+        Decision shortT = new Decision(Action.THROTTLE, ResponseCode.RATE_LIMITED, 1);
+        Decision longT = new Decision(Action.THROTTLE, ResponseCode.RATE_LIMITED, 60);
+        assertThat(DecisionPolicy.strictest(List.of(longT, shortT))).isEqualTo(longT);
+        assertThat(DecisionPolicy.strictest(List.of(shortT, longT))).isEqualTo(longT);
+        Decision manual = new Decision(Action.MANUAL_BLOCK, ResponseCode.BLOCKED, 3);
+        Decision reject = new Decision(Action.REJECT, ResponseCode.BLOCKED, 0);
+        assertThat(DecisionPolicy.strictest(List.of(reject, manual))).isEqualTo(manual);
+    }
 }
