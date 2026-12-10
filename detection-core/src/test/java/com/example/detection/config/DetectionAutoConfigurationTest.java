@@ -153,4 +153,31 @@ class DetectionAutoConfigurationTest {
                     assertThat(ctx).hasSingleBean(DetectionEngine.class);
                 });
     }
+
+    /**
+     * R40: a host without Actuator, Bean Validation or an embedded Tomcat still gets every auto-configuration (the
+     * library no longer brings those in; Actuator is referenced only by name for ordering).
+     */
+    @Test
+    void loadsWithoutActuatorValidationOrTomcat() {
+        new WebApplicationContextRunner()
+                .withClassLoader(new org.springframework.boot.test.context.FilteredClassLoader(
+                        "org.springframework.boot.actuate", "jakarta.validation", "org.hibernate.validator",
+                        "org.apache.catalina", "org.apache.tomcat"))
+                .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionEvidenceAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
+                        DetectionBlockAutoConfiguration.class, DetectionAdminAutoConfiguration.class,
+                        DetectionPurgeAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
+                .withUserConfiguration(NodesConfig.class)
+                .withBean(javax.sql.DataSource.class, com.example.detection.support.DbTestSupport::dataSource)
+                .withPropertyValues("detection.hmac-secret=s3cret", "detection.admin.api-key=k",
+                        "detection.evidence.fallback-file=build/tmp/r40/f.log", "detection.evidence.reimport-ms=0")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).hasSingleBean(DetectionEngine.class);
+                    assertThat(ctx).hasBean("detectionPreAuthFilter");
+                    assertThat(ctx).hasSingleBean(com.example.detection.admin.DetectionAdminController.class);
+                    assertThat(ctx).hasSingleBean(com.example.detection.block.BlockService.class);
+                });
+    }
 }

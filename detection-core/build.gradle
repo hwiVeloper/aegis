@@ -10,15 +10,26 @@ dependencyManagement {
     imports { mavenBom SpringBootPlugin.BOM_COORDINATES }
 }
 
+// R40: plain modules, never starters. The host brings its own web server (JEUS provides the servlet container),
+// starters, Actuator (optional) and JDBC driver (e.g. ojdbc11); nothing here pulls in an embedded Tomcat.
 dependencies {
-    api 'org.springframework.boot:spring-boot-starter-web'
-    api 'org.springframework.boot:spring-boot-starter-data-redis'
-    api 'org.springframework.boot:spring-boot-starter-jdbc'
-    api 'org.springframework.boot:spring-boot-starter-actuator'
-    api 'org.springframework.boot:spring-boot-starter-validation'
+    api 'org.springframework.boot:spring-boot-autoconfigure'
+    api 'org.springframework:spring-webmvc'
+    api 'org.springframework:spring-jdbc'
+    api 'org.springframework.data:spring-data-redis'
+    api 'io.lettuce:lettuce-core'
+    api 'io.micrometer:micrometer-core'
+    api 'com.fasterxml.jackson.core:jackson-databind'
+    api 'org.slf4j:slf4j-api'
+    implementation 'com.fasterxml.jackson.datatype:jackson-datatype-jsr310'
+    compileOnly 'jakarta.servlet:jakarta.servlet-api'
     annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'
-    runtimeOnly 'com.oracle.database.jdbc:ojdbc11'
 
+    // Tests run as a host would: with the starters (embedded Tomcat, Actuator) on the test classpath only.
+    testImplementation 'org.springframework.boot:spring-boot-starter-web'
+    testImplementation 'org.springframework.boot:spring-boot-starter-data-redis'
+    testImplementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    testImplementation 'org.springframework.boot:spring-boot-starter-actuator'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 

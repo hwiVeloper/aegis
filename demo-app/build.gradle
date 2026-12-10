@@ -6,6 +6,12 @@ plugins {
 
 dependencies {
     implementation project(':detection-core')
+    // R40: the host (here the demo) brings the starters and the JDBC driver, not the library.
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-data-redis'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    runtimeOnly 'com.oracle.database.jdbc:ojdbc11'
     providedRuntime 'org.springframework.boot:spring-boot-starter-tomcat'
 
     // Local profile only (R34b): in-process Redis servers and H2. Never packaged into the WAR.
