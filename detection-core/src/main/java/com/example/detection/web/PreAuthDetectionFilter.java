@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,6 +28,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     public static final String ATTR_TRACE_ID = "detection.traceId";
     static final String TRACE_HEADER = "X-Request-Id";
 
+    private static final Pattern TRACE_ID_FORMAT = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final Logger LOG = LoggerFactory.getLogger(PreAuthDetectionFilter.class);
     private static final UrlPathHelper PATHS = new UrlPathHelper();
 
@@ -57,7 +59,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
             return s;
         }
         String h = req.getHeader(TRACE_HEADER);
-        String id = h == null || h.isBlank() ? UUID.randomUUID().toString() : h;
+        String id = h != null && TRACE_ID_FORMAT.matcher(h).matches() ? h : UUID.randomUUID().toString();
         req.setAttribute(ATTR_TRACE_ID, id);
         return id;
     }

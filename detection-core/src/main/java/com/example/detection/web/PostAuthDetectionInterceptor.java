@@ -4,6 +4,7 @@ import com.example.detection.engine.Decision;
 import com.example.detection.engine.DetectionEngine;
 import com.example.detection.engine.RequestInfo;
 import com.example.detection.identity.ClientIdentityResolver;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -29,6 +30,9 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) throws Exception {
+        if (req.getDispatcherType() != DispatcherType.REQUEST) {
+            return true;
+        }
         if (Boolean.TRUE.equals(req.getAttribute(PreAuthDetectionFilter.ATTR_SKIP))) {
             return true;
         }

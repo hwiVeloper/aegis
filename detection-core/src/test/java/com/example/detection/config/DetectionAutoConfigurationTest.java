@@ -9,7 +9,9 @@ import com.example.detection.engine.DetectionEventSink;
 import com.example.detection.engine.DetectionRedisNodes;
 import com.example.detection.web.PostAuthDetectionInterceptor;
 import com.example.detection.web.PreAuthDetectionFilter;
+import jakarta.servlet.DispatcherType;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
@@ -40,11 +42,11 @@ class DetectionAutoConfigurationTest {
     }
 
     private final ApplicationContextRunner base = new ApplicationContextRunner()
-            .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class))
+            .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
             .withPropertyValues("detection.hmac-secret=s3cret");
 
     private final WebApplicationContextRunner web = new WebApplicationContextRunner()
-            .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class))
+            .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
             .withPropertyValues("detection.hmac-secret=s3cret");
 
     @Test
@@ -68,6 +70,7 @@ class DetectionAutoConfigurationTest {
             FilterRegistrationBean<PreAuthDetectionFilter> reg = ctx.getBean("detectionPreAuthFilter",
                     FilterRegistrationBean.class);
             assertThat(reg.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE + 10);
+            assertThat(reg).extracting("dispatcherTypes").isEqualTo(java.util.EnumSet.of(DispatcherType.REQUEST));
         });
     }
 
@@ -114,5 +117,40 @@ class DetectionAutoConfigurationTest {
             assertThat(holder[0].isShutdown()).isFalse();
         });
         assertThat(holder[0].isShutdown()).isTrue();
+    }
+
+    @AutoConfiguration(before = DetectionFallbackAutoConfiguration.class)
+    static class RealSinkAutoConfig {
+        static final DetectionEventSink SINK = e -> { };
+
+        @Bean
+        DetectionEventSink realSink() {
+            return SINK;
+        }
+    }
+
+    @Test
+    void fallbacks_presentWhenNothingElseProvides() {
+        base.withUserConfiguration(NodesConfig.class).run(ctx -> {
+            assertThat(ctx).hasSingleBean(DetectionEventSink.class);
+            assertThat(ctx).hasSingleBean(BlockRecorder.class);
+            assertThat(ctx).hasSingleBean(com.example.detection.rule.RuleProvider.class);
+            assertThat(ctx).hasSingleBean(com.example.detection.ops.DetectionAlertNotifier.class);
+            assertThat(ctx).hasSingleBean(DetectionEngine.class);
+        });
+    }
+
+    @Test
+    void realAutoConfigBeforeFallback_wins() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionFallbackAutoConfiguration.class, RealSinkAutoConfig.class))
+                .withUserConfiguration(NodesConfig.class)
+                .withPropertyValues("detection.hmac-secret=s3cret")
+                .run(ctx -> {
+                    assertThat(ctx).hasSingleBean(DetectionEventSink.class);
+                    assertThat(ctx.getBean(DetectionEventSink.class)).isSameAs(RealSinkAutoConfig.SINK);
+                    assertThat(ctx).hasSingleBean(DetectionEngine.class);
+                });
     }
 }

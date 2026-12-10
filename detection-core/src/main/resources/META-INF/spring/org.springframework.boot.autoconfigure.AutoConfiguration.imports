@@ -1,1 +1,2 @@
 com.example.detection.config.DetectionAutoConfiguration
+com.example.detection.config.DetectionFallbackAutoConfiguration

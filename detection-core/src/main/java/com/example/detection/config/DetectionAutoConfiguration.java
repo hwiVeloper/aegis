@@ -22,6 +22,7 @@ import com.example.detection.web.DetectionWebConfigurer;
 import com.example.detection.web.PostAuthDetectionInterceptor;
 import com.example.detection.web.PreAuthDetectionFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.DispatcherType;
 import java.net.InetAddress;
 import java.time.Clock;
 import java.util.Set;
@@ -47,8 +48,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * Wiring. Nested classes are ordered explicitly with {@code @Order} (declaration order is not guaranteed), so the real
- * beans come first and {@link Fallbacks} last: a later task's real {@code DetectionEventSink}, {@code BlockRecorder} or
- * {@code RuleProvider} added to an earlier nested class (or a host bean) suppresses the log-only fallbacks.
+ * beans come first. Log-only fallbacks live in {@link DetectionFallbackAutoConfiguration} (runs after this one).
+ * Engine beans only need the sink/recorder/rule provider at injection time, never at condition time.
  */
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, RedisAutoConfiguration.class,
         JdbcTemplateAutoConfiguration.class})
@@ -162,6 +163,7 @@ public class DetectionAutoConfiguration {
                     new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer));
             reg.setName("detectionPreAuthFilter");
             reg.addUrlPatterns("/*");
+            reg.setDispatcherTypes(DispatcherType.REQUEST);
             reg.setOrder(props.getWeb().getFilterOrder());
             return reg;
         }
@@ -177,41 +179,6 @@ public class DetectionAutoConfiguration {
         WebMvcConfigurer detectionWebConfigurer(PostAuthDetectionInterceptor interceptor,
                 DetectionProperties props) {
             return new DetectionWebConfigurer(interceptor, props);
-        }
-    }
-
-    /**
-     * Log-only stand-ins, registered last so any real bean (host-defined or added by a later task in an earlier
-     * nested class) wins via {@code @ConditionalOnMissingBean}.
-     */
-    @Configuration(proxyBeanMethods = false)
-    @Order(100)
-    static class Fallbacks {
-
-        @Bean
-        @ConditionalOnMissingBean
-        RuleProvider detectionRuleProvider(DetectionProperties props) {
-            return new PropertiesRuleProvider(props);
-        }
-
-        @Bean
-        @ConditionalOnMissingBean
-        DetectionEventSink detectionEventSink() {
-            return e -> LOG.debug("detection event {}", e);
-        }
-
-        @Bean
-        @ConditionalOnMissingBean
-        BlockRecorder detectionBlockRecorder() {
-            return (d, subject, stage, cause, ttlMs) ->
-                    LOG.info("system block dimension={} subject={} stage={} cause={} ttlMs={}", d, subject, stage,
-                            cause, ttlMs);
-        }
-
-        @Bean
-        @ConditionalOnMissingBean
-        DetectionAlertNotifier detectionAlertNotifier() {
-            return new LoggingAlertNotifier();
         }
     }
 

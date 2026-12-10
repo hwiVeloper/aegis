@@ -57,6 +57,11 @@ class DetectionWebTest {
             return "ok";
         }
 
+        @GetMapping("/api/async")
+        java.util.concurrent.Callable<String> async() {
+            return () -> "async-ok";
+        }
+
         @GetMapping("/actuator/health")
         String health() {
             return "up";
@@ -274,5 +279,45 @@ class DetectionWebTest {
                 interceptor.preHandle(r, new org.springframework.mock.web.MockHttpServletResponse(), new Object()));
         verify(engine, never()).evaluatePostAuth(any(), any(), anyString());
         verifyNoInteractions(engine);
+    }
+
+    @Test
+    void asyncDispatch_postAuthEvaluatedOnce() throws Exception {
+        MockMvc m = mvc();
+        var result = m.perform(get("/api/async")).andExpect(
+                org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted())
+                .andReturn();
+        m.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(result))
+                .andExpect(status().isOk());
+        verify(engine, org.mockito.Mockito.times(1)).evaluatePreAuth(any(), any(), any());
+        verify(engine, org.mockito.Mockito.times(1)).evaluatePostAuth(any(), any(), any());
+    }
+
+    @Test
+    void errorDispatch_notEvaluated() throws Exception {
+        MockHttpServletRequest r = new MockHttpServletRequest("GET", "/api/ping");
+        r.setDispatcherType(jakarta.servlet.DispatcherType.ERROR);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                interceptor.preHandle(r, new org.springframework.mock.web.MockHttpServletResponse(), new Object()));
+        verifyNoInteractions(engine);
+    }
+
+    @Test
+    void traceId_invalidHeaderReplaced() throws Exception {
+        String longId = "a".repeat(65);
+        for (String bad : new String[] {longId, "has space", "bad\u00e9", "x;y", ""}) {
+            org.mockito.Mockito.clearInvocations(engine);
+            mvc().perform(get("/api/ping").header("X-Request-Id", bad)).andExpect(status().isOk());
+            ArgumentCaptor<RequestInfo> cap = ArgumentCaptor.forClass(RequestInfo.class);
+            verify(engine).evaluatePreAuth(cap.capture(), any(), any());
+            org.junit.jupiter.api.Assertions.assertNotEquals(bad, cap.getValue().traceId());
+            org.junit.jupiter.api.Assertions.assertTrue(cap.getValue().traceId().matches("[A-Za-z0-9._-]{1,64}"));
+        }
+        org.mockito.Mockito.clearInvocations(engine);
+        String ok = "a".repeat(64);
+        mvc().perform(get("/api/ping").header("X-Request-Id", ok)).andExpect(status().isOk());
+        ArgumentCaptor<RequestInfo> cap = ArgumentCaptor.forClass(RequestInfo.class);
+        verify(engine).evaluatePreAuth(cap.capture(), any(), any());
+        org.junit.jupiter.api.Assertions.assertEquals(ok, cap.getValue().traceId());
     }
 }
