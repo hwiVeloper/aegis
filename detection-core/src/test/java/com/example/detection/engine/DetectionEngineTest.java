@@ -1,0 +1,295 @@
+package com.example.detection.engine;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.example.detection.core.Action;
+import com.example.detection.core.Dimension;
+import com.example.detection.core.ResponseCode;
+import com.example.detection.core.RuleId;
+import com.example.detection.core.RuleMode;
+import com.example.detection.core.Stage;
+import com.example.detection.evidence.DetectionEvent;
+import com.example.detection.identity.ClientIdentity;
+import com.example.detection.ops.DetectionAlertNotifier;
+import com.example.detection.rule.ClientAnomalyRule;
+import com.example.detection.rule.RequestPathMatcher;
+import com.example.detection.rule.RuleDefinition;
+import com.example.detection.rule.RuleParams;
+import com.example.detection.rule.RuleProvider;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+class DetectionEngineTest {
+    private static final EscalationPolicy P = new EscalationPolicy(2, 4, 3600, 600, 3, 86400, 86400);
+    private static final RequestInfo REQ = new RequestInfo("GET", "/api/accounts/42", "trace-1");
+
+    private final RequestPathMatcher matcher = new RequestPathMatcher();
+    private final DualNodeEvaluator evaluator = mock(DualNodeEvaluator.class);
+    private final List<DetectionEvent> events = new ArrayList<>();
+    private final BlockRecorder recorder = mock(BlockRecorder.class);
+    private final DetectionAlertNotifier alert = mock(DetectionAlertNotifier.class);
+    private final Clock clock = Clock.fixed(Instant.parse("2026-12-10T00:00:00Z"), ZoneOffset.UTC);
+    private List<RuleDefinition> ruleList;
+
+    @BeforeEach void setUp() {
+        ruleList = rules(RuleMode.MONITOR, RuleMode.ENFORCE);
+    }
+
+    private static List<RuleDefinition> rules(RuleMode r07Mode, RuleMode others) {
+        RuleParams none = new RuleParams(null, null, null, null, null, null, null, null);
+        RuleParams lookup = new RuleParams(List.of("/api/lookup/**"), null, null, null, null, null, null, null);
+        RuleParams enumP = new RuleParams(List.of("/api/accounts/{id}"), "id", 20, null, null, null, null, null);
+        RuleParams r06 = new RuleParams(null, null, null, 20, 0.1, 2000L, null, null);
+        RuleParams r07 = new RuleParams(null, null, null, null, null, null, List.of("curl"), List.of());
+        return List.of(
+                new RuleDefinition(RuleId.R01, true, others, 10, 1, none),
+                new RuleDefinition(RuleId.R02, true, others, 300, 60, none),
+                new RuleDefinition(RuleId.R03, true, others, 600, 60, none),
+                new RuleDefinition(RuleId.R04, true, others, 2000, 86400, lookup),
+                new RuleDefinition(RuleId.R05, true, others, 100, 600, enumP),
+                new RuleDefinition(RuleId.R06, true, others, 0, 60, r06),
+                new RuleDefinition(RuleId.R07, true, r07Mode, 0, 60, r07));
+    }
+
+    private DetectionEngine engine(boolean forceMonitor, Set<String> excluded) {
+        RuleProvider provider = new RuleProvider() {
+            @Override public RuleDefinition get(RuleId id) {
+                return ruleList.stream().filter(r -> r.id() == id).findFirst().orElse(null);
+            }
+
+            @Override public List<RuleDefinition> all() {
+                return ruleList;
+            }
+        };
+        return new DetectionEngine(provider, matcher, new ClientAnomalyRule(matcher), evaluator, P, events::add,
+                recorder, alert, clock, "srv-1", forceMonitor, excluded);
+    }
+
+    private DetectionEngine engine() {
+        return engine(false, Set.of());
+    }
+
+    private static ClientIdentity id(String user, String device, String ua) {
+        return new ClientIdentity("9.9.9.9", user, device, "1.0", "iOS", "17", ua);
+    }
+
+    private static SubjectResult clean(String key) {
+        return new SubjectResult(key, Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL, Stage.NORMAL, List.of());
+    }
+
+    private void evaluatorReturns(SubjectResult... rs) {
+        when(evaluator.evaluate(anyLong(), anyList(), any())).thenReturn(new MergedResult(List.of(rs), 2));
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<SubjectCheck> sentChecks() {
+        ArgumentCaptor<List<SubjectCheck>> cap = ArgumentCaptor.forClass(List.class);
+        verify(evaluator).evaluate(anyLong(), cap.capture(), any());
+        return cap.getValue();
+    }
+
+    private static List<RuleId> rulesOf(SubjectCheck sc) {
+        return sc.checks().stream().map(CheckSpec::rule).toList();
+    }
+
+    @Test void preAuth_buildsIpAndDeviceChecks() {
+        evaluatorReturns();
+        engine().evaluatePreAuth(new RequestInfo("GET", "/api/other", "t"), id("u1", "dev1", "okhttp"), s -> { });
+        List<SubjectCheck> checks = sentChecks();
+        assertThat(checks).hasSize(2);
+        SubjectCheck ip = checks.get(0);
+        assertThat(ip.subjectKey()).isEqualTo("I:9.9.9.9");
+        assertThat(ip.cap()).isEqualTo(Stage.TEMP_BLOCK);
+        assertThat(rulesOf(ip)).containsExactly(RuleId.R03);
+        SubjectCheck dev = checks.get(1);
+        assertThat(dev.subjectKey()).isEqualTo("D:dev1");
+        assertThat(dev.cap()).isEqualTo(Stage.THROTTLE);
+        assertThat(rulesOf(dev)).containsExactly(RuleId.R01, RuleId.R02, RuleId.R06);
+    }
+
+    @Test void preAuth_noDevice_defersR07() {
+        evaluatorReturns();
+        AtomicReference<String> deferred = new AtomicReference<>();
+        engine().evaluatePreAuth(REQ, id("u1", null, "curl/8.4"), deferred::set);
+        assertThat(deferred.get()).isEqualTo("MISSING_HEADER:DEVICE_ID");
+        List<SubjectCheck> checks = sentChecks();
+        assertThat(checks).hasSize(1);
+        assertThat(checks.get(0).dimension()).isEqualTo(Dimension.IP);
+        assertThat(checks.stream().flatMap(c -> c.checks().stream()).map(CheckSpec::type))
+                .doesNotContain(CheckType.FLAG);
+    }
+
+    @Test void preAuth_deviceWithBadUa_addsFlagToDevice() {
+        evaluatorReturns();
+        AtomicReference<String> deferred = new AtomicReference<>();
+        engine().evaluatePreAuth(REQ, id("u1", "dev1", "curl/8.4"), deferred::set);
+        assertThat(deferred.get()).isNull();
+        SubjectCheck dev = sentChecks().get(1);
+        assertThat(rulesOf(dev)).contains(RuleId.R07);
+    }
+
+    @Test void postAuth_userGetsR04OnlyOnLookupPaths() {
+        evaluatorReturns();
+        DetectionEngine e = engine();
+        e.evaluatePostAuth(new RequestInfo("GET", "/api/lookup/x", "t"), id("u1", "d", "okhttp"), null);
+        SubjectCheck user = sentChecks().get(0);
+        assertThat(user.subjectKey()).isEqualTo("U:u1");
+        assertThat(user.cap()).isEqualTo(Stage.LONG_BLOCK);
+        assertThat(rulesOf(user)).contains(RuleId.R04);
+    }
+
+    @Test void postAuth_nonLookupPath_noR04() {
+        evaluatorReturns();
+        engine().evaluatePostAuth(new RequestInfo("GET", "/api/other", "t"), id("u1", "d", "okhttp"), null);
+        assertThat(rulesOf(sentChecks().get(0))).containsExactly(RuleId.R01, RuleId.R02, RuleId.R06);
+    }
+
+    @Test void postAuth_extractsEnumId() {
+        evaluatorReturns();
+        engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        CheckSpec r05 = sentChecks().get(0).checks().stream().filter(c -> c.rule() == RuleId.R05).findFirst()
+                .orElseThrow();
+        assertThat(r05.value()).isEqualTo("42");
+        assertThat(r05.type()).isEqualTo(CheckType.ENUM);
+        assertThat(r05.seqThreshold()).isEqualTo(20);
+    }
+
+    @Test void postAuth_ipOnlyR07Enforce_rejects403() {
+        ruleList = rules(RuleMode.ENFORCE, RuleMode.ENFORCE);
+        Decision d = engine().evaluatePostAuth(REQ, id(null, null, "curl/8"), "BAD_UA:curl");
+        assertThat(d).isEqualTo(new Decision(Action.REJECT, ResponseCode.BLOCKED, 0));
+        assertThat(events).hasSize(1);
+        DetectionEvent ev = events.get(0);
+        assertThat(ev.dimension()).isEqualTo(Dimension.IP);
+        assertThat(ev.subjectHash()).isEqualTo("9.9.9.9");
+        assertThat(ev.action()).isEqualTo(Action.REJECT);
+        assertThat(ev.ruleId()).isEqualTo(RuleId.R07);
+        assertThat(ev.detail()).isEqualTo("BAD_UA:curl");
+        verifyNoInteractions(evaluator);
+    }
+
+    @Test void postAuth_ipOnlyR07Monitor_allowsWithMonitorEvent() {
+        Decision d = engine().evaluatePostAuth(REQ, id(null, null, "curl/8"), "BAD_UA:curl");
+        assertThat(d).isEqualTo(Decision.allow());
+        assertThat(events).hasSize(1);
+        assertThat(events.get(0).action()).isEqualTo(Action.MONITOR_ONLY);
+    }
+
+    @Test void postAuth_userWithDeferredR07_addsFlag() {
+        evaluatorReturns();
+        engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), "BAD_UA:curl");
+        assertThat(rulesOf(sentChecks().get(0))).contains(RuleId.R07);
+    }
+
+    @Test void forceMonitor_allChecksNonEnforce() {
+        evaluatorReturns();
+        engine(true, Set.of()).evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        assertThat(sentChecks().get(0).checks()).allMatch(c -> !c.enforce());
+    }
+
+    @Test void evaluatorFailed_allows() {
+        when(evaluator.evaluate(anyLong(), anyList(), any())).thenReturn(new MergedResult(List.of(), 0));
+        assertThat(engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null)).isEqualTo(Decision.allow());
+        assertThat(events).isEmpty();
+    }
+
+    @Test void firstViolation_publishesOneEvent_withAction() {
+        evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.WARN, List.of(
+                new Violation(RuleId.R01, true, true, 11, 10),
+                new Violation(RuleId.R02, true, false, 301, 300))));
+        Decision d = engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        assertThat(d.action()).isEqualTo(Action.WARN);
+        assertThat(events).hasSize(1);
+        DetectionEvent ev = events.get(0);
+        assertThat(ev.action()).isEqualTo(Action.WARN);
+        assertThat(ev.ruleMode()).isEqualTo(RuleMode.ENFORCE);
+        assertThat(ev.dimension()).isEqualTo(Dimension.USER);
+        assertThat(ev.subjectHash()).isEqualTo("u1");
+        assertThat(ev.prevStage()).isEqualTo(Stage.NORMAL);
+        assertThat(ev.newStage()).isEqualTo(Stage.WARN);
+        assertThat(ev.serverId()).isEqualTo("srv-1");
+        assertThat(ev.traceId()).isEqualTo("trace-1");
+        assertThat(ev.observed()).isEqualTo(11.0);
+        assertThat(ev.detail()).isNull();
+        verify(recorder, never()).recordSystemBlock(any(), any(), any(), any(), anyLong());
+    }
+
+    @Test void monitorViolation_eventHasWouldBeAction() {
+        ruleList = rules(RuleMode.MONITOR, RuleMode.MONITOR);
+        evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL, Stage.THROTTLE,
+                List.of(new Violation(RuleId.R01, false, true, 11, 10))));
+        Decision d = engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        assertThat(d).isEqualTo(Decision.allow());
+        assertThat(events.get(0).action()).isEqualTo(Action.MONITOR_ONLY);
+        assertThat(events.get(0).wouldBeAction()).isEqualTo(Action.THROTTLE);
+        assertThat(events.get(0).ruleMode()).isEqualTo(RuleMode.MONITOR);
+    }
+
+    @Test void escalationToTemp_recordsBlockAndAlerts() {
+        evaluatorReturns(clean("I:9.9.9.9"), new SubjectResult("D:dev1", Stage.NORMAL, 0, Stage.THROTTLE,
+                Stage.TEMP_BLOCK, Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R01, true, true, 11, 10))));
+        Decision d = engine().evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { });
+        assertThat(d).isEqualTo(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 600));
+        verify(recorder).recordSystemBlock(Dimension.DEVICE, "dev1", Stage.TEMP_BLOCK, RuleId.R01, 600_000L);
+        verify(alert).blockStarted(Dimension.DEVICE, "dev1", Stage.TEMP_BLOCK, RuleId.R01);
+    }
+
+    @Test void reBlockAfterTempExpiry_recordsBlockAgain() {
+        evaluatorReturns(new SubjectResult("I:9.9.9.9", Stage.NORMAL, 0, Stage.TEMP_BLOCK, Stage.TEMP_BLOCK,
+                Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R03, true, true, 601, 600))));
+        engine().evaluatePreAuth(REQ, id("u1", null, "okhttp"), s -> { });
+        verify(recorder).recordSystemBlock(Dimension.IP, "9.9.9.9", Stage.TEMP_BLOCK, RuleId.R03, 600_000L);
+        verify(alert).blockStarted(Dimension.IP, "9.9.9.9", Stage.TEMP_BLOCK, RuleId.R03);
+    }
+
+    @Test void alreadyBlocked_doesNotRecordAgain() {
+        evaluatorReturns(new SubjectResult("I:9.9.9.9", Stage.TEMP_BLOCK, 5000, Stage.NORMAL, Stage.NORMAL,
+                Stage.NORMAL, List.of()));
+        Decision d = engine().evaluatePreAuth(REQ, id("u1", null, "okhttp"), s -> { });
+        assertThat(d).isEqualTo(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 5));
+        verifyNoInteractions(recorder, alert);
+    }
+
+    @Test void excludedSubject_skipsRedis() {
+        Decision d = engine(false, Set.of("9.9.9.9", "dev1")).evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"),
+                s -> { });
+        assertThat(d).isEqualTo(Decision.allow());
+        verifyNoInteractions(evaluator);
+    }
+
+    @Test void invalidPathPattern_failsOpen() {
+        ruleList = new ArrayList<>(ruleList);
+        ruleList.set(4, new RuleDefinition(RuleId.R05, true, RuleMode.ENFORCE, 100, 600,
+                new RuleParams(List.of("/api/{id"), "id", 20, null, null, null, null, null)));
+        evaluatorReturns();
+        assertThat(engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null)).isEqualTo(Decision.allow());
+    }
+
+    @Test void eventNeverContainsRawCi() {
+        evaluatorReturns(new SubjectResult("U:hash1", Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.WARN,
+                List.of(new Violation(RuleId.R01, true, true, 11, 10))));
+        engine().evaluatePostAuth(REQ, id("hash1", "devhash", "okhttp"), null);
+        assertThat(events).isNotEmpty();
+        for (DetectionEvent e : events) {
+            assertThat(e.toString()).doesNotContain("enc-ci-raw");
+        }
+        verify(evaluator).evaluate(eq(clock.millis()), anyList(), eq(P));
+    }
+}

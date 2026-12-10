@@ -1,0 +1,215 @@
+package com.example.detection.engine;
+
+import com.example.detection.core.Action;
+import com.example.detection.core.Dimension;
+import com.example.detection.core.ResponseCode;
+import com.example.detection.core.RuleId;
+import com.example.detection.core.RuleMode;
+import com.example.detection.core.Stage;
+import com.example.detection.evidence.DetectionEvent;
+import com.example.detection.identity.ClientIdentity;
+import com.example.detection.ops.DetectionAlertNotifier;
+import com.example.detection.rule.ClientAnomalyRule;
+import com.example.detection.rule.RequestPathMatcher;
+import com.example.detection.rule.RuleDefinition;
+import com.example.detection.rule.RuleProvider;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Turns a request and identity into Redis checks, decides the response, and emits evidence. Never throws. */
+public class DetectionEngine {
+
+    private static final Logger LOG = LoggerFactory.getLogger(DetectionEngine.class);
+
+    private final RuleProvider rules;
+    private final RequestPathMatcher matcher;
+    private final ClientAnomalyRule anomalyRule;
+    private final DualNodeEvaluator evaluator;
+    private final EscalationPolicy policy;
+    private final DetectionEventSink sink;
+    private final BlockRecorder blockRecorder;
+    private final DetectionAlertNotifier alert;
+    private final Clock clock;
+    private final String serverId;
+    private final boolean forceMonitor;
+    private final Set<String> excluded;
+
+    public DetectionEngine(RuleProvider rules, RequestPathMatcher matcher, ClientAnomalyRule anomalyRule,
+            DualNodeEvaluator evaluator, EscalationPolicy policy, DetectionEventSink sink,
+            BlockRecorder blockRecorder, DetectionAlertNotifier alert, Clock clock, String serverId,
+            boolean forceMonitor, Set<String> excludedSubjectHashes) {
+        this.rules = rules;
+        this.matcher = matcher;
+        this.anomalyRule = anomalyRule;
+        this.evaluator = evaluator;
+        this.policy = policy;
+        this.sink = sink;
+        this.blockRecorder = blockRecorder;
+        this.alert = alert;
+        this.clock = clock;
+        this.serverId = serverId;
+        this.forceMonitor = forceMonitor;
+        this.excluded = excludedSubjectHashes == null ? Set.of() : Set.copyOf(excludedSubjectHashes);
+    }
+
+    public Decision evaluatePreAuth(RequestInfo req, ClientIdentity id, Consumer<String> deferR07) {
+        try {
+            Map<RuleId, RuleDefinition> defs = definitions();
+            CheckPlanner planner = new CheckPlanner(defs, matcher, forceMonitor);
+            String r07 = anomalyRule.check(id, req.path(), defs.get(RuleId.R07)).orElse(null);
+            String deviceReason = null;
+            if (r07 != null) {
+                if (id.hasDevice()) {
+                    deviceReason = r07;
+                } else if (deferR07 != null) {
+                    deferR07.accept(r07);
+                }
+            }
+            List<SubjectCheck> checks = new ArrayList<>();
+            add(checks, planner, id, Dimension.IP, Stage.TEMP_BLOCK, planner.ipChecks());
+            add(checks, planner, id, Dimension.DEVICE, Stage.THROTTLE, planner.deviceChecks(req.path(), deviceReason));
+            return run(req, id, defs, checks, Map.of(Dimension.DEVICE, deviceReason == null ? "" : deviceReason));
+        } catch (RuntimeException e) {
+            LOG.warn("Pre-auth detection failed, allowing request", e);
+            return Decision.allow();
+        }
+    }
+
+    public Decision evaluatePostAuth(RequestInfo req, ClientIdentity id, String deferredR07) {
+        try {
+            Map<RuleId, RuleDefinition> defs = definitions();
+            if (id.hasUser()) {
+                CheckPlanner planner = new CheckPlanner(defs, matcher, forceMonitor);
+                List<SubjectCheck> checks = new ArrayList<>();
+                add(checks, planner, id, Dimension.USER, Stage.LONG_BLOCK, planner.userChecks(req.path(), deferredR07));
+                return run(req, id, defs, checks, Map.of(Dimension.USER, deferredR07 == null ? "" : deferredR07));
+            }
+            if (deferredR07 != null) {
+                return ipOnlyR07(req, id, defs, deferredR07);
+            }
+            return Decision.allow();
+        } catch (RuntimeException e) {
+            LOG.warn("Post-auth detection failed, allowing request", e);
+            return Decision.allow();
+        }
+    }
+
+    private Map<RuleId, RuleDefinition> definitions() {
+        Map<RuleId, RuleDefinition> m = new EnumMap<>(RuleId.class);
+        for (RuleDefinition d : rules.all()) {
+            m.put(d.id(), d);
+        }
+        return m;
+    }
+
+    private void add(List<SubjectCheck> out, CheckPlanner planner, ClientIdentity id, Dimension d, Stage cap,
+            List<CheckSpec> specs) {
+        Optional<String> key = id.subjectKey(d);
+        if (key.isEmpty() || specs.isEmpty() || excluded.contains(hashOf(d, key.get()))) {
+            return;
+        }
+        out.add(planner.subject(d, key.get(), cap, specs));
+    }
+
+    private static String hashOf(Dimension d, String key) {
+        return key.substring(d.prefix().length());
+    }
+
+    private Decision run(RequestInfo req, ClientIdentity id, Map<RuleId, RuleDefinition> defs,
+            List<SubjectCheck> checks, Map<Dimension, String> r07Reasons) {
+        if (checks.isEmpty()) {
+            return Decision.allow();
+        }
+        MergedResult merged = evaluator.evaluate(clock.millis(), checks, policy);
+        if (merged.failed()) {
+            return Decision.allow();
+        }
+        Map<String, SubjectCheck> byKey = new HashMap<>();
+        checks.forEach(c -> byKey.put(c.subjectKey(), c));
+        List<Decision> decisions = new ArrayList<>();
+        for (SubjectResult r : merged.subjects()) {
+            SubjectCheck sc = byKey.get(r.subjectKey());
+            if (sc == null) {
+                continue;
+            }
+            Decision d = DecisionPolicy.decide(r, defs, policy);
+            decisions.add(d);
+            String reason = r07Reasons.getOrDefault(sc.dimension(), "");
+            publishEvents(req, id, sc.dimension(), r, d, reason.isEmpty() ? null : reason);
+            recordBlock(sc.dimension(), r);
+        }
+        return DecisionPolicy.strictest(decisions);
+    }
+
+    private void publishEvents(RequestInfo req, ClientIdentity id, Dimension dim, SubjectResult r, Decision d,
+            String r07Reason) {
+        String hash = hashOf(dim, r.subjectKey());
+        for (Violation v : r.violations()) {
+            if (!v.first()) {
+                continue;
+            }
+            Action action = v.enforce() ? d.action() : Action.MONITOR_ONLY;
+            Action would = v.enforce() ? null : Action.fromStage(r.shadowStage());
+            String detail = v.rule() == RuleId.R07 ? r07Reason : null;
+            emit(new DetectionEvent(UUID.randomUUID().toString(), clock.instant(), serverId, dim, hash,
+                    id.clientIp(), id.deviceHash(), id.appVersion(), id.os(), id.osVersion(), id.userAgent(),
+                    req.method(), req.path(), v.rule(), v.enforce() ? RuleMode.ENFORCE : RuleMode.MONITOR,
+                    v.observed(), v.threshold(), r.prevStage(), r.stage(), action, would, req.traceId(), detail));
+        }
+    }
+
+    private void recordBlock(Dimension dim, SubjectResult r) {
+        if (!r.stage().isBlock()) {
+            return;
+        }
+        Violation cause = r.violations().stream().filter(v -> v.first() && v.enforce()).findFirst().orElse(null);
+        if (cause == null) {
+            return;
+        }
+        String hash = hashOf(dim, r.subjectKey());
+        long ttlMs = (r.stage() == Stage.TEMP_BLOCK ? policy.tempBlockSeconds() : policy.longBlockSeconds()) * 1000L;
+        try {
+            blockRecorder.recordSystemBlock(dim, hash, r.stage(), cause.rule(), ttlMs);
+        } catch (RuntimeException e) {
+            LOG.warn("Failed to record system block", e);
+        }
+        try {
+            alert.blockStarted(dim, hash, r.stage(), cause.rule());
+        } catch (RuntimeException e) {
+            LOG.warn("Failed to raise block alert", e);
+        }
+    }
+
+    private Decision ipOnlyR07(RequestInfo req, ClientIdentity id, Map<RuleId, RuleDefinition> defs, String reason) {
+        RuleDefinition r07 = defs.get(RuleId.R07);
+        if (r07 == null || !r07.enabled() || id.clientIp() == null || excluded.contains(id.clientIp())) {
+            return Decision.allow();
+        }
+        boolean enforce = r07.enforce(forceMonitor);
+        emit(new DetectionEvent(UUID.randomUUID().toString(), clock.instant(), serverId, Dimension.IP,
+                id.clientIp(), id.clientIp(), id.deviceHash(), id.appVersion(), id.os(), id.osVersion(),
+                id.userAgent(), req.method(), req.path(), RuleId.R07,
+                enforce ? RuleMode.ENFORCE : RuleMode.MONITOR, null, null, Stage.NORMAL, Stage.NORMAL,
+                enforce ? Action.REJECT : Action.MONITOR_ONLY, enforce ? null : Action.REJECT, req.traceId(),
+                reason));
+        return enforce ? new Decision(Action.REJECT, ResponseCode.BLOCKED, 0) : Decision.allow();
+    }
+
+    private void emit(DetectionEvent e) {
+        try {
+            sink.publish(e);
+        } catch (RuntimeException ex) {
+            LOG.warn("Failed to publish detection event", ex);
+        }
+    }
+}
