@@ -7,7 +7,20 @@ plugins {
 dependencies {
     implementation project(':detection-core')
     providedRuntime 'org.springframework.boot:spring-boot-starter-tomcat'
+
+    // Local profile only (R34b): in-process Redis servers and H2. Never packaged into the WAR.
+    compileOnly 'com.github.codemonstur:embedded-redis:1.4.4'
+    compileOnly 'com.h2database:h2'
+    developmentOnly 'com.github.codemonstur:embedded-redis:1.4.4'
+    developmentOnly 'com.h2database:h2'
+
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation testFixtures(project(':detection-core'))
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// The Boot plugin puts developmentOnly on runtimeClasspath, which the plain (JEUS) WAR packages. Keep the
+// local-profile libraries (embedded Redis, H2) out of it (R34b). bootWar already excludes developmentOnly.
+tasks.named('war') {
+    classpath = classpath - configurations.developmentOnly
 }

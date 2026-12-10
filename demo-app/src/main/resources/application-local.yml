@@ -1,0 +1,12 @@
+# Embedded Redis x2 + in-memory H2 are started by LocalInfraConfig.
+demo:
+  redis:
+    read:
+      host: 127.0.0.1
+      port: 16379
+    write1:
+      host: 127.0.0.1
+      port: 16379
+    write2:
+      host: 127.0.0.1
+      port: 16380

@@ -1,0 +1,53 @@
+# Default profile: external infrastructure. Use --spring.profiles.active=local for the all-in-process demo.
+spring:
+  application:
+    name: detection-demo
+  datasource:
+    # JEUS: replace url/username/password with  spring.datasource.jndi-name: jdbc/detectionDS
+    url: ${DEMO_DB_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
+    username: ${DEMO_DB_USER:detection}
+    password: ${DEMO_DB_PASSWORD:detection}
+
+demo:
+  redis:
+    read:  # VIP role
+      host: ${DEMO_REDIS_READ_HOST:localhost}
+      port: ${DEMO_REDIS_READ_PORT:6379}
+    write1:
+      host: ${DEMO_REDIS_WRITE1_HOST:localhost}
+      port: ${DEMO_REDIS_WRITE1_PORT:6379}
+    write2:
+      host: ${DEMO_REDIS_WRITE2_HOST:localhost}
+      port: ${DEMO_REDIS_WRITE2_PORT:6380}
+
+detection:
+  hmac-secret: ${DETECTION_HMAC_SECRET:demo-only-secret}
+  admin:
+    api-key: demo-admin-key
+  # Seeds for an empty DTC_RULE table only; afterwards the table (admin API) is the source of truth.
+  rules:
+    R01:
+      mode: ENFORCE
+    R03:
+      mode: ENFORCE
+    R04:
+      params:
+        pathPatterns: ["/api/accounts", "/api/accounts/*", "/api/transactions"]
+    R05:
+      params:
+        pathPatterns: ["/api/accounts/{id}"]
+        idVariable: id
+    R07:
+      mode: ENFORCE
+      params:
+        headerExemptPaths: ["/web/**"]
+
+management:
+  health:
+    redis:
+      # Boot's Redis health indicator needs exactly one connection factory; this app has three (see README).
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
