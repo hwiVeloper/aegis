@@ -1,0 +1,56 @@
+package com.example.detection.config;
+
+import com.example.detection.evidence.AsyncEvidenceWriter;
+import com.example.detection.evidence.EvidenceFallbackLog;
+import com.example.detection.evidence.EvidenceJdbcRepository;
+import com.example.detection.evidence.EvidenceReimporter;
+import com.example.detection.ops.DetectionAlertNotifier;
+import java.nio.file.Path;
+import javax.sql.DataSource;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+
+/**
+ * Database-backed evidence. Runs before the log-only fallbacks (R15) so the real sink always wins when a
+ * {@link DataSource} exists; without one the fallback sink stays in place.
+ */
+@AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class},
+        before = DetectionFallbackAutoConfiguration.class)
+@EnableConfigurationProperties(DetectionProperties.class)
+@ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
+@ConditionalOnBean(DataSource.class)
+public class DetectionEvidenceAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean
+    EvidenceJdbcRepository detectionEvidenceRepository(DataSource dataSource) {
+        return new EvidenceJdbcRepository(dataSource);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    EvidenceFallbackLog detectionEvidenceFallbackLog(DetectionProperties props) {
+        return new EvidenceFallbackLog(Path.of(props.getEvidence().getFallbackFile()),
+                EvidenceFallbackLog.newObjectMapper());
+    }
+
+    /** Declared as AsyncEvidenceWriter so the SmartLifecycle is visible; also serves as the DetectionEventSink. */
+    @Bean
+    @ConditionalOnMissingBean(com.example.detection.engine.DetectionEventSink.class)
+    AsyncEvidenceWriter detectionEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog log,
+            DetectionAlertNotifier alert, DetectionProperties props) {
+        return new AsyncEvidenceWriter(repo, log, alert, props.getEvidence());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    EvidenceReimporter detectionEvidenceReimporter(EvidenceFallbackLog log, EvidenceJdbcRepository repo) {
+        return new EvidenceReimporter(log, repo);
+    }
+}

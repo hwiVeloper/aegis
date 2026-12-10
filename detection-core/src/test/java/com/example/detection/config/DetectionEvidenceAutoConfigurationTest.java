@@ -1,0 +1,57 @@
+package com.example.detection.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.example.detection.engine.DetectionEventSink;
+import com.example.detection.evidence.AsyncEvidenceWriter;
+import com.example.detection.evidence.EvidenceReimporter;
+import com.example.detection.support.DbTestSupport;
+import java.nio.file.Path;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+class DetectionEvidenceAutoConfigurationTest {
+
+    @Configuration(proxyBeanMethods = false)
+    static class Ds {
+        @Bean
+        DataSource dataSource() {
+            return DbTestSupport.dataSource();
+        }
+    }
+
+    @TempDir
+    Path dir;
+
+    private ApplicationContextRunner runner() {
+        return new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionEvidenceAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
+                .withPropertyValues("detection.hmac-secret=s3cret",
+                        "detection.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'));
+    }
+
+    @Test
+    void withDataSource_sinkIsAsyncEvidenceWriter() {
+        runner().withUserConfiguration(Ds.class).run(ctx -> {
+            assertThat(ctx).hasSingleBean(DetectionEventSink.class);
+            assertThat(ctx.getBean(DetectionEventSink.class)).isInstanceOf(AsyncEvidenceWriter.class);
+            assertThat(ctx).hasSingleBean(EvidenceReimporter.class);
+            assertThat(ctx.getBean(AsyncEvidenceWriter.class).isRunning()).isTrue();
+        });
+    }
+
+    @Test
+    void withoutDataSource_sinkIsFallback() {
+        runner().run(ctx -> {
+            assertThat(ctx).hasSingleBean(DetectionEventSink.class);
+            assertThat(ctx.getBean(DetectionEventSink.class)).isNotInstanceOf(AsyncEvidenceWriter.class);
+            assertThat(ctx).doesNotHaveBean(EvidenceReimporter.class);
+        });
+    }
+}

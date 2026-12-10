@@ -1,0 +1,40 @@
+package com.example.detection.evidence;
+
+import static com.example.detection.evidence.EvidenceTestData.event;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class EvidenceFallbackLogTest {
+
+    @TempDir
+    Path dir;
+
+    @Test
+    void writeAndReadAll_roundTripsAndAppends() throws Exception {
+        Path file = dir.resolve("sub/evidence.log");
+        EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
+        DetectionEvent a = event("a");
+        log.write(List.of(a));
+        log.write(List.of(event("b"), event("c")));
+
+        assertThat(Files.readAllLines(file)).hasSize(3);
+        List<DetectionEvent> read = log.readAll();
+        assertThat(read).extracting(DetectionEvent::eventId).containsExactly("a", "b", "c");
+        assertThat(read.get(0)).isEqualTo(a);
+    }
+
+    @Test
+    void readAll_missingFile_isEmpty_and_malformedLineSkipped() throws Exception {
+        Path file = dir.resolve("e.log");
+        EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
+        assertThat(log.readAll()).isEmpty();
+        log.write(List.of(event("a")));
+        Files.writeString(file, "{broken\n", java.nio.file.StandardOpenOption.APPEND);
+        assertThat(log.readAll()).hasSize(1);
+    }
+}
