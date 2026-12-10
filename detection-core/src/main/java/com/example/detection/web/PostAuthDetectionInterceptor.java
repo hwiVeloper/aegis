@@ -49,23 +49,29 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
                     resolver.resolve(req), deferred instanceof String s ? s : null);
         } catch (Throwable t) {
             failLog.error("Post-auth detection", t);
+            // fail-open for the post-auth phase only; a parked pre-auth rejection (R35) is still enforced
+            if (pre instanceof Decision d && d.rejects()) {
+                writer.write(res, d);
+                return false;
+            }
             return true;
         }
-        recordFinal(decision, pre, req);
-        if (decision.rejects()) {
-            writer.write(res, decision);
+        Decision finalDecision = finalOf(decision, pre);
+        recordFinal(finalDecision, req);
+        if (finalDecision.rejects()) {
+            writer.write(res, finalDecision);
             return false;
         }
         return true;
     }
 
-    private void recordFinal(Decision post, Object pre, HttpServletRequest req) {
+    private Decision finalOf(Decision post, Object pre) {
         List<Decision> both = new ArrayList<>(2);
         both.add(post);
         if (pre instanceof Decision d) {
             both.add(d);
         }
-        recordFinal(DecisionPolicy.strictest(both), req);
+        return DecisionPolicy.strictest(both);
     }
 
     private void recordFinal(Decision finalDecision, HttpServletRequest req) {

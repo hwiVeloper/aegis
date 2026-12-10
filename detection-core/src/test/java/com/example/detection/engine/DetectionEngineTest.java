@@ -360,4 +360,47 @@ class DetectionEngineTest {
         }
         assertThat(events).anyMatch(ev -> ev.deviceHash() != null && ev.dimension() == Dimension.DEVICE);
     }
+
+    // ---- R35: only a DEVICE-dimension THROTTLE is deferrable in pre-auth ----------------------------------
+
+    private static SubjectResult throttled(String key, RuleId rule) {
+        return new SubjectResult(key, Stage.NORMAL, 0, Stage.WARN, Stage.THROTTLE, Stage.THROTTLE,
+                List.of(new Violation(rule, true, true, 11, 10)));
+    }
+
+    @Test void preAuth_deviceThrottleOnly_isDeferrable() {
+        evaluatorReturns(clean("I:9.9.9.9"), throttled("D:dev1", RuleId.R01));
+        Decision d = engine().evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { });
+        assertThat(d.rejects()).isTrue();
+        assertThat(d.code()).isEqualTo(ResponseCode.RATE_LIMITED);
+        assertThat(d.deferrable()).isTrue();
+    }
+
+    @Test void preAuth_ipThrottle_notDeferrable() {
+        evaluatorReturns(throttled("I:9.9.9.9", RuleId.R03), clean("D:dev1"));
+        Decision d = engine().evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { });
+        assertThat(d.rejects()).isTrue();
+        assertThat(d.deferrable()).isFalse();
+    }
+
+    @Test void preAuth_deviceAndIpThrottle_notDeferrable() {
+        evaluatorReturns(throttled("I:9.9.9.9", RuleId.R03), throttled("D:dev1", RuleId.R01));
+        Decision d = engine().evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { });
+        assertThat(d.deferrable()).isFalse();
+    }
+
+    @Test void preAuth_activeBlockKey_notDeferrable() {
+        evaluatorReturns(clean("I:9.9.9.9"), new SubjectResult("D:dev1", Stage.MANUAL_BLOCK, 5000, Stage.NORMAL,
+                Stage.NORMAL, Stage.NORMAL, List.of()));
+        Decision d = engine().evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { });
+        assertThat(d.rejects()).isTrue();
+        assertThat(d.deferrable()).isFalse();
+    }
+
+    @Test void postAuth_throttle_notDeferrable() {
+        evaluatorReturns(throttled("U:u1", RuleId.R01));
+        Decision d = engine().evaluatePostAuth(REQ, id("u1", "dev1", "okhttp"), null);
+        assertThat(d.rejects()).isTrue();
+        assertThat(d.deferrable()).isFalse();
+    }
 }

@@ -103,9 +103,10 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
                     if (deferred.get() != null) {
                         req.setAttribute(ATTR_DEFERRED_R07, deferred.get());
                     }
-                    if (decision.rejects()) {
+                    if (decision.rejects() && !decision.deferrable()) {
                         engine.recordFinalDecision(decision);
                     } else {
+                        // includes a deferrable (DEVICE-only throttle) rejection: parked until post-auth (R35)
                         req.setAttribute(ATTR_PRE_DECISION, decision);
                     }
                 }
@@ -114,7 +115,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
             failLog.error("Pre-auth detection", t);
             decision = Decision.allow();
         }
-        if (decision.rejects()) {
+        if (decision.rejects() && !decision.deferrable()) {
             writer.write(res, decision);
             return;
         }

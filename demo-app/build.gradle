@@ -20,7 +20,26 @@ dependencies {
 }
 
 // The Boot plugin puts developmentOnly on runtimeClasspath, which the plain (JEUS) WAR packages. Keep the
-// local-profile libraries (embedded Redis, H2) out of it (R34b). bootWar already excludes developmentOnly.
+// local-profile libraries (embedded Redis, H2) out of it (R34b), but NOT their transitive jars that production also
+// needs (e.g. slf4j-api via jedis): subtract only what is not on productionRuntimeClasspath.
 tasks.named('war') {
-    classpath = classpath - configurations.developmentOnly
+    classpath = classpath - (configurations.developmentOnly - configurations.productionRuntimeClasspath)
+    finalizedBy 'verifyPlainWar'
+}
+
+tasks.register('verifyPlainWar') {
+    description = 'Fails when the plain WAR lacks a production runtime jar or contains a local-profile-only jar.'
+    dependsOn 'war'
+    doLast {
+        def war = tasks.named('war').get().archiveFile.get().asFile
+        def libs = zipTree(war).matching { include 'WEB-INF/lib/*.jar' }.files*.name.toSet()
+        def expected = configurations.productionRuntimeClasspath.files*.name.toSet()
+        def tomcatProvided = configurations.providedRuntime.files*.name.toSet()
+        def missing = (expected - tomcatProvided - libs).findAll { true }
+        def forbidden = libs.findAll { it.startsWith('embedded-redis') || it.startsWith('h2-') }
+        if (!missing.isEmpty() || !forbidden.isEmpty() || !libs.any { it.startsWith('slf4j-api') }) {
+            throw new GradleException("plain WAR check failed: missing=${missing}, forbidden=${forbidden}")
+        }
+        logger.lifecycle("plain WAR ok: ${libs.size()} jars, slf4j-api present, no embedded-redis/h2")
+    }
 }

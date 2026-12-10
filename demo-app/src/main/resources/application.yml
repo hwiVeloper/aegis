@@ -23,7 +23,7 @@ demo:
 detection:
   hmac-secret: ${DETECTION_HMAC_SECRET:demo-only-secret}
   admin:
-    api-key: demo-admin-key
+    api-key: ${DETECTION_ADMIN_API_KEY:demo-admin-key}
   # Seeds for an empty DTC_RULE table only; afterwards the table (admin API) is the source of truth.
   rules:
     R01:
@@ -45,7 +45,8 @@ detection:
 management:
   health:
     redis:
-      # Boot's Redis health indicator needs exactly one connection factory; this app has three (see README).
+      # A single dead write node would turn /actuator/health DOWN and make the L4 pull a healthy server (detection
+      # itself keeps working on one node). See README porting checklist.
       enabled: false
   endpoints:
     web:

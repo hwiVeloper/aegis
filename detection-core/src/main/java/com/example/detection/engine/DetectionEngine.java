@@ -94,7 +94,7 @@ public class DetectionEngine {
             List<SubjectCheck> checks = new ArrayList<>();
             add(checks, planner, id, Dimension.IP, Stage.TEMP_BLOCK, planner.ipChecks());
             add(checks, planner, id, Dimension.DEVICE, Stage.THROTTLE, planner.deviceChecks(req.path(), deviceReason));
-            return run(req, id, defs, checks, Map.of(Dimension.DEVICE, deviceReason == null ? "" : deviceReason));
+            return run(req, id, defs, checks, Map.of(Dimension.DEVICE, deviceReason == null ? "" : deviceReason), true);
         } catch (RuntimeException e) {
             LOG.warn("Pre-auth detection failed, allowing request", e);
             return Decision.allow();
@@ -108,7 +108,7 @@ public class DetectionEngine {
                 CheckPlanner planner = new CheckPlanner(defs, matcher, forceMonitor);
                 List<SubjectCheck> checks = new ArrayList<>();
                 add(checks, planner, id, Dimension.USER, Stage.LONG_BLOCK, planner.userChecks(req.path(), deferredR07));
-                return run(req, id, defs, checks, Map.of(Dimension.USER, deferredR07 == null ? "" : deferredR07));
+                return run(req, id, defs, checks, Map.of(Dimension.USER, deferredR07 == null ? "" : deferredR07), false);
             }
             if (deferredR07 != null) {
                 return ipOnlyR07(req, id, defs, deferredR07);
@@ -151,7 +151,7 @@ public class DetectionEngine {
     }
 
     private Decision run(RequestInfo req, ClientIdentity id, Map<RuleId, RuleDefinition> defs,
-            List<SubjectCheck> checks, Map<Dimension, String> r07Reasons) {
+            List<SubjectCheck> checks, Map<Dimension, String> r07Reasons, boolean preAuth) {
         if (checks.isEmpty()) {
             return Decision.allow();
         }
@@ -162,6 +162,7 @@ public class DetectionEngine {
         Map<String, SubjectCheck> byKey = new HashMap<>();
         checks.forEach(c -> byKey.put(c.subjectKey(), c));
         List<Decision> decisions = new ArrayList<>();
+        boolean onlyDeviceRejects = true;
         for (SubjectResult r : merged.subjects()) {
             SubjectCheck sc = byKey.get(r.subjectKey());
             if (sc == null) {
@@ -169,11 +170,16 @@ public class DetectionEngine {
             }
             Decision d = DecisionPolicy.decide(r, defs, policy);
             decisions.add(d);
+            if (d.rejects() && (sc.dimension() != Dimension.DEVICE || d.code() != ResponseCode.RATE_LIMITED)) {
+                onlyDeviceRejects = false;
+            }
             String reason = r07Reasons.getOrDefault(sc.dimension(), "");
             publishEvents(req, id, sc.dimension(), r, d, reason.isEmpty() ? null : reason);
             recordBlock(sc.dimension(), r);
         }
-        return DecisionPolicy.strictest(decisions);
+        Decision strictest = DecisionPolicy.strictest(decisions);
+        // R35: a rejection caused only by a DEVICE throttle is parked by the web layer until USER is counted too.
+        return preAuth && strictest.rejects() && onlyDeviceRejects ? strictest.asDeferrable() : strictest;
     }
 
     /**

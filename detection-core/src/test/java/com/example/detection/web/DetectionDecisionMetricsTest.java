@@ -190,4 +190,31 @@ class DetectionDecisionMetricsTest {
         mvc().perform(get("/nothing/here")).andExpect(status().isNotFound());
         assertThat(decisions("ALLOW")).isEqualTo(1);
     }
+
+    @Test
+    void deferredDeviceThrottle_countedOnceAsThrottle() throws Exception {
+        authenticated = true;
+        evaluatorAnswers(key -> key.startsWith("D:")
+                ? new SubjectResult(key, Stage.NORMAL, 0, Stage.WARN, Stage.THROTTLE, Stage.THROTTLE,
+                        List.of(new Violation(RuleId.R01, true, true, 11, 10)))
+                : clean(key));
+        mvc().perform(get("/api/ping")).andExpect(status().isTooManyRequests());
+        assertThat(decisions("THROTTLE")).isEqualTo(1);
+        assertThat(decisions("ALLOW")).isZero();
+        assertThat(registry.find("detection.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void deferredDeviceThrottle_hostAuth401_countedOnce() throws Exception {
+        evaluatorAnswers(key -> key.startsWith("D:")
+                ? new SubjectResult(key, Stage.NORMAL, 0, Stage.WARN, Stage.THROTTLE, Stage.THROTTLE,
+                        List.of(new Violation(RuleId.R01, true, true, 11, 10)))
+                : clean(key));
+        jakarta.servlet.Filter hostAuth = (req, res, chain) ->
+                ((jakarta.servlet.http.HttpServletResponse) res).setStatus(401);
+        mvc(hostAuth, null).perform(get("/api/ping")).andExpect(status().isUnauthorized());
+        assertThat(registry.find("detection.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
+                .isEqualTo(1);
+    }
 }

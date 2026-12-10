@@ -320,4 +320,59 @@ class DetectionWebTest {
         verify(engine).evaluatePreAuth(cap.capture(), any(), any());
         org.junit.jupiter.api.Assertions.assertEquals(ok, cap.getValue().traceId());
     }
+
+    // ---- R35: deferred DEVICE throttle ----------------------------------------------------------------------
+
+    private static Decision pendingThrottle() {
+        return new Decision(Action.THROTTLE, ResponseCode.RATE_LIMITED, 60, true);
+    }
+
+    @Test
+    void deferredDeviceThrottle_reachesPostAuthThenRejects429() throws Exception {
+        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        mvc().perform(get("/api/ping"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "60"))
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+        verify(engine).evaluatePostAuth(any(), any(), any());
+        org.junit.jupiter.api.Assertions.assertEquals(0, HITS.get());
+    }
+
+    @Test
+    void deferredDeviceThrottle_postAuthStricterWins() throws Exception {
+        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        when(engine.evaluatePostAuth(any(), any(), any()))
+                .thenReturn(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 600));
+        mvc().perform(get("/api/ping"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("TEMPORARILY_BLOCKED"));
+        org.junit.jupiter.api.Assertions.assertEquals(0, HITS.get());
+    }
+
+    @Test
+    void deferredDeviceThrottle_postAuthFailOpen_stillEnforcesPending() throws Exception {
+        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        when(engine.evaluatePostAuth(any(), any(), any())).thenThrow(new IllegalStateException("boom"));
+        mvc().perform(get("/api/ping"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+        org.junit.jupiter.api.Assertions.assertEquals(0, HITS.get());
+    }
+
+    @Test
+    void deferredDeviceThrottle_hostAuth401_pendingNotApplied() throws Exception {
+        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        jakarta.servlet.Filter hostAuth = (req, res, chain) ->
+                ((HttpServletResponse) res).setStatus(401);
+        mvc(hostAuth).perform(get("/api/ping")).andExpect(status().isUnauthorized());
+        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+    }
+
+    @Test
+    void nonDeferrableRejection_stillWrittenInFilter() throws Exception {
+        when(engine.evaluatePreAuth(any(), any(), any()))
+                .thenReturn(new Decision(Action.THROTTLE, ResponseCode.RATE_LIMITED, 60));
+        mvc().perform(get("/api/ping")).andExpect(status().isTooManyRequests());
+        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+    }
 }

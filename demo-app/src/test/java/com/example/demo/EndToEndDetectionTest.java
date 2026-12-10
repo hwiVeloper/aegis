@@ -39,17 +39,16 @@ class EndToEndDetectionTest extends AbstractE2E {
     }
 
     /**
-     * Brief expectation (USER escalation WARN -> RATE_LIMITED -> TEMPORARILY_BLOCKED) holds when the burst comes from
-     * one customer on a new device each window. With one fixed device the DEVICE dimension (cap THROTTLE) escalates
-     * and rejects in the pre-auth filter first, so the USER dimension never sees the over-limit request (see
-     * {@link #burst_sameDevice_deviceThrottledAndUserNotEscalated}).
+     * The brief's scenario with ONE device (R35): the DEVICE throttle is parked in the pre-auth filter, the request
+     * continues to the post-auth phase, the USER is counted too and escalates to TEMP_BLOCK by the 4th window.
      */
     @Test
     void burst_escalatesAcrossWindows() {
         String ci = unique("ci");
+        HttpHeaders h = appHeaders(unique("dev"), ci);
         String[] expected = {null, "RATE_LIMITED", "RATE_LIMITED", "TEMPORARILY_BLOCKED"};
         for (int w = 0; w < 4; w++) {
-            List<ResponseEntity<String>> rs = burst(11, appHeaders(unique("dev"), ci));
+            List<ResponseEntity<String>> rs = burst(11, h);
             for (int i = 0; i < 10; i++) {
                 assertThat(rs.get(i).getStatusCode().value()).as("window %d request %d", w + 1, i + 1).isEqualTo(200);
             }
@@ -61,36 +60,54 @@ class EndToEndDetectionTest extends AbstractE2E {
                 assertThat(code(eleventh)).as("window %d code", w + 1).isEqualTo(expected[w]);
             }
         }
-        // the block is active: even a normal-speed request from a fresh device is rejected
+        // the USER block is active: even a normal-speed request is rejected
         alignToNextSecond();
-        ResponseEntity<String> after = get("/api/accounts", appHeaders(unique("dev"), ci));
+        ResponseEntity<String> after = get("/api/accounts", h);
         assertThat(after.getStatusCode().value()).isEqualTo(429);
         assertThat(code(after)).isEqualTo("TEMPORARILY_BLOCKED");
 
         awaitEvents("USER", "R01", 4);
-        awaitEvents("DEVICE", "R01", 4); // one per window: each window used its own device
+        awaitEvents("DEVICE", "R01", 4);
         Integer blocks = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM DTC_BLOCK WHERE DIMENSION='USER' AND BLOCK_TYPE='TEMP_BLOCK'", Integer.class);
         assertThat(blocks).isEqualTo(1);
     }
 
+    /** One customer rotating devices: every window starts a fresh DEVICE, USER escalates the same way. */
     @Test
-    void burst_sameDevice_deviceThrottledAndUserNotEscalated() {
-        String device = unique("dev");
+    void burst_rotatingDevices_userEscalatesToTempBlock() {
         String ci = unique("ci");
-        HttpHeaders h = appHeaders(device, ci);
-        for (int w = 1; w <= 4; w++) {
-            List<ResponseEntity<String>> rs = burst(11, h);
+        String[] expected = {null, "RATE_LIMITED", "RATE_LIMITED", "TEMPORARILY_BLOCKED"};
+        for (int w = 0; w < 4; w++) {
+            List<ResponseEntity<String>> rs = burst(11, appHeaders(unique("dev"), ci));
             ResponseEntity<String> eleventh = rs.get(10);
+            if (expected[w] == null) {
+                assertThat(eleventh.getStatusCode().value()).isEqualTo(200);
+            } else {
+                assertThat(eleventh.getStatusCode().value()).isEqualTo(429);
+                assertThat(code(eleventh)).isEqualTo(expected[w]);
+            }
+        }
+        alignToNextSecond();
+        ResponseEntity<String> after = get("/api/accounts", appHeaders(unique("dev"), ci));
+        assertThat(code(after)).isEqualTo("TEMPORARILY_BLOCKED");
+        awaitEvents("USER", "R01", 4);
+        awaitEvents("DEVICE", "R01", 4);
+    }
+
+    /** Anonymous (no CI) same-device burst: only the DEVICE dimension exists, so it stays at THROTTLE. */
+    @Test
+    void burst_deviceOnly_staysThrottled() {
+        HttpHeaders h = appHeaders(unique("dev"));
+        for (int w = 1; w <= 4; w++) {
+            ResponseEntity<String> eleventh = burst(11, h).get(10);
             if (w == 1) {
                 assertThat(eleventh.getStatusCode().value()).isEqualTo(200);
             } else {
-                // DEVICE is capped at THROTTLE: RATE_LIMITED in every later window, never TEMPORARILY_BLOCKED
                 assertThat(eleventh.getStatusCode().value()).as("window %d", w).isEqualTo(429);
                 assertThat(code(eleventh)).as("window %d", w).isEqualTo("RATE_LIMITED");
             }
         }
-        // no active block: a normal-rate request is clean and allowed
         alignToNextSecond();
         assertThat(get("/api/accounts", h).getStatusCode().value()).isEqualTo(200);
         awaitEvents("DEVICE", "R01", 4);
