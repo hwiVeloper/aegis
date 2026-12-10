@@ -97,4 +97,35 @@ class DetectionEvidenceAutoConfigurationTest {
                     .queryForObject("SELECT COUNT(*) FROM DTC_EVENT", Long.class)).isEqualTo(1L);
         });
     }
+
+    // R38: every server reimports its own fallback file on a schedule, no operator call needed
+    @Test
+    void scheduledReimport_runsWithoutOperator() throws Exception {
+        DbTestSupport.truncateAll();
+        Path file = dir.resolve("f.log");
+        new com.example.detection.evidence.EvidenceFallbackLog(file,
+                com.example.detection.evidence.EvidenceFallbackLog.newObjectMapper())
+                .write(java.util.List.of(new com.example.detection.evidence.DetectionEvent("scheduled-1",
+                        java.time.Instant.now(), null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, null, null, null, null, null, null, null, null)));
+        runner().withUserConfiguration(Ds.class)
+                .withPropertyValues("detection.evidence.reimport-ms=100", "detection.server-id=srv-r38")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    var jdbc = new org.springframework.jdbc.core.JdbcTemplate(DbTestSupport.dataSource());
+                    long deadline = System.currentTimeMillis() + 10_000;
+                    while (jdbc.queryForObject("SELECT COUNT(*) FROM DTC_EVENT WHERE EVENT_ID = 'scheduled-1'",
+                            Long.class) == 0 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(50);
+                    }
+                    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_EVENT WHERE EVENT_ID = 'scheduled-1'",
+                            Long.class)).isEqualTo(1L);
+                    assertThat(ctx.getBean(EvidenceReimporter.class).reimport().serverId()).isEqualTo("srv-r38");
+                });
+    }
+
+    @Test
+    void reimportInterval_defaultsToFiveMinutes() {
+        assertThat(new DetectionProperties().getEvidence().getReimportMs()).isEqualTo(300_000L);
+    }
 }

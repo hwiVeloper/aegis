@@ -35,30 +35,47 @@ public class BlockService implements BlockRecorder {
     private final DetectionAlertNotifier alert;
     private final Clock clock;
     private final long longBlockSeconds;
+    private final SystemBlockWriter systemBlocks;
 
+    /** Records system blocks synchronously on the calling thread (tests, tools); see {@link SystemBlockWriter}. */
     public BlockService(BlockRepository repository, BlockRedisWriter redis, DetectionAlertNotifier alert, Clock clock,
             long longBlockSeconds) {
+        this(repository, redis, alert, clock, longBlockSeconds, SystemBlockWriter.synchronous());
+    }
+
+    /** @param systemBlocks writes SYSTEM block rows; the auto-configuration passes the asynchronous one (R37) */
+    public BlockService(BlockRepository repository, BlockRedisWriter redis, DetectionAlertNotifier alert, Clock clock,
+            long longBlockSeconds, SystemBlockWriter systemBlocks) {
         this.repository = repository;
         this.redis = redis;
         this.alert = alert;
         this.clock = clock;
         this.longBlockSeconds = longBlockSeconds;
+        this.systemBlocks = systemBlocks;
     }
 
-    /** Records a block the Lua script already applied to Redis; nothing is written to Redis here. */
+    /**
+     * Records a block the Lua script already applied to Redis; nothing is written to Redis here. The start time is
+     * taken now (on the request thread); the Oracle work runs on the {@link SystemBlockWriter} (R37).
+     */
     @Override
     public void recordSystemBlock(Dimension d, String subjectHash, Stage stage, RuleId cause, long ttlMs) {
         Instant now = now();
+        systemBlocks.submit(new BlockRecord(0, d, subjectHash, stage, cause, now, now.plusMillis(ttlMs), null, null,
+                null, SYSTEM, null, 0), this::persistSystemBlock);
+    }
+
+    private void persistSystemBlock(BlockRecord r) {
+        Instant started = r.startedAt();
         // two servers (or two Redis nodes) can report the same new block within moments; keep one history row. A
         // later block of the same type (e.g. TEMP again after the earlier one lapsed or was released) is a new row.
-        boolean duplicate = repository.findActive(d, subjectHash, now).stream()
-                .anyMatch(b -> b.blockType() == stage && SYSTEM.equals(b.createdBy())
-                        && Duration.between(b.startedAt(), now).abs().compareTo(DUPLICATE_WINDOW) <= 0);
+        boolean duplicate = repository.findActive(r.dimension(), r.subjectHash(), started).stream()
+                .anyMatch(b -> b.blockType() == r.blockType() && SYSTEM.equals(b.createdBy())
+                        && Duration.between(b.startedAt(), started).abs().compareTo(DUPLICATE_WINDOW) <= 0);
         if (duplicate) {
             return;
         }
-        repository.insert(new BlockRecord(0, d, subjectHash, stage, cause, now, now.plusMillis(ttlMs), null, null,
-                null, SYSTEM, null, 0));
+        repository.insert(r);
     }
 
     /**

@@ -52,7 +52,8 @@ import org.springframework.test.web.servlet.MvcResult;
         "detection.hmac-secret=it-hmac-secret-0123456789",
         "detection.admin.api-key=" + KEY,
         "detection.admin.allowed-ips=127.0.0.1,10.20.0.0/16",
-        "detection.evidence.fallback-file=build/tmp/admin-it/fallback.log"})
+        "detection.evidence.fallback-file=build/tmp/admin-it/fallback.log",
+        "detection.server-id=admin-it-srv"})
 @AutoConfigureMockMvc
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class DetectionAdminControllerIT {
@@ -307,7 +308,8 @@ class DetectionAdminControllerIT {
     @Test
     void reimport_returnsResult() throws Exception {
         mvc.perform(post("/evidence/reimport", null)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.read").value(0)).andExpect(jsonPath("$.inserted").value(0));
+                .andExpect(jsonPath("$.read").value(0)).andExpect(jsonPath("$.inserted").value(0))
+                .andExpect(jsonPath("$.serverId").value("admin-it-srv"));
         assertThat(auditRows(jdbc)).extracting(m -> m.get("ACTION_TYPE")).containsExactly("REIMPORT");
     }
 

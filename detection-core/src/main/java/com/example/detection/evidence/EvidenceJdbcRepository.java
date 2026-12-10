@@ -82,6 +82,53 @@ public class EvidenceJdbcRepository {
         return inserted;
     }
 
+    /** Two SYSTEM rows of the same subject and type starting this close together are the same block (R37). */
+    static final Duration SAME_BLOCK_WINDOW = Duration.ofSeconds(5);
+
+    /**
+     * Inserts a SYSTEM {@code DTC_BLOCK} row from a fallback BLOCK line unless an equal SYSTEM row (same dimension,
+     * subject and block type, started within {@link #SAME_BLOCK_WINDOW}) already exists, so a retried snapshot or a row
+     * that another path wrote meanwhile never duplicates. Returns true when a row was inserted.
+     */
+    public boolean insertSystemBlockIfAbsent(FallbackBlock b) {
+        if (b.dimension() == null || b.subjectHash() == null || b.blockType() == null || b.startedAt() == null) {
+            throw new IllegalArgumentException("incomplete BLOCK line");
+        }
+        Calendar utc = utc();
+        Boolean inserted = tx.execute(s -> {
+            Long existing = jdbc.query("SELECT COUNT(*) FROM DTC_BLOCK WHERE DIMENSION = ? AND SUBJECT_HASH = ? "
+                    + "AND BLOCK_TYPE = ? AND CREATED_BY = 'SYSTEM' AND STARTED_AT >= ? AND STARTED_AT <= ?", ps -> {
+                        ps.setString(1, b.dimension().name());
+                        ps.setString(2, b.subjectHash());
+                        ps.setString(3, b.blockType().name());
+                        ps.setTimestamp(4, Timestamp.from(b.startedAt().minus(SAME_BLOCK_WINDOW)), utc);
+                        ps.setTimestamp(5, Timestamp.from(b.startedAt().plus(SAME_BLOCK_WINDOW)), utc);
+                    }, rs -> rs.next() ? rs.getLong(1) : 0L);
+            if (existing != null && existing > 0) {
+                return false;
+            }
+            jdbc.update("INSERT INTO DTC_BLOCK (DIMENSION, SUBJECT_HASH, BLOCK_TYPE, CAUSE_RULE, STARTED_AT, EXPIRES_AT, "
+                    + "CREATED_BY, HIT_COUNT) VALUES (?,?,?,?,?,?,'SYSTEM',0)", ps -> {
+                        ps.setString(1, b.dimension().name());
+                        ps.setString(2, b.subjectHash());
+                        ps.setString(3, b.blockType().name());
+                        if (b.causeRule() == null) {
+                            ps.setNull(4, Types.VARCHAR);
+                        } else {
+                            ps.setString(4, b.causeRule().name());
+                        }
+                        ps.setTimestamp(5, Timestamp.from(b.startedAt()), utc);
+                        if (b.expiresAt() == null) {
+                            ps.setNull(6, Types.TIMESTAMP);
+                        } else {
+                            ps.setTimestamp(6, Timestamp.from(b.expiresAt()), utc);
+                        }
+                    });
+            return true;
+        });
+        return Boolean.TRUE.equals(inserted);
+    }
+
     public long countAll() {
         Long n = jdbc.queryForObject("SELECT COUNT(*) FROM DTC_EVENT", Long.class);
         return n == null ? 0 : n;

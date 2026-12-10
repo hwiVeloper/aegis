@@ -6,6 +6,7 @@ import com.example.detection.evidence.EvidenceJdbcRepository;
 import com.example.detection.evidence.EvidenceReimporter;
 import com.example.detection.ops.DetectionAlertNotifier;
 import com.example.detection.ops.DetectionMetrics;
+import com.example.detection.ops.DetectionScheduler;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.file.Path;
 import javax.sql.DataSource;
@@ -56,9 +57,20 @@ public class DetectionEvidenceAutoConfiguration {
                 metrics.getIfAvailable(() -> new DetectionMetrics(new SimpleMeterRegistry())));
     }
 
+    /**
+     * R38: each server reimports its own fallback file (files are per server, so no lock) on the library scheduler;
+     * the admin endpoint only reimports the server that receives the call.
+     */
     @Bean
     @ConditionalOnMissingBean
-    EvidenceReimporter detectionEvidenceReimporter(EvidenceFallbackLog log, EvidenceJdbcRepository repo) {
-        return new EvidenceReimporter(log, repo);
+    EvidenceReimporter detectionEvidenceReimporter(EvidenceFallbackLog log, EvidenceJdbcRepository repo,
+            DetectionProperties props, ObjectProvider<DetectionScheduler> scheduler) {
+        EvidenceReimporter reimporter = new EvidenceReimporter(log, repo, DetectionAutoConfiguration.serverId(props));
+        long every = props.getEvidence().getReimportMs();
+        DetectionScheduler s = scheduler.getIfAvailable();
+        if (s != null && every > 0) {
+            s.scheduleWithFixedDelay("evidence-reimport", reimporter::reimport, every);
+        }
+        return reimporter;
     }
 }

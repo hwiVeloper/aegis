@@ -51,4 +51,22 @@ class EvidenceFallbackLogTest {
         }
         assertThat(log.readAll()).hasSize(1);
     }
+
+    @Test
+    void blockLines_areTypedAndKeptApartFromEvents() throws Exception {
+        Path file = dir.resolve("b.log");
+        EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
+        java.time.Instant t = java.time.Instant.parse("2026-12-10T01:02:03.456Z");
+        FallbackBlock b = FallbackBlock.of(com.example.detection.core.Dimension.USER, "ab".repeat(32),
+                com.example.detection.core.Stage.TEMP_BLOCK, com.example.detection.core.RuleId.R01, t,
+                t.plusSeconds(600));
+        log.write(List.of(event("a")));
+        log.writeBlock(b);
+
+        assertThat(Files.readAllLines(file).get(1)).startsWith("{\"type\":\"BLOCK\"");
+        assertThat(log.readAll()).extracting(DetectionEvent::eventId).containsExactly("a");
+        EvidenceFallbackLog.Entries entries = log.readEntries(file);
+        assertThat(entries.events()).hasSize(1);
+        assertThat(entries.blocks()).containsExactly(b);
+    }
 }

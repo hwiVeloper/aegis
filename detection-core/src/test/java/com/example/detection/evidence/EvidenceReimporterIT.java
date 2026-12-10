@@ -19,6 +19,11 @@ class EvidenceReimporterIT {
 
     private final EvidenceJdbcRepository repo = new EvidenceJdbcRepository(DbTestSupport.dataSource());
 
+    /** The reimporters in this class are built without a server id. */
+    private static EvidenceReimporter.Result result(int read, int inserted, int duplicates) {
+        return new EvidenceReimporter.Result(null, read, inserted, duplicates, 0, 0);
+    }
+
     @BeforeEach
     void clean() {
         DbTestSupport.truncateAll();
@@ -33,7 +38,7 @@ class EvidenceReimporterIT {
 
         EvidenceReimporter.Result r = new EvidenceReimporter(log, repo).reimport();
 
-        assertThat(r).isEqualTo(new EvidenceReimporter.Result(2, 1, 1));
+        assertThat(r).isEqualTo(result(2, 1, 1));
         assertThat(file).doesNotExist();
         try (Stream<Path> s = Files.list(dir)) {
             assertThat(s.map(p -> p.getFileName().toString()))
@@ -45,7 +50,7 @@ class EvidenceReimporterIT {
     @Test
     void reimport_noFile_isNoop() {
         EvidenceFallbackLog log = new EvidenceFallbackLog(dir.resolve("none.log"), EvidenceFallbackLog.newObjectMapper());
-        assertThat(new EvidenceReimporter(log, repo).reimport()).isEqualTo(new EvidenceReimporter.Result(0, 0, 0));
+        assertThat(new EvidenceReimporter(log, repo).reimport()).isEqualTo(result(0, 0, 0));
     }
 
     @Test
@@ -62,7 +67,7 @@ class EvidenceReimporterIT {
             // events must still be on disk
         }
         EvidenceReimporter.Result r = new EvidenceReimporter(log, repo).reimport();
-        assertThat(r).isEqualTo(new EvidenceReimporter.Result(2, 2, 0));
+        assertThat(r).isEqualTo(result(2, 2, 0));
     }
 
     @Test
@@ -92,7 +97,7 @@ class EvidenceReimporterIT {
             }
         }
         EvidenceReimporter.Result r = new EvidenceReimporter(log, repo).reimport();
-        assertThat(r).isEqualTo(new EvidenceReimporter.Result(3, 3, 0));
+        assertThat(r).isEqualTo(result(3, 3, 0));
         assertThat(repo.countAll()).isEqualTo(3);
     }
 
@@ -103,7 +108,7 @@ class EvidenceReimporterIT {
         EvidenceReimporter reimporter = new EvidenceReimporter(log, repo);
         for (int round = 0; round < 4; round++) {
             log.write(List.of(event("s" + round)));
-            assertThat(reimporter.reimport()).isEqualTo(new EvidenceReimporter.Result(1, 1, 0));
+            assertThat(reimporter.reimport()).isEqualTo(result(1, 1, 0));
         }
         try (Stream<Path> s = Files.list(dir)) {
             assertThat(s.filter(p -> p.getFileName().toString().endsWith(".done")).count()).isEqualTo(4);

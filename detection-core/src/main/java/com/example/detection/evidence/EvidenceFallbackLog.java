@@ -1,6 +1,7 @@
 package com.example.detection.evidence;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -15,7 +16,10 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** JSON-lines append-only file used when evidence cannot reach the database. */
+/**
+ * JSON-lines append-only file used when evidence cannot reach the database. Besides evidence events it holds SYSTEM
+ * blocks whose DTC_BLOCK row could not be written ({@link FallbackBlock}, {@code "type":"BLOCK"}, R37).
+ */
 public class EvidenceFallbackLog {
 
     private static final Logger LOG = LoggerFactory.getLogger(EvidenceFallbackLog.class);
@@ -39,17 +43,30 @@ public class EvidenceFallbackLog {
         return file;
     }
 
+    /** Events and SYSTEM blocks read from one file. */
+    public record Entries(List<DetectionEvent> events, List<FallbackBlock> blocks) {
+    }
+
     /** Appends one line per event and flushes; throws {@link UncheckedIOException} if nothing could be persisted. */
     public synchronized void write(List<DetectionEvent> events) {
         if (events.isEmpty()) {
             return;
         }
+        append(events);
+    }
+
+    /** Appends one {@code "type":"BLOCK"} line (R37); throws {@link UncheckedIOException} if it could not be written. */
+    public synchronized void writeBlock(FallbackBlock block) {
+        append(List.of(block));
+    }
+
+    private void append(List<?> records) {
         // Files.writeString is interruptible and fails on an interrupted thread: park the flag while writing
         boolean interrupted = Thread.interrupted();
         try {
             StringBuilder sb = new StringBuilder();
-            for (DetectionEvent e : events) {
-                sb.append(om.writeValueAsString(e)).append('\n');
+            for (Object r : records) {
+                sb.append(om.writeValueAsString(r)).append('\n');
             }
             Path parent = file.toAbsolutePath().getParent();
             if (parent != null) {
@@ -86,12 +103,21 @@ public class EvidenceFallbackLog {
         }
     }
 
-    /** Unparseable lines (e.g. a torn last line after a crash) are logged and skipped; they remain in the file. */
+    /** Evidence events only (BLOCK lines are skipped). */
     List<DetectionEvent> read(Path path) {
+        return readEntries(path).events();
+    }
+
+    /**
+     * Events and BLOCK lines of {@code path}. Unparseable lines (e.g. a torn last line after a crash) are logged and
+     * skipped; they remain in the file.
+     */
+    public Entries readEntries(Path path) {
         if (!Files.exists(path)) {
-            return List.of();
+            return new Entries(List.of(), List.of());
         }
-        List<DetectionEvent> out = new ArrayList<>();
+        List<DetectionEvent> events = new ArrayList<>();
+        List<FallbackBlock> blocks = new ArrayList<>();
         try {
             int n = 0;
             for (String line : Files.readAllLines(path, StandardCharsets.UTF_8)) {
@@ -100,14 +126,19 @@ public class EvidenceFallbackLog {
                     continue;
                 }
                 try {
-                    out.add(om.readValue(line, DetectionEvent.class));
-                } catch (IOException ex) {
+                    JsonNode node = om.readTree(line);
+                    if (FallbackBlock.TYPE.equals(node.path("type").asText(null))) {
+                        blocks.add(om.treeToValue(node, FallbackBlock.class));
+                    } else {
+                        events.add(om.treeToValue(node, DetectionEvent.class));
+                    }
+                } catch (IOException | IllegalArgumentException ex) {
                     LOG.error("Unparseable evidence line {} in {}: {}", n, path, line);
                 }
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        return out;
+        return new Entries(events, blocks);
     }
 }

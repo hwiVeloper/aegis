@@ -61,6 +61,8 @@ class DetectionBlockAutoConfigurationTest {
             assertThat(ctx).hasSingleBean(BlockSyncJob.class);
             assertThat(ctx).hasSingleBean(BlockRedisWriter.class);
             assertThat(ctx).hasSingleBean(RedisJobLock.class);
+            // R37: SYSTEM rows are written off the request thread
+            assertThat(ctx.getBean(com.example.detection.block.SystemBlockWriter.class).isAsync()).isTrue();
         });
     }
 

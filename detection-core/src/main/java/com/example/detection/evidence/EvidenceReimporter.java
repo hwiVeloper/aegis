@@ -23,17 +23,33 @@ public class EvidenceReimporter {
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     private static final String IMPORTING = ".importing";
 
-    public record Result(int read, int inserted, int duplicates) {
+    /**
+     * @param serverId the server whose fallback file was imported (each server only sees its own file, R38)
+     * @param blocksRead SYSTEM block lines read (R37)
+     * @param blocksInserted DTC_BLOCK rows inserted from them (the rest already existed)
+     */
+    public record Result(String serverId, int read, int inserted, int duplicates, int blocksRead,
+            int blocksInserted) {
     }
 
     private final EvidenceFallbackLog log;
     private final EvidenceJdbcRepository repo;
+    private final String serverId;
 
     public EvidenceReimporter(EvidenceFallbackLog log, EvidenceJdbcRepository repo) {
-        this.log = log;
-        this.repo = repo;
+        this(log, repo, null);
     }
 
+    public EvidenceReimporter(EvidenceFallbackLog log, EvidenceJdbcRepository repo, String serverId) {
+        this.log = log;
+        this.repo = repo;
+        this.serverId = serverId;
+    }
+
+    /**
+     * Imports this server's fallback file. Runs on the library scheduler every {@code detection.evidence.reimport-ms}
+     * (R38) and on demand through the admin API; synchronized, so the two never overlap.
+     */
     public synchronized Result reimport() {
         Path file = log.file().toAbsolutePath();
         String base = file.getFileName().toString();
@@ -41,11 +57,25 @@ public class EvidenceReimporter {
 
         int read = 0;
         int inserted = 0;
+        int blocksRead = 0;
+        int blocksInserted = 0;
         for (Path snap : snapshots(file)) {
-            List<DetectionEvent> events = log.read(snap);
+            EvidenceFallbackLog.Entries entries = log.readEntries(snap);
+            List<DetectionEvent> events = entries.events();
             int n = repo.insertIgnoringDuplicates(events);
             read += events.size();
             inserted += n;
+            for (FallbackBlock b : entries.blocks()) {
+                try {
+                    if (repo.insertSystemBlockIfAbsent(b)) {
+                        blocksInserted++;
+                    }
+                } catch (IllegalArgumentException incomplete) {
+                    // a line that can never be inserted must not hold the whole snapshot back (DB errors still do)
+                    LOG.error("Skipping incomplete BLOCK line in {}: {}", snap, b);
+                }
+            }
+            blocksRead += entries.blocks().size();
             String name = snap.getFileName().toString();
             Path done = unique(snap.resolveSibling(name.substring(0, name.length() - IMPORTING.length())), ".done");
             try {
@@ -54,8 +84,8 @@ public class EvidenceReimporter {
                 throw new UncheckedIOException(e);
             }
         }
-        Result r = new Result(read, inserted, read - inserted);
-        if (read > 0) {
+        Result r = new Result(serverId, read, inserted, read - inserted, blocksRead, blocksInserted);
+        if (read > 0 || blocksRead > 0) {
             LOG.info("Evidence reimport finished: {}", r);
         }
         return r;

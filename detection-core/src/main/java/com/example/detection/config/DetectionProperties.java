@@ -278,7 +278,15 @@ public class DetectionProperties implements InitializingBean {
         private String fallbackFile = "";
         private int queryTimeoutSeconds = 10;
         private int retentionDays = 365;
+        /** Every server reimports its own fallback file this often (R38); 0 or less disables the schedule. */
+        private long reimportMs = 300_000;
+        /** Capacity of the queue that writes SYSTEM block rows off the request thread (R37). */
+        private int blockQueueCapacity = 1000;
 
+        public long getReimportMs() { return reimportMs; }
+        public void setReimportMs(long v) { this.reimportMs = v; }
+        public int getBlockQueueCapacity() { return blockQueueCapacity; }
+        public void setBlockQueueCapacity(int v) { this.blockQueueCapacity = v; }
         public int getQueueCapacity() { return queueCapacity; }
         public void setQueueCapacity(int v) { this.queueCapacity = v; }
         public int getBatchSize() { return batchSize; }

@@ -4,8 +4,11 @@ import com.example.detection.block.BlockRedisWriter;
 import com.example.detection.block.BlockRepository;
 import com.example.detection.block.BlockService;
 import com.example.detection.block.BlockSyncJob;
+import com.example.detection.block.SystemBlockWriter;
 import com.example.detection.engine.BlockRecorder;
 import com.example.detection.engine.DetectionRedisNodes;
+import com.example.detection.evidence.EvidenceFallbackLog;
+import com.example.detection.evidence.FallbackBlock;
 import com.example.detection.ops.DetectionAlertNotifier;
 import com.example.detection.ops.DetectionScheduler;
 import com.example.detection.ops.RedisJobLock;
@@ -27,7 +30,7 @@ import org.springframework.context.annotation.Bean;
  * {@link BlockRecorder} whenever it can be.
  */
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
-        DetectionAutoConfiguration.class}, before = DetectionFallbackAutoConfiguration.class)
+        DetectionAutoConfiguration.class, DetectionEvidenceAutoConfiguration.class}, before = DetectionFallbackAutoConfiguration.class)
 @EnableConfigurationProperties(DetectionProperties.class)
 @ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
 @ConditionalOnBean({DataSource.class, DetectionRedisNodes.class})
@@ -52,12 +55,37 @@ public class DetectionBlockAutoConfiguration {
                 DetectionAutoConfiguration.serverId(props), blockTimeoutMs(props));
     }
 
+    /**
+     * R37: SYSTEM block rows are written off the request thread; overflow, failures and shutdown leftovers go to the
+     * evidence fallback file as BLOCK lines (reimported by every server's reimport job, R38).
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    SystemBlockWriter detectionSystemBlockWriter(DetectionProperties props,
+            ObjectProvider<EvidenceFallbackLog> fallbackLog, DetectionAlertNotifier alert) {
+        EvidenceFallbackLog log = fallbackLog.getIfAvailable();
+        return new SystemBlockWriter(props.getEvidence().getBlockQueueCapacity(),
+                SystemBlockWriter.DEFAULT_SHUTDOWN_WAIT_MS, block -> {
+                    if (log == null) {
+                        throw new IllegalStateException("no evidence fallback file configured");
+                    }
+                    log.writeBlock(FallbackBlock.of(block.dimension(), block.subjectHash(), block.blockType(),
+                            block.causeRule(), block.startedAt(), block.expiresAt()));
+                    try {
+                        alert.evidenceFallback(1, "SYSTEM_BLOCK");
+                    } catch (RuntimeException ignored) {
+                        // the alert is best-effort; the line is already on disk
+                    }
+                });
+    }
+
     @Bean
     @ConditionalOnMissingBean(BlockRecorder.class)
     BlockService detectionBlockService(BlockRepository repository, BlockRedisWriter writer,
-            DetectionAlertNotifier alert, ObjectProvider<Clock> clock, DetectionProperties props) {
+            DetectionAlertNotifier alert, ObjectProvider<Clock> clock, DetectionProperties props,
+            SystemBlockWriter systemBlocks) {
         return new BlockService(repository, writer, alert, clock.getIfAvailable(Clock::systemUTC),
-                props.getEscalation().getLongBlockSeconds());
+                props.getEscalation().getLongBlockSeconds(), systemBlocks);
     }
 
     @Bean
