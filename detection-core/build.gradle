@@ -24,4 +24,5 @@ dependencies {
 
     testFixturesApi 'org.springframework.boot:spring-boot-starter-data-redis'
     testFixturesApi 'org.springframework.boot:spring-boot-starter-jdbc'
+    testFixturesApi 'com.github.codemonstur:embedded-redis:1.4.4'
 }
