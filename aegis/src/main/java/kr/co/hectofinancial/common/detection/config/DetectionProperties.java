@@ -488,7 +488,7 @@ public class DetectionProperties implements InitializingBean {
         private String basePath = "/internal/detection";
         /** 관리 API 호출용 키(X-Admin-Api-Key 헤더). 비어 있으면 관리 API 요청을 모두 401(ADMIN_KEY_NOT_CONFIGURED)로 거절한다. */
         private String apiKey;
-        /** 관리 API 호출을 허용할 IP 또는 CIDR 목록. */
+        /** 관리 API 호출을 허용할 IP 또는 CIDR 목록. 비어 있으면(기본값) 모든 주소를 허용하고 API 키만으로 보호된다. 잘못된 항목이 하나라도 있으면 오류 로그 후 모든 클라이언트를 거절한다. */
         private List<String> allowedIps = new ArrayList<>();
 
         public boolean isEnabled() { return enabled; }

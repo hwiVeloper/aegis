@@ -96,14 +96,16 @@ tasks.register('verifyPublication') {
     def pomFile = layout.buildDirectory.file('publications/mavenJava/pom-default.xml')
     def ver = project.version.toString()
     def grp = project.group.toString()
-    def localDir = new File(System.getProperty('user.home'), '.m2/repository/' + grp.replace('.', '/') + '/aegis/' + ver)
+    // the same location publishToMavenLocal writes to (honours maven.repo.local and settings.xml)
+    def localRepo = repositories.mavenLocal().url
+    def localDir = new File(new File(localRepo), grp.replace('.', '/') + '/aegis/' + ver)
     doLast {
         def errors = []
         def pom = new XmlSlurper().parse(pomFile.get().asFile)
         if (pom.dependencyManagement.size() > 0) errors << 'POM has a <dependencyManagement> section'
         if (pom.groupId.text() != 'kr.co.hectofinancial.common') errors << "groupId is '${pom.groupId.text()}'"
         if (pom.artifactId.text() != 'aegis') errors << "artifactId is '${pom.artifactId.text()}'"
-        if (pom.version.text() != '1.0.0-SNAPSHOT') errors << "version is '${pom.version.text()}'"
+        if (pom.version.text() != ver) errors << "version is '${pom.version.text()}'"
         def deps = pom.dependencies.dependency
         if (deps.size() == 0) errors << 'POM has no dependencies'
         deps.each { d ->

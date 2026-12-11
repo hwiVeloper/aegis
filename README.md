@@ -105,10 +105,10 @@ DEVICE 차원은 `THROTTLE` 까지만 올라갑니다(IP 는 `TEMP_BLOCK`, USER 
 ## 3. 빌드 / JEUS 배포 (WAR)
 
 ```powershell
-.\gradlew.bat :demo-app:war      # JEUS 용 일반 WAR: demo-app\build\libs\demo-app-0.0.1-SNAPSHOT-plain.war
+.\gradlew.bat :demo-app:war      # JEUS 용 일반 WAR: demo-app\build\libs\demo-app-1.0.0-SNAPSHOT-plain.war
 ```
 
-`bootWar`(`demo-app-0.0.1-SNAPSHOT.war`)는 단독 실행형이며 JEUS 에는 `-plain.war` 를 배포합니다.
+`bootWar`(`demo-app-1.0.0-SNAPSHOT.war`)는 단독 실행형이며 JEUS 에는 `-plain.war` 를 배포합니다.
 
 - 톰캣 등 내장 서버는 `providedRuntime` 이라 WAR 에 들어가지 않습니다. 임베디드 Redis 와 H2 는 `developmentOnly` 라 WAR 에 포함되지 않습니다(`unzip -l` 로 `embedded-redis`, `h2` 가 없는지 확인). `LocalInfraConfig` 는 `@Profile("local")` 이라 운영에서는 로드되지 않습니다.
 - `ServletInitializer` 가 WAR 부트스트랩 진입점입니다. 이미 JEUS 가 제공하는 서블릿 API/JDBC 드라이버가 있으면 중복 포함을 점검하세요(데모는 `ojdbc11` 을 직접 `runtimeOnly` 로 넣어 WAR 의 `WEB-INF/lib` 에 들어갑니다).
