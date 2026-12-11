@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>탐지 모듈 클래스 관계와 동작</title>
+<meta name="claude:search" content="A technical explainer of the Java classes in a Spring Boot detection module and how one request flows through them. It has a layered class-relationship diagram, a step-by-step sequence of a single request across filter, engine, Redis and Oracle, and tables describing each class's role and the background jobs.">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 개발자용 설명서 — 정확하고 담백하게
+   IDEA: 코드 리뷰용 설계 노트 — 그림 2장 + 역할 표
+   PICTURE: 계층별 클래스 관계도, 요청 한 건의 순서도
+   COLOUR and TYPE: 흰 바탕, 잉크 #101418, 요청 경로 핵심만 노란 #ffd84a; Manrope
+   LAYOUT: 결론 → 관계도 → 순서도 → 역할 표 → 백그라운드 작업 */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#e9edf2);--mut:light-dark(#5b6672,#9aa6b2);--line:light-dark(#d5dbe1,#2e3741);--card:light-dark(#f4f6f8,#18202a);--hi:#ffd84a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,"Malgun Gothic","Apple SD Gothic Neo",sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,52px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.12;margin:0 0 14px;font-weight:800;text-wrap:balance}
+h2{font-size:22px;margin:0 0 12px;font-weight:800}
+.lead{max-width:72ch;color:var(--mut);margin:0}
+.dia{width:100%;height:auto;display:block;color:var(--ink)}
+.dia text{font-family:Manrope,"Malgun Gothic",sans-serif;font-size:13px;fill:currentColor}
+.dia .s{font-size:11.5px;fill:var(--mut)}.dia .t{font-weight:700}
+.dia .box{fill:var(--card);stroke:currentColor;stroke-width:1.2}
+.dia .hi{fill:var(--hi);stroke:#101418;stroke-width:1.2}.dia .hk{fill:#101418}
+.dia .lay{fill:none;stroke:var(--line);stroke-width:1.4;stroke-dasharray:5 5}
+.dia .ln{stroke:currentColor;stroke-width:1.3;fill:none}
+.dia .dn{stroke:var(--mut);stroke-width:1.2;fill:none;stroke-dasharray:4 4}
+.dia .lf{stroke:#b8860b;stroke-width:2.2;fill:none}
+figure{margin:0}figcaption{color:var(--mut);font-size:14px;margin-top:10px;max-width:84ch}
+ol.seq{padding-left:1.4em;max-width:84ch}ol.seq li{margin-bottom:10px}
+code{font-size:14px;background:var(--card);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:700;border-bottom:2px solid var(--ink)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:40px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;font-weight:700}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<section class="band">
+<h1>요청은 필터와 인터셉터가 받고, DetectionEngine이 판정하며, 결과는 이벤트와 차단 기록으로 갈라져 비동기로 Oracle에 저장됩니다</h1>
+<p class="lead">aegis 라이브러리(<code>kr.co.hectofinancial.common.detection</code>)의 실제 구현을 기준으로 정리했습니다. 서비스가 바꾸는 지점은 설정(<code>aegis.*</code>)과 두 인터페이스(<code>EncryptedCiResolver</code>, <code>DetectionAlertNotifier</code>)뿐입니다. 웹 계층은 판정을 엔진에 맡기고 응답만 씁니다. 엔진은 Redis와 Oracle을 직접 알지 못합니다. Redis 접근은 <code>DualNodeEvaluator</code>를 통하고, 저장은 <code>DetectionEventSink</code>와 <code>BlockRecorder</code> 인터페이스를 통합니다. 그래서 각 계층을 따로 테스트할 수 있고, 저장소에 장애가 나도 요청 처리에 영향이 없습니다.</p>
+</section>
+
+<section class="band">
+<h2>클래스 관계도</h2>
+<figure>
+<svg class="dia" viewBox="0 0 1120 640" role="img" aria-label="웹 계층의 필터와 인터셉터가 DetectionEngine을 호출하고, 엔진은 CheckPlanner와 DualNodeEvaluator, DecisionPolicy를 쓰며, 이벤트는 AsyncEvidenceWriter로, 차단은 BlockService로 간다">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>
+<!-- layers -->
+<rect class="lay" x="10" y="14" width="1100" height="104" rx="8"/><text class="s" x="22" y="32">web · identity</text>
+<rect class="lay" x="10" y="132" width="1100" height="230" rx="8"/><text class="s" x="22" y="150">engine · rule</text>
+<rect class="lay" x="10" y="376" width="1100" height="250" rx="8"/><text class="s" x="22" y="394">evidence · block · admin · ops (저장·운영)</text>
+<!-- web row -->
+<rect class="hi" x="40" y="44" width="190" height="56" rx="6"/><text class="t hk" x="135" y="67" text-anchor="middle">PreAuthDetectionFilter</text><text class="hk" x="135" y="86" text-anchor="middle" style="font-size:11.5px">인증 전 · IP/DEVICE</text>
+<rect class="hi" x="260" y="44" width="210" height="56" rx="6"/><text class="t hk" x="365" y="67" text-anchor="middle">PostAuthDetectionInterceptor</text><text class="hk" x="365" y="86" text-anchor="middle" style="font-size:11.5px">인증 후 · USER</text>
+<rect class="box" x="500" y="44" width="200" height="56" rx="6"/><text class="t" x="600" y="67" text-anchor="middle">DefaultClientIdentityResolver</text><text class="s" x="600" y="86" text-anchor="middle">EncryptedCiResolver · 헤더</text>
+<rect class="box" x="730" y="44" width="170" height="56" rx="6"/><text class="t" x="815" y="67" text-anchor="middle">DetectionResponseWriter</text><text class="s" x="815" y="86" text-anchor="middle">429 / 403 JSON</text>
+<rect class="box" x="930" y="44" width="160" height="56" rx="6"/><text class="t" x="1010" y="67" text-anchor="middle">AdminAccessFilter</text><text class="s" x="1010" y="86" text-anchor="middle">→ DetectionAdminController</text>
+<path class="ln" d="M230 60C330 30 420 30 498 58" marker-end="url(#a)"/><text class="s" x="330" y="36">resolvePreAuth()</text>
+<path class="ln" d="M470 72H498" marker-end="url(#a)"/>
+<path class="dn" d="M230 90C400 120 640 120 728 90" marker-end="url(#a)"/><text class="s" x="560" y="124">write()</text>
+<!-- engine row -->
+<rect class="hi" x="210" y="168" width="250" height="64" rx="6"/><text class="t hk" x="335" y="194" text-anchor="middle">DetectionEngine</text><text class="hk" x="335" y="214" text-anchor="middle" style="font-size:11.5px">evaluatePreAuth / evaluatePostAuth</text>
+<path class="lf" d="M135 100V140H270V166" marker-end="url(#a)"/><path class="lf" d="M365 100V166" marker-end="url(#a)"/>
+<rect class="box" x="40" y="260" width="150" height="56" rx="6"/><text class="t" x="115" y="283" text-anchor="middle">CheckPlanner</text><text class="s" x="115" y="302" text-anchor="middle">룰 → SubjectCheck</text>
+<rect class="box" x="40" y="168" width="150" height="64" rx="6"/><text class="t" x="115" y="192" text-anchor="middle">RuleProvider</text><text class="s" x="115" y="210" text-anchor="middle">JdbcRuleProvider</text><text class="s" x="115" y="224" text-anchor="middle">(30초 refresh)</text>
+<rect class="box" x="210" y="260" width="150" height="56" rx="6"/><text class="t" x="285" y="283" text-anchor="middle">ClientAnomalyRule</text><text class="s" x="285" y="302" text-anchor="middle">R07 필수 헤더·UA</text>
+<rect class="box" x="380" y="260" width="150" height="56" rx="6"/><text class="t" x="455" y="283" text-anchor="middle">DecisionPolicy</text><text class="s" x="455" y="302" text-anchor="middle">결과 → Decision</text>
+<path class="ln" d="M208 200H192" marker-end="url(#a)"/><text class="s" x="194" y="160">all()</text>
+<path class="ln" d="M250 232L150 258" marker-end="url(#a)"/>
+<path class="ln" d="M285 232V258" marker-end="url(#a)"/>
+<path class="ln" d="M400 232L440 258" marker-end="url(#a)"/>
+<rect class="hi" x="580" y="168" width="200" height="64" rx="6"/><text class="t hk" x="680" y="194" text-anchor="middle">DualNodeEvaluator</text><text class="hk" x="680" y="214" text-anchor="middle" style="font-size:11.5px">병렬 실행 · 50ms 타임아웃</text>
+<path class="lf" d="M460 200H578" marker-end="url(#a)"/><text class="s" x="470" y="192">evaluate()</text>
+<rect class="box" x="580" y="260" width="200" height="56" rx="6"/><text class="t" x="680" y="283" text-anchor="middle">VerdictMerger</text><text class="s" x="680" y="302" text-anchor="middle">노드 결과 중 엄격한 쪽</text>
+<path class="ln" d="M680 232V258" marker-end="url(#a)"/>
+<rect class="hi" x="830" y="168" width="230" height="64" rx="6"/><text class="t hk" x="945" y="194" text-anchor="middle">DetectionScriptRunner</text><text class="hk" x="945" y="214" text-anchor="middle" style="font-size:11.5px">evaluate.lua · EVALSHA (Lettuce async)</text>
+<path class="lf" d="M780 200H828" marker-end="url(#a)"/><text class="s" x="784" y="192">run()×2</text>
+<rect class="box" x="830" y="260" width="230" height="56" rx="6"/><text class="t" x="945" y="283" text-anchor="middle">NamedBeanRedisNodes</text><text class="s" x="945" y="302" text-anchor="middle">서비스의 쓰기 연결 빈 · VIP 미사용</text>
+<path class="ln" d="M945 232V258" marker-end="url(#a)"/>
+<!-- storage row -->
+<rect class="box" x="40" y="420" width="220" height="64" rx="6"/><text class="t" x="150" y="444" text-anchor="middle">AsyncEvidenceWriter</text><text class="s" x="150" y="462" text-anchor="middle">implements DetectionEventSink</text><text class="s" x="150" y="476" text-anchor="middle">큐 → 배치 INSERT</text>
+<rect class="box" x="40" y="516" width="105" height="56" rx="6"/><text class="t" x="92" y="540" text-anchor="middle" style="font-size:12px">EvidenceJdbc</text><text class="t" x="92" y="556" text-anchor="middle" style="font-size:12px">Repository</text>
+<rect class="box" x="155" y="516" width="105" height="56" rx="6"/><text class="t" x="207" y="540" text-anchor="middle" style="font-size:12px">EvidenceFall</text><text class="t" x="207" y="556" text-anchor="middle" style="font-size:12px">backLog</text>
+<path class="ln" d="M110 484V514" marker-end="url(#a)"/><path class="dn" d="M190 484V514" marker-end="url(#a)"/>
+<rect class="box" x="300" y="420" width="220" height="64" rx="6"/><text class="t" x="410" y="444" text-anchor="middle">BlockService</text><text class="s" x="410" y="462" text-anchor="middle">implements BlockRecorder</text><text class="s" x="410" y="476" text-anchor="middle">수동 차단 · 해제</text>
+<rect class="box" x="300" y="516" width="105" height="56" rx="6"/><text class="t" x="352" y="540" text-anchor="middle" style="font-size:12px">SystemBlock</text><text class="t" x="352" y="556" text-anchor="middle" style="font-size:12px">Writer</text>
+<rect class="box" x="415" y="516" width="105" height="56" rx="6"/><text class="t" x="467" y="540" text-anchor="middle" style="font-size:12px">BlockRepository</text><text class="s" x="467" y="558" text-anchor="middle">BlockRedisWriter</text>
+<path class="ln" d="M360 484V514" marker-end="url(#a)"/><path class="ln" d="M460 484V514" marker-end="url(#a)"/>
+<path class="ln" d="M280 232C240 360 170 380 150 418" marker-end="url(#a)"/><text class="s" x="150" y="372">publish(event)</text>
+<path class="ln" d="M360 232C380 360 410 380 410 418" marker-end="url(#a)"/><text class="s" x="392" y="372">recordSystemBlock()</text>
+<rect class="box" x="560" y="420" width="220" height="64" rx="6"/><text class="t" x="670" y="444" text-anchor="middle">DetectionAdminController</text><text class="s" x="670" y="462" text-anchor="middle">→ BlockService · RuleAdminService</text><text class="s" x="670" y="476" text-anchor="middle">→ AdminAuditRepository</text>
+<path class="dn" d="M1010 100C1010 330 780 340 740 418" marker-end="url(#a)"/>
+<path class="ln" d="M558 452H522" marker-end="url(#a)"/>
+<rect class="box" x="820" y="420" width="250" height="64" rx="6"/><text class="t" x="945" y="444" text-anchor="middle">DetectionScheduler</text><text class="s" x="945" y="462" text-anchor="middle">BlockSyncJob · rule refresh</text><text class="s" x="945" y="476" text-anchor="middle">EvidencePurgeJob(RedisJobLock)</text>
+<rect class="box" x="560" y="516" width="510" height="56" rx="6"/><text class="t" x="815" y="540" text-anchor="middle">공통: DetectionMetrics · CompositeAlertNotifier</text><text class="s" x="815" y="558" text-anchor="middle">알림은 로그 + 서비스 구현(aegis-alert 스레드), 비활성이면 판정 없이 통과</text>
+</svg>
+<figcaption>노란 박스와 굵은 선이 요청 처리 중 동기로 실행되는 경로입니다. 그 아래 저장 계층은 큐와 별도 스레드를 거쳐 비동기로 실행됩니다. 엔진이 아는 것은 <code>DetectionEventSink</code>와 <code>BlockRecorder</code> 인터페이스뿐입니다. 점선은 응답 작성과 장애 시 폴백, 운영 경로입니다. Redis 쓰기 노드는 서비스가 <code>aegis.redis.write-connection-factories</code>에 적은 연결 빈이고, 키에는 서비스별 접두어(<code>det:{spring.application.name}:</code>)가 붙습니다.</figcaption>
+</figure>
+</section>
+
+<section class="band">
+<h2>요청 한 건이 지나가는 순서</h2>
+<ol class="seq">
+<li><b><code>PreAuthDetectionFilter</code></b>
+  <ul>
+  <li>aegis가 비활성(탐지 테이블 없음)이면 아무것도 하지 않고 통과시킵니다.</li>
+  <li>헬스체크 같은 제외 경로나 제외 IP면 <code>aegis.skip</code> 속성을 표시하고 바로 통과시킵니다.</li>
+  <li>그 밖의 요청은 <code>resolvePreAuth()</code>로 클라이언트 IP, 디바이스 해시, 서비스가 지정한 헤더(<code>required-headers</code>, <code>evidence-headers</code>)를 뽑습니다. 인증 전에 읽은 CI는 검증되지 않은 값이라 이 단계에서는 CI를 읽지 않습니다.</li>
+  </ul></li>
+<li><b><code>DetectionEngine.evaluatePreAuth</code></b>
+  <ul>
+  <li><code>CheckPlanner</code>가 <code>RuleProvider</code>의 현재 룰로 판정할 대상을 만듭니다. IP 대상(R03, 상한 TEMP_BLOCK)과 DEVICE 대상(R01·R02·R05·R06, 상한 THROTTLE)입니다.</li>
+  <li><code>ClientAnomalyRule</code>이 R07을 봅니다. 필수 헤더가 빠지면 사유는 <code>MISSING_HEADER:&lt;헤더 이름&gt;</code>입니다. 디바이스 ID가 있으면 DEVICE 대상에 R07 위반을 넣고, 없으면 사유를 요청 속성에 미뤄 둡니다.</li>
+  </ul></li>
+<li><b><code>DualNodeEvaluator</code></b>
+  <ul>
+  <li><code>DetectionScriptRunner.run()</code>을 쓰기 노드(<code>NamedBeanRedisNodes</code>)에 동시에 걸고, 노드마다 50ms 타임아웃을 둡니다. VIP 연결은 쓰지 않습니다.</li>
+  <li>각 노드는 <code>evaluate.lua</code> 한 번으로 차단 키 확인, 카운트 증가, 임계치 비교, 단계 상승, 차단 키 설정까지 원자적으로 끝냅니다.</li>
+  <li><code>VerdictMerger</code>가 성공한 노드들의 결과를 합치며 더 엄격한 값을 고릅니다. 모든 노드가 실패하면 <code>MergedResult.failed()</code>가 되고 요청은 통과합니다.</li>
+  </ul></li>
+<li><b><code>DecisionPolicy</code></b>
+  <ul>
+  <li>대상별 결과를 <code>Decision</code>(ALLOW, WARN, 429, 403)으로 바꾸고, <code>strictest()</code>로 가장 엄격한 하나를 고릅니다.</li>
+  <li>처음 임계치를 넘은 위반만 <code>DetectionEvent</code>로 만들어 <code>sink.publish()</code>하고, 같은 이벤트로 <code>detected</code> 알림을 보냅니다.</li>
+  <li>이번 요청으로 TEMP/LONG 차단이 새로 생겼다면 <code>blockRecorder.recordSystemBlock()</code>을 호출하고 <code>blockStarted</code> 알림을 보냅니다.</li>
+  </ul></li>
+<li><b>필터로 돌아와서</b>
+  <ul>
+  <li>거절이면 <code>DetectionResponseWriter</code>가 바로 429/403 JSON을 씁니다.</li>
+  <li>단, DEVICE 대상만 걸린 속도 제한은 <code>asDeferrable()</code>로 표시해 인터셉터까지 미룹니다. 디바이스 ID는 위조할 수 있는 값이라, 고객 판정과 합쳐서 최종 결정합니다.</li>
+  </ul></li>
+<li><b>서비스 인증 로직</b>: 토큰을 검증한 뒤 암호화 CI를 요청 속성 <code>aegis.encryptedCi</code>에 넣거나, 서비스가 만든 <code>EncryptedCiResolver</code> 빈이 인증 정보에서 꺼내 줍니다. 여기서 401로 끊긴 요청도 1단계의 IP 카운트에는 이미 반영되어 있습니다.</li>
+<li><b><code>PostAuthDetectionInterceptor</code></b>
+  <ul>
+  <li><code>resolve()</code>가 <code>EncryptedCiResolver</code>로 CI를 받아 HMAC 해시로 바꿉니다. 원문 CI는 저장하거나 로그에 남기지 않습니다.</li>
+  <li>CI 해시로 USER 대상(R01·R02·R04·R05·R06과 미뤄 둔 R07, 상한 LONG_BLOCK)을 같은 방식으로 판정합니다.</li>
+  <li>필터에서 미뤄 둔 결정과 비교해 더 엄격한 쪽을 최종 응답으로 씁니다.</li>
+  <li>고객도 디바이스도 없이 R07만 걸린 요청은 IP 단계를 올리지 않고 그 요청만 403으로 거절합니다.</li>
+  </ul></li>
+<li><b>비동기 저장</b>
+  <ul>
+  <li><code>AsyncEvidenceWriter</code>의 큐가 1초 또는 500건 단위로 <code>EvidenceJdbcRepository.insertBatch()</code>를 호출합니다. 실패하면 <code>EvidenceFallbackLog</code> 파일에 남깁니다.</li>
+  <li>서비스가 지정한 헤더 값은 JSON으로 <code>CLIENT_HEADERS</code> 컬럼(최대 1000바이트)에 들어갑니다. 인증·쿠키 헤더는 지정할 수 없습니다(기동 실패).</li>
+  <li>테이블 이름은 <code>DetectionTables</code>가 정합니다(<code>&lt;스키마&gt;.&lt;접두어&gt;EVENT</code>, 기본 접두어 <code>DTC_</code>).</li>
+  <li>시스템 차단 기록은 <code>SystemBlockWriter</code>가 요청 스레드 밖에서 <code>DTC_BLOCK</code>에 넣습니다.</li>
+  </ul></li>
+</ol>
+</section>
+
+<section class="band grid2">
+<div>
+<h2>패키지별 역할</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>패키지</th><th>핵심 클래스</th><th>하는 일</th></tr></thead>
+<tbody>
+<tr><td>web</td><td>PreAuthDetectionFilter, PostAuthDetectionInterceptor</td><td>2단계 훅. 예외는 잡아서 통과(fail-open)</td></tr>
+<tr><td>identity</td><td>DefaultClientIdentityResolver, EncryptedCiResolver, ClientHeaders, SubjectHasher, ClientIpResolver</td><td>CI·디바이스 HMAC 해시, 서비스별 헤더 처리, 신뢰 프록시 기준 IP 추출</td></tr>
+<tr><td>rule</td><td>JdbcRuleProvider, RuleAdminService, ClientAnomalyRule</td><td>DTC_RULE 시드·갱신·변경 이력, R07 판정</td></tr>
+<tr><td>engine</td><td>DetectionEngine, CheckPlanner, DualNodeEvaluator, DetectionScriptRunner, NamedBeanRedisNodes, DetectionKeyPrefix, DecisionPolicy</td><td>판정 요청 구성, 쓰기 노드 병렬 Lua, 결과 병합, 조치 결정</td></tr>
+<tr><td>evidence</td><td>AsyncEvidenceWriter, EvidenceJdbcRepository, DetectionTables, DetectionDatabase, EvidenceFallbackLog, EvidenceReimporter</td><td>증적 저장, 테이블 이름·DataSource 선택, 파일 폴백, 재적재</td></tr>
+<tr><td>block</td><td>BlockService, SystemBlockWriter, BlockRedisWriter, BlockSyncJob</td><td>차단 이력, 수동 차단·해제, Oracle→Redis 복원</td></tr>
+<tr><td>admin</td><td>DetectionAdminController, AdminAccessFilter, AdminAuditRepository</td><td>운영 API, IP·API 키·운영자 확인, 감사 기록</td></tr>
+<tr><td>ops</td><td>DetectionActivation, DetectionSchemaCheck, CompositeAlertNotifier, AsyncAlertDispatcher, LoggingAlertNotifier, DetectionScheduler, DetectionMetrics, RedisJobLock, EvidencePurgeJob</td><td>활성 여부, 기동 시 테이블 확인, 알림, 주기 작업, 메트릭, 서버 간 중복 실행 방지</td></tr>
+<tr><td>config</td><td>DetectionAutoConfiguration 외 8개</td><td>조건부 빈 등록. 쓰기 연결 빈이나 DataSource가 없으면 해당 기능만 빠지고 WARN</td></tr>
+</tbody></table></div>
+</div>
+<div>
+<h2>요청과 별개로 도는 작업</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>작업</th><th>주기</th><th>동작</th></tr></thead>
+<tbody>
+<tr><td>룰 갱신 (JdbcRuleProvider)</td><td>30초</td><td>DTC_RULE을 다시 읽어 두 서버가 같은 룰을 쓰게 함. 실패하면 직전 값 유지</td></tr>
+<tr><td>차단 동기화 (BlockSyncJob)</td><td>60초</td><td>유효한 장기·수동 차단을 양쪽 Redis에 다시 씀. 차단 중 요청 수(hit)는 쓰기 노드 중 큰 값을 DTC_BLOCK에 반영</td></tr>
+<tr><td>증적 기록 (AsyncEvidenceWriter)</td><td>1초 / 500건</td><td>큐를 비우며 배치 INSERT. 종료 시 큐를 끝까지 비움</td></tr>
+<tr><td>보관 기간 삭제 (EvidencePurgeJob)</td><td>매일 03:30</td><td>RedisJobLock으로 한 서버만 실행. 365일 지난 DTC_EVENT 삭제 후 감사 기록</td></tr>
+<tr><td>테이블 재확인 (DetectionSchemaCheck)</td><td>60초</td><td>기동 때 DB에 못 붙었을 때만. 결과가 나오면 멈춤</td></tr>
+</tbody></table></div>
+<p class="lead" style="margin-top:12px;font-size:14px">aegis가 비활성이면 위 작업은 모두 돌지 않습니다. 데모 앱(<code>demo-app</code>)은 실서비스와 같은 모양으로 씁니다. <code>RedisNodesConfig</code>가 연결 빈 3개(<code>redisConnectionFactory</code> VIP, <code>redisConnectionFactory1</code>·<code>2</code> 쓰기)를 만들고, aegis는 yml에 적은 <code>1</code>·<code>2</code>만 씁니다. <code>FakeAuthFilter</code>는 인증을 흉내 내 요청 속성에 암호화 CI를 넣고, <code>LocalInfraConfig</code>는 내장 Redis 2대와 H2에 <code>TB_DTC_</code> 접두어로 테이블을 만듭니다. 실서버에서는 공통 모듈의 Redis 연결 빈(이름만 yml에 적음)과 서비스 인증 로직이 그 자리에 들어갑니다.</p>
+</div>
+</section>
+</body>
+</html>
