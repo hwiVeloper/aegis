@@ -89,8 +89,9 @@ class DetectionWebTest {
                 props.getIdentity());
         RequestPathMatcher matcher = new RequestPathMatcher();
         DetectionResponseWriter writer = new DetectionResponseWriter();
-        filter = new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer);
-        interceptor = new PostAuthDetectionInterceptor(engine, resolver, writer);
+        filter = new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer, null, true,
+                new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
+        interceptor = new PostAuthDetectionInterceptor(engine, resolver, writer, new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
         when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(Decision.allow());
         when(engine.evaluatePostAuth(any(), any(), any())).thenReturn(Decision.allow());
     }
@@ -158,8 +159,8 @@ class DetectionWebTest {
         var failing = mock(kr.co.hectofinancial.common.detection.identity.ClientIdentityResolver.class);
         when(failing.resolve(any())).thenThrow(new RuntimeException("boom"));
         var f = new PreAuthDetectionFilter(engine, failing, new RequestPathMatcher(), props.getExclusions(),
-                new DetectionResponseWriter());
-        var i = new PostAuthDetectionInterceptor(engine, failing, new DetectionResponseWriter());
+                new DetectionResponseWriter(), null, true, new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
+        var i = new PostAuthDetectionInterceptor(engine, failing, new DetectionResponseWriter(), new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
         MockMvcBuilders.standaloneSetup(new Ctl()).addInterceptors(i).addFilters(f).build()
                 .perform(get("/api/ping")).andExpect(status().isOk());
         verifyNoInteractions(engine);
@@ -380,7 +381,7 @@ class DetectionWebTest {
 
     private MockMvc mvcNoDefer(jakarta.servlet.Filter... extra) {
         PreAuthDetectionFilter noDefer = new PreAuthDetectionFilter(engine, resolver, new RequestPathMatcher(),
-                props.getExclusions(), new DetectionResponseWriter(), null, false);
+                props.getExclusions(), new DetectionResponseWriter(), null, false, new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
         var b = MockMvcBuilders.standaloneSetup(new Ctl()).addInterceptors(interceptor);
         jakarta.servlet.Filter[] all = new jakarta.servlet.Filter[extra.length + 1];
         all[0] = noDefer;

@@ -11,6 +11,7 @@ import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
@@ -30,6 +31,7 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
  * factory. A host-defined {@link DetectionRedisNodes} bean takes precedence. Without either, no nodes exist and the
  * detection engine is not created (fail-open).
  */
+@AutoConfigureOrder(DetectionAutoConfiguration.ORDER)
 @AutoConfiguration(after = RedisAutoConfiguration.class, before = {DetectionAutoConfiguration.class,
         DetectionBlockAutoConfiguration.class, DetectionPurgeAutoConfiguration.class})
 @EnableConfigurationProperties(DetectionProperties.class)

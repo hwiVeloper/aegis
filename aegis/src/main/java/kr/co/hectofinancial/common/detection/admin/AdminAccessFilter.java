@@ -17,8 +17,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.UrlPathHelper;
 
 /**
- * Gate of the admin API (only the base-path subtree is handled): API key (constant-time), then client address
- * allow-list, then operator id. Fails closed: with no key configured every request is refused. Refusals are audited
+ * Gate of the admin API (only the base-path subtree is handled): client address allow-list (403), then API key
+ * (constant-time, 401), then operator id. Fails closed: with no key configured every request is refused. Refusals are audited
  * (throttled) as {@code ACCESS_DENIED}. On success the operator id and canonical client IP are stored as request
  * attributes for the controller. While aegis is inactive ({@link DetectionActivation}: tables missing) the same
  * checks still run first (normal 401/403/400 answers, so an unauthorised caller learns nothing about the state), but
@@ -44,12 +44,10 @@ public class AdminAccessFilter extends OncePerRequestFilter {
     private final AdminAuditRepository audit;
     private final DetectionActivation activation;
 
-    /** @param allowedIps single IPs and CIDRs; empty = any address (the key is still required) */
-    public AdminAccessFilter(String basePath, String apiKey, List<String> allowedIps, ClientIpResolver ipResolver,
-            AdminAuditRepository audit) {
-        this(basePath, apiKey, allowedIps, ipResolver, audit, new DetectionActivation());
-    }
-
+    /**
+     * @param allowedIps single IPs and CIDRs; empty = any address (the key is still required)
+     * @param activation while inactive, calls that pass the access checks get 503 {@code DETECTION_INACTIVE}
+     */
     public AdminAccessFilter(String basePath, String apiKey, List<String> allowedIps, ClientIpResolver ipResolver,
             AdminAuditRepository audit, DetectionActivation activation) {
         this.activation = activation;

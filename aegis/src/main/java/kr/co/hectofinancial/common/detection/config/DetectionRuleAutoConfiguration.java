@@ -8,6 +8,7 @@ import kr.co.hectofinancial.common.detection.rule.PropertiesRuleProvider;
 import kr.co.hectofinancial.common.detection.rule.RuleAdminService;
 import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -21,6 +22,7 @@ import org.springframework.context.annotation.Configuration;
  * DB-managed rules. Runs before the log-only fallbacks (R15) so {@link JdbcRuleProvider} wins over the properties
  * provider whenever a {@link DetectionDatabase} exists; the properties provider then only supplies seed values.
  */
+@AutoConfigureOrder(DetectionAutoConfiguration.ORDER)
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
         DetectionAutoConfiguration.class, DetectionJdbcAutoConfiguration.class},
         before = DetectionFallbackAutoConfiguration.class)

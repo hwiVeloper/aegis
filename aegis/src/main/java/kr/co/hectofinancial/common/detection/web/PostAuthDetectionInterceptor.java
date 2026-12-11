@@ -30,11 +30,6 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
     private final DetectionActivation activation;
 
     public PostAuthDetectionInterceptor(DetectionEngine engine, ClientIdentityResolver resolver,
-            DetectionResponseWriter writer) {
-        this(engine, resolver, writer, new DetectionActivation());
-    }
-
-    public PostAuthDetectionInterceptor(DetectionEngine engine, ClientIdentityResolver resolver,
             DetectionResponseWriter writer, DetectionActivation activation) {
         this.activation = activation;
         this.engine = engine;

@@ -16,6 +16,7 @@ final class RuleTestSupport {
     }
 
     static JdbcRuleProvider provider(DataSource ds, DetectionScheduler scheduler, long refreshMs) {
-        return new JdbcRuleProvider(ds, DbTestSupport.tables(), new PropertiesRuleProvider(props()), scheduler, refreshMs);
+        return new JdbcRuleProvider(ds, DbTestSupport.tables(), new PropertiesRuleProvider(props()), scheduler, refreshMs,
+                new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
     }
 }

@@ -42,6 +42,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -53,6 +54,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -61,7 +63,13 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  * Wiring. Nested classes are ordered explicitly with {@code @Order} (declaration order is not guaranteed), so the real
  * beans come first. Log-only fallbacks live in {@link DetectionFallbackAutoConfiguration} (runs after this one).
  * Engine beans only need the sink/recorder/rule provider at injection time, never at condition time.
+ *
+ * <p>Every aegis auto-configuration carries {@link #ORDER}, so it is processed after the auto-configurations with the
+ * default order (Spring Boot's and, typically, a company common module's): the {@code @ConditionalOnBean} checks on
+ * {@code DataSource} and the Redis beans then see those beans whatever the class names. A bean registered even later
+ * is reported at startup ({@link DetectionDatabaseStartupReport}).
  */
+@AutoConfigureOrder(DetectionAutoConfiguration.ORDER)
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, RedisAutoConfiguration.class,
         JdbcTemplateAutoConfiguration.class}, afterName = {
         "org.springframework.boot.actuate.autoconfigure.metrics.MetricsAutoConfiguration",
@@ -69,6 +77,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @EnableConfigurationProperties(DetectionProperties.class)
 @ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
 public class DetectionAutoConfiguration {
+
+    /** {@code @AutoConfigureOrder} of every aegis auto-configuration: after the default-order ones (0). */
+    static final int ORDER = Ordered.LOWEST_PRECEDENCE - 100;
 
     private static final Logger LOG = LoggerFactory.getLogger(DetectionAutoConfiguration.class);
 
@@ -217,12 +228,12 @@ public class DetectionAutoConfiguration {
         @Bean
         FilterRegistrationBean<PreAuthDetectionFilter> detectionPreAuthFilter(DetectionEngine engine,
                 ClientIdentityResolver resolver, RequestPathMatcher matcher, DetectionProperties props,
-                DetectionResponseWriter writer, ObjectProvider<DetectionActivation> activation) {
+                DetectionResponseWriter writer, DetectionActivation activation) {
             FilterRegistrationBean<PreAuthDetectionFilter> reg = new FilterRegistrationBean<>(
                     new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer,
                             props.getAdmin().isEnabled() ? props.getAdmin().getBasePath() : null,
                             props.getWeb().isDeferDeviceThrottle(),
-                            activation.getIfAvailable(DetectionActivation::new)));
+                            activation));
             reg.setName("detectionPreAuthFilter");
             reg.addUrlPatterns("/*");
             reg.setDispatcherTypes(DispatcherType.REQUEST);
@@ -234,9 +245,8 @@ public class DetectionAutoConfiguration {
         @ConditionalOnMissingBean
         PostAuthDetectionInterceptor detectionPostAuthInterceptor(DetectionEngine engine,
                 ClientIdentityResolver resolver, DetectionResponseWriter writer,
-                ObjectProvider<DetectionActivation> activation) {
-            return new PostAuthDetectionInterceptor(engine, resolver, writer,
-                    activation.getIfAvailable(DetectionActivation::new));
+                DetectionActivation activation) {
+            return new PostAuthDetectionInterceptor(engine, resolver, writer, activation);
         }
 
         @Bean

@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,6 +26,7 @@ import org.springframework.context.annotation.Configuration;
  * (which in turn needs the detection Redis nodes); without the lock the job is not registered, because two servers
  * must never purge concurrently without coordination.
  */
+@AutoConfigureOrder(DetectionAutoConfiguration.ORDER)
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
         DetectionAutoConfiguration.class, DetectionJdbcAutoConfiguration.class, DetectionBlockAutoConfiguration.class,
         DetectionAdminAutoConfiguration.class, DetectionFallbackAutoConfiguration.class})

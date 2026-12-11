@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,6 +26,7 @@ import org.springframework.context.annotation.Bean;
  * Database-backed evidence. Runs before the log-only fallbacks (R15) so the real sink always wins when a
  * {@link DetectionDatabase} exists (i.e. the host has a DataSource); without one the fallback sink stays in place.
  */
+@AutoConfigureOrder(DetectionAutoConfiguration.ORDER)
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
         DetectionJdbcAutoConfiguration.class}, before = DetectionFallbackAutoConfiguration.class)
 @EnableConfigurationProperties(DetectionProperties.class)

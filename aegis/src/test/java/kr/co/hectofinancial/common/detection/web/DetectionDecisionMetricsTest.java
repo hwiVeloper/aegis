@@ -94,9 +94,10 @@ class DetectionDecisionMetricsTest {
         DetectionProperties props = new DetectionProperties();
         var builder = MockMvcBuilders.standaloneSetup(new Ctl())
                 .addInterceptors(new PostAuthDetectionInterceptor(engine,
-                        interceptorResolver != null ? interceptorResolver : resolver, writer));
+                        interceptorResolver != null ? interceptorResolver : resolver, writer, new kr.co.hectofinancial.common.detection.ops.DetectionActivation()));
         PreAuthDetectionFilter detection =
-                new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer);
+                new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer, null, true,
+                        new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
         return hostFilter == null ? builder.addFilters(detection).build()
                 : builder.addFilters(detection, hostFilter).build();
     }

@@ -115,7 +115,8 @@ class PrefixedTablesIT {
         Map<String, Long> before = defaultCounts();
         DetectionProperties props = new DetectionProperties();
         props.afterPropertiesSet();
-        JdbcRuleProvider provider = new JdbcRuleProvider(ds, tables, new PropertiesRuleProvider(props), null, 1000);
+        JdbcRuleProvider provider = new JdbcRuleProvider(ds, tables, new PropertiesRuleProvider(props), null, 1000,
+                new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
         provider.afterPropertiesSet();
         assertThat(count("TB_DTC_RULE")).isEqualTo(RuleId.values().length);
 

@@ -5,7 +5,6 @@ import kr.co.hectofinancial.common.detection.engine.DetectionEventSink;
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionMetrics;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -40,16 +39,6 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
     private volatile Runnable publishHook;
     private volatile long joinTimeoutMs = 30_000;
     private Thread worker;
-
-    public AsyncEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog fallback,
-            DetectionAlertNotifier alert, DetectionProperties.Evidence cfg) {
-        this(repo, fallback, alert, cfg, new DetectionMetrics(new SimpleMeterRegistry()));
-    }
-
-    public AsyncEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog fallback,
-            DetectionAlertNotifier alert, DetectionProperties.Evidence cfg, DetectionMetrics metrics) {
-        this(repo, fallback, alert, cfg, metrics, new DetectionActivation());
-    }
 
     public AsyncEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog fallback,
             DetectionAlertNotifier alert, DetectionProperties.Evidence cfg, DetectionMetrics metrics,

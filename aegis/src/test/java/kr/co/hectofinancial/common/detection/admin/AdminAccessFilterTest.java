@@ -32,14 +32,14 @@ class AdminAccessFilterTest {
 
     @Test
     void invalidAllowedIps_refuseEveryone_notAllowEveryone() throws Exception {
-        AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of("10.0.0.0/33", "not-an-ip"), ips, audit);
+        AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of("10.0.0.0/33", "not-an-ip"), ips, audit, active());
         assertThat(run(f, "/admin/rules", "k", "10.0.0.1").getStatus()).isEqualTo(403);
     }
 
     @Test
     void ipv6AndMappedAddresses_matchCanonicalAllowList() throws Exception {
         AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of("2001:0DB8:0:0:0:0:0:1", "::ffff:10.0.0.9"),
-                ips, audit);
+                ips, audit, active());
         assertThat(run(f, "/admin/rules", "k", "2001:db8::1").getStatus()).isEqualTo(200);
         assertThat(run(f, "/admin/rules", "k", "10.0.0.9").getStatus()).isEqualTo(200);
         assertThat(run(f, "/admin/rules", "k", "10.0.0.10").getStatus()).isEqualTo(403);
@@ -47,7 +47,7 @@ class AdminAccessFilterTest {
 
     @Test
     void pathsOutsideBase_untouched_includingLookalikePrefix() throws Exception {
-        AdminAccessFilter f = new AdminAccessFilter("/admin/", "k", List.of(), ips, audit);
+        AdminAccessFilter f = new AdminAccessFilter("/admin/", "k", List.of(), ips, audit, active());
         assertThat(run(f, "/administrator", "bad", "1.1.1.1").getStatus()).isEqualTo(200);
         assertThat(run(f, "/admin", "bad", "1.1.1.1").getStatus()).isEqualTo(401);
         assertThat(run(f, "/admin/x", "bad", "1.1.1.1").getStatus()).isEqualTo(401);
@@ -56,21 +56,25 @@ class AdminAccessFilterTest {
 
     @Test
     void shortKey_warnsAtStartup_longKeyDoesNot(org.springframework.boot.test.system.CapturedOutput out) {
-        new AdminAccessFilter("/admin", "x".repeat(31), List.of(), ips, audit);
+        new AdminAccessFilter("/admin", "x".repeat(31), List.of(), ips, audit, active());
         assertThat(out.getAll()).contains("shorter than 32");
         String before = out.getAll();
-        new AdminAccessFilter("/admin", "x".repeat(32), List.of(), ips, audit);
+        new AdminAccessFilter("/admin", "x".repeat(32), List.of(), ips, audit, active());
         assertThat(out.getAll().length()).isEqualTo(before.length());
     }
 
     @Test
     void keyOfDifferentLength_orNonAscii_isRejected() throws Exception {
-        AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of(), ips, audit);
+        AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of(), ips, audit, active());
         assertThat(run(f, "/admin/x", "kk", "1.1.1.1").getStatus()).isEqualTo(401);
         assertThat(run(f, "/admin/x", "k", "1.1.1.1").getStatus()).isEqualTo(200);
     }
 
     // ---- aegis inactive (tables missing): access control still first, 503 only for authorised callers, no audit --
+
+    private static kr.co.hectofinancial.common.detection.ops.DetectionActivation active() {
+        return new kr.co.hectofinancial.common.detection.ops.DetectionActivation();
+    }
 
     private static kr.co.hectofinancial.common.detection.ops.DetectionActivation inactive() {
         var a = new kr.co.hectofinancial.common.detection.ops.DetectionActivation();

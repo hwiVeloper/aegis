@@ -21,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -36,6 +37,7 @@ import org.springframework.context.annotation.Bean;
  * resolved lazily by the controller, so a deployment without e.g. {@link BlockService} still gets the other
  * endpoints. Ordered after the rule/block/evidence configurations and the fallbacks so it sees their beans.
  */
+@AutoConfigureOrder(DetectionAutoConfiguration.ORDER)
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
         DetectionAutoConfiguration.class, DetectionJdbcAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
         DetectionBlockAutoConfiguration.class,

@@ -48,7 +48,8 @@ class AsyncEvidenceWriterIT {
         cfg.setQueueCapacity(capacity);
         cfg.setBatchSize(batch);
         cfg.setFlushIntervalMs(flushMs);
-        return new AsyncEvidenceWriter(new EvidenceJdbcRepository(ds, DbTestSupport.tables()), fallback, alert, cfg);
+        return new AsyncEvidenceWriter(new EvidenceJdbcRepository(ds, DbTestSupport.tables()), fallback, alert, cfg,
+                metrics(), new DetectionActivation());
     }
 
     @Test
@@ -168,9 +169,15 @@ class AsyncEvidenceWriterIT {
                 EvidenceFallbackLog.newObjectMapper());
         DetectionProperties.Evidence cfg = new DetectionProperties.Evidence();
         cfg.setQueueCapacity(1);
-        writer = new AsyncEvidenceWriter(new EvidenceJdbcRepository(DbTestSupport.dataSource(), DbTestSupport.tables()), bad, alert, cfg);
+        writer = new AsyncEvidenceWriter(new EvidenceJdbcRepository(DbTestSupport.dataSource(),
+                DbTestSupport.tables()), bad, alert, cfg, metrics(), new DetectionActivation());
         writer.publish(event());
         writer.publish(event());
+    }
+
+    private static kr.co.hectofinancial.common.detection.ops.DetectionMetrics metrics() {
+        return new kr.co.hectofinancial.common.detection.ops.DetectionMetrics(
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     }
 
     private AsyncEvidenceWriter writerWith(EvidenceJdbcRepository repo, int capacity, int batch, long flushMs) {
@@ -178,7 +185,7 @@ class AsyncEvidenceWriterIT {
         cfg.setQueueCapacity(capacity);
         cfg.setBatchSize(batch);
         cfg.setFlushIntervalMs(flushMs);
-        return new AsyncEvidenceWriter(repo, fallback, alert, cfg);
+        return new AsyncEvidenceWriter(repo, fallback, alert, cfg, metrics(), new DetectionActivation());
     }
 
     @Test

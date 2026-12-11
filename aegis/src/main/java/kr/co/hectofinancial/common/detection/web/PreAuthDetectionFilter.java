@@ -67,24 +67,6 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     }
 
     public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
-            RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer) {
-        this(engine, resolver, matcher, exclusions, writer, null);
-    }
-
-    public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
-            RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer,
-            String adminBasePath) {
-        this(engine, resolver, matcher, exclusions, writer, adminBasePath, true);
-    }
-
-    public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
-            RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer,
-            String adminBasePath, boolean deferDeviceThrottle) {
-        this(engine, resolver, matcher, exclusions, writer, adminBasePath, deferDeviceThrottle,
-                new DetectionActivation());
-    }
-
-    public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
             RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer,
             String adminBasePath, boolean deferDeviceThrottle, DetectionActivation activation) {
         this.activation = activation;

@@ -2,7 +2,13 @@ package kr.co.hectofinancial.common.detection.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import kr.co.hectofinancial.common.detection.core.Action;
+import kr.co.hectofinancial.common.detection.core.Dimension;
+import kr.co.hectofinancial.common.detection.core.RuleId;
+import kr.co.hectofinancial.common.detection.core.RuleMode;
+import kr.co.hectofinancial.common.detection.core.Stage;
 import kr.co.hectofinancial.common.detection.engine.DetectionEventSink;
+import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
 import kr.co.hectofinancial.common.detection.evidence.AsyncEvidenceWriter;
 import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
 import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
@@ -11,14 +17,20 @@ import kr.co.hectofinancial.common.detection.support.DbTestSupport;
 import java.nio.file.Path;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.AutoConfigureOrder;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.Ordered;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
+@ExtendWith(OutputCaptureExtension.class)
 class DetectionJdbcAutoConfigurationTest {
 
     /** Distinct instances over the same H2 database, so "which bean was chosen" is observable by identity. */
@@ -57,6 +69,28 @@ class DetectionJdbcAutoConfigurationTest {
 
         @Bean
         DataSource second() {
+            return wrap();
+        }
+    }
+
+    /**
+     * A DataSource from another auto-configuration (e.g. a company common module) with the default order whose name
+     * sorts after DetectionJdbcAutoConfiguration: without an explicit aegis order it would be processed later.
+     */
+    @Configuration(proxyBeanMethods = false)
+    static class OtherModuleDataSourceAutoConfiguration {
+        @Bean
+        DataSource commonDataSource() {
+            return wrap();
+        }
+    }
+
+    /** A DataSource registered by an auto-configuration that insists on running last. */
+    @Configuration(proxyBeanMethods = false)
+    @AutoConfigureOrder(Ordered.LOWEST_PRECEDENCE)
+    static class LastDataSourceAutoConfiguration {
+        @Bean
+        DataSource lastDataSource() {
             return wrap();
         }
     }
@@ -160,6 +194,92 @@ class DetectionJdbcAutoConfigurationTest {
             assertThat(ctx).hasSingleBean(DetectionEventSink.class);
             assertThat(ctx.getBean(DetectionEventSink.class)).isNotInstanceOf(AsyncEvidenceWriter.class);
         });
+    }
+
+    @Test
+    void noDataSource_warnsThatEvidenceIsOnlyLogged(CapturedOutput output) {
+        runner().run(ctx -> assertThat(ctx).hasNotFailed());
+        assertThat(output.getAll()).contains("증적 DB 미설정").contains("로그로만");
+    }
+
+    @Test
+    void noDataSource_fallbackSinkLogsEachEventAtInfo(CapturedOutput output) {
+        runner().run(ctx -> ctx.getBean(DetectionEventSink.class).publish(new DetectionEvent("ev-1",
+                java.time.Instant.parse("2026-12-11T00:00:00Z"), "srv", Dimension.USER, "a".repeat(64), "1.2.3.4",
+                null, null, "ua", "GET", "/p", RuleId.R01, RuleMode.MONITOR, 11.0, 10.0, Stage.NORMAL, Stage.NORMAL,
+                Action.MONITOR_ONLY, null, "t", null)));
+        assertThat(output.getAll()).containsPattern("INFO .*detection event \\(no evidence DB\\).*ev-1");
+    }
+
+    @Test
+    void withDataSource_noDatabaseWarning(CapturedOutput output) {
+        runner().withUserConfiguration(One.class).run(ctx -> assertThat(ctx).hasNotFailed());
+        assertThat(output.getAll()).doesNotContain("증적 DB 미설정");
+    }
+
+    @Test
+    void namedDataSource_withoutAnyDataSource_failsStartup() {
+        runner().withPropertyValues("detection.jdbc.data-source=mainDs").run(ctx -> {
+            assertThat(ctx).hasFailed();
+            assertThat(ctx.getStartupFailure()).hasMessageContaining("detection.jdbc.data-source=mainDs")
+                    .hasMessageContaining("no DataSource bean with that name");
+        });
+    }
+
+    @Test
+    void dataSourceFromAnotherAutoConfiguration_isSeenWhateverItsName() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionJdbcAutoConfiguration.class, DetectionEvidenceAutoConfiguration.class,
+                        DetectionRuleAutoConfiguration.class, DetectionFallbackAutoConfiguration.class,
+                        OtherModuleDataSourceAutoConfiguration.class))
+                .withPropertyValues("detection.hmac-secret=s3cret",
+                        "detection.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'))
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).hasSingleBean(DetectionDatabase.class);
+                    assertThat(ctx.getBean(DetectionDatabase.class).dataSource())
+                            .isSameAs(ctx.getBean("commonDataSource"));
+                    assertThat(ctx.getBean(DetectionEventSink.class)).isInstanceOf(AsyncEvidenceWriter.class);
+                });
+    }
+
+    @Test
+    void dataSourceRegisteredAfterAegis_isReportedByName(CapturedOutput output) {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionJdbcAutoConfiguration.class, DetectionEvidenceAutoConfiguration.class,
+                        DetectionRuleAutoConfiguration.class, DetectionFallbackAutoConfiguration.class,
+                        LastDataSourceAutoConfiguration.class))
+                .withPropertyValues("detection.hmac-secret=s3cret")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).doesNotHaveBean(DetectionDatabase.class);
+                });
+        assertThat(output.getAll()).contains("증적 DB 미설정").contains("lastDataSource")
+                .contains("DetectionJdbcAutoConfiguration");
+    }
+
+    @Test
+    void namedDataSource_registeredAfterAegis_failsStartup() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionJdbcAutoConfiguration.class, DetectionFallbackAutoConfiguration.class,
+                        LastDataSourceAutoConfiguration.class))
+                .withPropertyValues("detection.hmac-secret=s3cret", "detection.jdbc.data-source=lastDataSource")
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(ctx.getStartupFailure())
+                            .hasMessageContaining("detection.jdbc.data-source=lastDataSource")
+                            .hasMessageContaining("DetectionJdbcAutoConfiguration");
+                });
+    }
+
+    @Test
+    void detectionDisabled_noDatabaseWarning(CapturedOutput output) {
+        runner().withPropertyValues("detection.enabled=false", "detection.jdbc.data-source=x")
+                .run(ctx -> assertThat(ctx).hasNotFailed());
+        assertThat(output.getAll()).doesNotContain("증적 DB 미설정");
     }
 
     @Test

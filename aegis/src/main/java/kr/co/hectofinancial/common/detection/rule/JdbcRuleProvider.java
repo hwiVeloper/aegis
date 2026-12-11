@@ -53,11 +53,6 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
     private final String table;
     private final DetectionActivation activation;
 
-    public JdbcRuleProvider(DataSource dataSource, DetectionTables tables, RuleProvider seed,
-            DetectionScheduler scheduler, long refreshMs) {
-        this(dataSource, tables, seed, scheduler, refreshMs, new DetectionActivation());
-    }
-
     /** @param activation while inactive nothing is read, seeded or scheduled (rules stay the seed values) */
     public JdbcRuleProvider(DataSource dataSource, DetectionTables tables, RuleProvider seed,
             DetectionScheduler scheduler, long refreshMs, DetectionActivation activation) {

@@ -15,6 +15,7 @@ import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -28,7 +29,11 @@ import org.springframework.context.annotation.Bean;
  * Selects the {@link DataSource} of the library ({@code detection.jdbc.data-source}, else the only or the
  * {@code @Primary} one) and resolves the table names ({@code detection.jdbc.table-prefix},
  * {@code detection.jdbc.schema}) into the {@link DetectionDatabase} bean that every JDBC component is built from.
- * Without any DataSource nothing is registered and the log-only fallbacks stay in place.
+ * Without any DataSource nothing is registered and the log-only fallbacks stay in place; that, and a
+ * {@code detection.jdbc.data-source} that could not be used, is reported at startup by
+ * {@link DetectionDatabaseStartupReport}. Like every aegis auto-configuration it is ordered late
+ * ({@link DetectionAutoConfiguration#ORDER}), so the class-level {@code @ConditionalOnBean} also sees a DataSource
+ * registered by another default-order auto-configuration.
  *
  * <p>Also runs the startup table check (design 3.2) while creating {@link DetectionActivation}: every component that
  * does library work at startup or per request depends on that bean, so the check always comes first. Missing tables
@@ -36,6 +41,7 @@ import org.springframework.context.annotation.Bean;
  * host's own database initialisation (Flyway, Liquibase, {@code spring.sql.init}) runs first, even when an embedded
  * server pulls in the filter registrations early, so tables created there are never reported missing.
  */
+@AutoConfigureOrder(DetectionAutoConfiguration.ORDER)
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class},
         before = {DetectionEvidenceAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
                 DetectionBlockAutoConfiguration.class, DetectionPurgeAutoConfiguration.class,
