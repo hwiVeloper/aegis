@@ -69,4 +69,59 @@ class AdminAccessFilterTest {
         assertThat(run(f, "/admin/x", "kk", "1.1.1.1").getStatus()).isEqualTo(401);
         assertThat(run(f, "/admin/x", "k", "1.1.1.1").getStatus()).isEqualTo(200);
     }
+
+    // ---- aegis inactive (tables missing): access control still first, 503 only for authorised callers, no audit --
+
+    private static kr.co.hectofinancial.common.detection.ops.DetectionActivation inactive() {
+        var a = new kr.co.hectofinancial.common.detection.ops.DetectionActivation();
+        a.deactivate("table X_EVENT does not exist");
+        return a;
+    }
+
+    @Test
+    void inactive_unauthenticated_getsNormal401_withoutRevealingState() throws Exception {
+        AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of(), ips, audit, inactive());
+        MockHttpServletResponse res = run(f, "/admin/rules", "wrong", "1.1.1.1");
+        assertThat(res.getStatus()).isEqualTo(401);
+        assertThat(res.getContentAsString()).contains("\"UNAUTHORIZED\"").doesNotContain("INACTIVE")
+                .doesNotContain("tables");
+        verify(audit, never()).recordDenied(any(), any(), any(), any());
+        verify(audit, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void inactive_disallowedAddress_getsNormal403() throws Exception {
+        AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of("10.0.0.0/8"), ips, audit, inactive());
+        MockHttpServletResponse res = run(f, "/admin/rules", "k", "192.168.1.1");
+        assertThat(res.getStatus()).isEqualTo(403);
+        assertThat(res.getContentAsString()).contains("\"FORBIDDEN\"").doesNotContain("INACTIVE");
+        verify(audit, never()).recordDenied(any(), any(), any(), any());
+        verify(audit, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void inactive_keyNotConfigured_getsNormal401() throws Exception {
+        AdminAccessFilter f = new AdminAccessFilter("/admin", null, List.of(), ips, audit, inactive());
+        MockHttpServletResponse res = run(f, "/admin/rules", "k", "1.1.1.1");
+        assertThat(res.getStatus()).isEqualTo(401);
+        assertThat(res.getContentAsString()).contains("ADMIN_KEY_NOT_CONFIGURED").doesNotContain("INACTIVE");
+        verify(audit, never()).recordDenied(any(), any(), any(), any());
+    }
+
+    @Test
+    void inactive_authorisedCaller_gets503_andNeverReachesTheController() throws Exception {
+        AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of("10.0.0.0/8"), ips, audit, inactive());
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/admin/rules");
+        req.setRemoteAddr("10.1.2.3");
+        req.addHeader("X-Admin-Api-Key", "k");
+        req.addHeader("X-Operator-Id", "op");
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        f.doFilter(req, res, chain);
+        assertThat(res.getStatus()).isEqualTo(503);
+        assertThat(res.getContentAsString()).contains("\"code\":\"DETECTION_INACTIVE\"").contains("\"message\"");
+        assertThat(chain.getRequest()).isNull();
+        verify(audit, never()).recordDenied(any(), any(), any(), any());
+        verify(audit, never()).record(any(), any(), any(), any(), any(), any());
+    }
 }

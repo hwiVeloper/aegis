@@ -41,6 +41,8 @@ import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -189,6 +191,17 @@ class DetectionSchemaCheckIT {
         }
         assertThat(detKeys()).isZero();
 
+        // admin API: access control first (normal 401/403, nothing revealed), 503 only for authorised callers
+        String noKey = mvc.perform(get("/internal/detection/rules").header("X-Operator-Id", "op-kim"))
+                .andExpect(status().isUnauthorized()).andReturn().getResponse().getContentAsString();
+        assertThat(noKey).doesNotContain("INACTIVE").doesNotContain("tables");
+        String foreign = mvc.perform(get("/internal/detection/rules").header("X-Admin-Api-Key", KEY)
+                        .header("X-Operator-Id", "op-kim").with(r -> {
+                            r.setRemoteAddr("10.9.9.9");
+                            return r;
+                        }))
+                .andExpect(status().isForbidden()).andReturn().getResponse().getContentAsString();
+        assertThat(foreign).doesNotContain("INACTIVE");
         mvc.perform(get("/internal/detection/rules").header("X-Admin-Api-Key", KEY)
                         .header("X-Operator-Id", "op-kim"))
                 .andExpect(status().isServiceUnavailable())
@@ -228,7 +241,7 @@ class DetectionSchemaCheckIT {
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
             "it.prefix=SCB_", "it.defect=drop-event", "detection.jdbc.table-prefix=SCB_",
             "detection.hmac-secret=sc-hmac", "detection.admin.api-key=" + KEY,
-            "detection.evidence.fallback-file=build/tmp/schema-check/b.log"})
+            "detection.admin.allowed-ips=127.0.0.1", "detection.evidence.fallback-file=build/tmp/schema-check/b.log"})
     @AutoConfigureMockMvc
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class MissingEventTable {
@@ -249,7 +262,7 @@ class DetectionSchemaCheckIT {
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
             "it.prefix=SCC_", "it.defect=drop-column", "detection.jdbc.table-prefix=SCC_",
             "detection.hmac-secret=sc-hmac", "detection.admin.api-key=" + KEY,
-            "detection.evidence.fallback-file=build/tmp/schema-check/c.log"})
+            "detection.admin.allowed-ips=127.0.0.1", "detection.evidence.fallback-file=build/tmp/schema-check/c.log"})
     @AutoConfigureMockMvc
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class MissingEventColumn {
@@ -271,7 +284,7 @@ class DetectionSchemaCheckIT {
     @Nested
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
             "it.prefix=SCD_", "it.defect=drop-event", "it.flaky=true", "detection.jdbc.table-prefix=SCD_",
-            "detection.jdbc.schema-recheck-ms=100", "detection.hmac-secret=sc-hmac",
+            "detection.jdbc.schema-recheck-ms=100", "detection.hmac-secret=sc-hmac", "detection.admin.allowed-ips=127.0.0.1",
             "detection.admin.api-key=" + KEY, "detection.evidence.fallback-file=build/tmp/schema-check/d.log"})
     @AutoConfigureMockMvc
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -326,6 +339,55 @@ class DetectionSchemaCheckIT {
             assertThat(scheduler.isRunning()).isTrue();
             assertThat(scheduler.taskNames()).contains("rule-refresh", "block-sync");
             assertThat(alert.inactive).isEmpty();
+        }
+    }
+
+    /**
+     * Host app whose own database initialisation (spring.sql.init) creates the aegis tables: no DataSource bean of
+     * its own, no pre-applied schema. The check must wait for that initialisation, even with an embedded server whose
+     * filter registrations are created early (onRefresh).
+     */
+    @SpringBootConfiguration
+    @EnableAutoConfiguration
+    static class SqlInitApp {
+        @Bean
+        DetectionRedisNodes detectionRedisNodes() {
+            return BlockTestSupport.bothNodes();
+        }
+
+        @Bean
+        RecordingAlert recordingAlert() {
+            return new RecordingAlert();
+        }
+    }
+
+    @Nested
+    @SpringBootTest(classes = SqlInitApp.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+            properties = {"detection.jdbc.table-prefix=SQI_", "detection.hmac-secret=sc-hmac",
+                    "detection.admin.api-key=" + KEY, "detection.evidence.fallback-file=build/tmp/schema-check/f.log",
+                    "spring.datasource.url=jdbc:h2:mem:aegis-sqlinit;MODE=Oracle;DB_CLOSE_DELAY=-1;"
+                            + "DATABASE_TO_UPPER=TRUE",
+                    "spring.datasource.username=sa", "spring.datasource.password=", "spring.sql.init.mode=always"})
+    @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+    class TablesCreatedByHostSqlInit {
+        @Autowired DetectionActivation activation;
+        @Autowired RecordingAlert alert;
+        @Autowired DataSource dataSource;
+
+        @DynamicPropertySource
+        static void schema(DynamicPropertyRegistry r) throws java.io.IOException {
+            java.nio.file.Path file = java.nio.file.Path.of("build/tmp/schema-check/sqlinit-schema.sql");
+            java.nio.file.Files.createDirectories(file.getParent());
+            java.nio.file.Files.writeString(file, DbTestSupport.renderedDdl("", "SQI_"), StandardCharsets.UTF_8);
+            r.add("spring.sql.init.schema-locations", () -> file.toUri().toString());
+        }
+
+        @Test
+        void checkWaitsForHostInitialisation_aegisActive() {
+            assertThat(activation.isActive()).as(String.valueOf(activation.inactiveReason())).isTrue();
+            assertThat(alert.inactive).isEmpty();
+            assertThat(new JdbcTemplate(dataSource).queryForObject("SELECT COUNT(*) FROM SQI_RULE", Long.class))
+                    .isEqualTo(RuleId.values().length);
         }
     }
 }

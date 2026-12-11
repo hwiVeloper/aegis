@@ -20,6 +20,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
 
 /**
@@ -30,7 +31,9 @@ import org.springframework.context.annotation.Bean;
  *
  * <p>Also runs the startup table check (design 3.2) while creating {@link DetectionActivation}: every component that
  * does library work at startup or per request depends on that bean, so the check always comes first. Missing tables
- * or columns leave aegis inactive (startup still succeeds).
+ * or columns leave aegis inactive (startup still succeeds). Both beans are {@link DependsOnDatabaseInitialization}: the
+ * host's own database initialisation (Flyway, Liquibase, {@code spring.sql.init}) runs first, even when an embedded
+ * server pulls in the filter registrations early, so tables created there are never reported missing.
  */
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class},
         before = {DetectionEvidenceAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
@@ -54,6 +57,7 @@ public class DetectionJdbcAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    @DependsOnDatabaseInitialization
     DetectionSchemaCheck detectionSchemaCheck(DetectionDatabase db, ObjectProvider<DetectionAlertNotifier> alert,
             ObjectProvider<DetectionScheduler> scheduler, DetectionProperties props) {
         return new DetectionSchemaCheck(db, new DetectionActivation(), alert.getIfAvailable(LoggingAlertNotifier::new),
@@ -63,6 +67,7 @@ public class DetectionJdbcAutoConfiguration {
     /** Created only after the startup table check has decided (or scheduled its re-checks). */
     @Bean
     @ConditionalOnMissingBean
+    @DependsOnDatabaseInitialization
     DetectionActivation detectionActivation(DetectionSchemaCheck check) {
         check.checkAtStartup();
         return check.activation();
