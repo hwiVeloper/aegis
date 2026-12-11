@@ -23,17 +23,11 @@ class DefaultClientIdentityResolverTest {
         var r = base();
         r.setAttribute(props.getEncryptedCiAttribute(), "enc-ci");
         r.addHeader("X-Device-Id", "dev1");
-        r.addHeader("X-App-Version", "1.2.3");
-        r.addHeader("X-Device-Os", "ANDROID");
-        r.addHeader("X-Os-Version", "14");
         r.addHeader("User-Agent", "ua");
         var id = resolver.resolve(r);
         assertThat(id.userHash()).isEqualTo(hasher.hash("enc-ci"));
         assertThat(id.deviceHash()).isEqualTo(hasher.hash("dev1"));
         assertThat(id.clientIp()).isEqualTo("203.0.113.9");
-        assertThat(id.appVersion()).isEqualTo("1.2.3");
-        assertThat(id.os()).isEqualTo("ANDROID");
-        assertThat(id.osVersion()).isEqualTo("14");
         assertThat(id.userAgent()).isEqualTo("ua");
         assertThat(id.toString()).doesNotContain("enc-ci").doesNotContain("dev1");
         assertThat(id.hasUser()).isTrue();
@@ -55,5 +49,38 @@ class DefaultClientIdentityResolverTest {
         assertThat(id.subjectKey(Dimension.USER)).contains("U:" + id.userHash());
         assertThat(id.subjectKey(Dimension.DEVICE)).contains("D:" + id.deviceHash());
         assertThat(id.subjectKey(Dimension.IP)).contains("I:203.0.113.9");
+    }
+
+    @Test void requiredHeaders_missingOnesListedInConfiguredOrder() {
+        props.setRequiredHeaders(java.util.List.of("X-App-Version", "X-Channel", "X-Blank"));
+        var r = base();
+        r.addHeader("X-App-Version", "1.0");
+        r.addHeader("X-Blank", "  ");
+        assertThat(resolver.resolve(r).missingHeaders()).containsExactly("X-Channel", "X-Blank");
+    }
+
+    @Test void requiredHeaders_defaultEmptyMeansNothingMissing() {
+        assertThat(resolver.resolve(base()).missingHeaders()).isEmpty();
+    }
+
+    @Test void evidenceHeaders_sanitizedValuesInConfiguredOrder_absentOnesOmitted() {
+        props.setEvidenceHeaders(java.util.List.of("X-Os-Version", "X-App-Version", "X-Absent"));
+        var r = base();
+        r.addHeader("X-Device-Id", "dev-raw-1");
+        r.addHeader("X-App-Version", "5.2.1\u0001");
+        r.addHeader("X-Os-Version", "14");
+        var id = resolver.resolve(r);
+        assertThat(id.clientHeaders()).containsExactly(
+                java.util.Map.entry("X-Os-Version", "14"), java.util.Map.entry("X-App-Version", "5.2.1"));
+        assertThat(id.clientHeaders().values()).doesNotContain("dev-raw-1");
+        assertThat(id.clientHeaders()).doesNotContainKey("X-Device-Id");
+    }
+
+    @Test void clientHeaders_isUnmodifiable() {
+        props.setEvidenceHeaders(java.util.List.of("X-A"));
+        var r = base();
+        r.addHeader("X-A", "1");
+        var m = resolver.resolve(r).clientHeaders();
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class, () -> m.put("k", "v"));
     }
 }

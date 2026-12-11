@@ -15,6 +15,8 @@ import org.springframework.core.Ordered;
 @ConfigurationProperties("detection")
 public class DetectionProperties implements InitializingBean {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(DetectionProperties.class);
+
     private boolean enabled = true;
     private boolean forceMonitor = false;
     /** Empty means the host name is used. */
@@ -57,6 +59,7 @@ public class DetectionProperties implements InitializingBean {
     public void afterPropertiesSet() {
         if (enabled) {
             validateExclusionIps();
+            validateHeaders();
         }
         validateAdminBasePath();
         validateRetention();
@@ -70,6 +73,45 @@ public class DetectionProperties implements InitializingBean {
         });
         this.rules = merged;
         this.rulesMerged = true;
+    }
+
+    private static final java.util.regex.Pattern HEADER_TOKEN =
+            java.util.regex.Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
+    private static final java.util.Set<String> SENSITIVE_HEADERS =
+            java.util.Set.of("authorization", "cookie", "set-cookie", "proxy-authorization");
+
+    /**
+     * Header names must be RFC 7230 tokens; evidence headers must not be credentials or the device-id header (whose raw
+     * value must only ever exist as a hash). Required headers are only checked for presence, so they are unrestricted.
+     */
+    private void validateHeaders() {
+        String device = identity.getDeviceIdHeader();
+        checkToken("detection.identity.device-id-header", device);
+        for (String h : nullSafe(identity.getRequiredHeaders())) {
+            checkToken("detection.identity.required-headers", h);
+        }
+        for (String h : nullSafe(identity.getEvidenceHeaders())) {
+            checkToken("detection.identity.evidence-headers", h);
+            String lower = h.toLowerCase(java.util.Locale.ROOT);
+            if (SENSITIVE_HEADERS.contains(lower) || lower.equals(device.toLowerCase(java.util.Locale.ROOT))) {
+                throw new IllegalStateException("detection.identity.evidence-headers must not contain '" + h
+                        + "' (credential or device-id header; its value would be stored in clear)");
+            }
+        }
+        if (nullSafe(identity.getRequiredHeaders()).isEmpty()) {
+            LOG.info("detection.identity.required-headers is empty: R07 checks the User-Agent only");
+        }
+    }
+
+    private static List<String> nullSafe(List<String> l) {
+        return l == null ? List.of() : l;
+    }
+
+    private static void checkToken(String property, String name) {
+        if (name == null || !HEADER_TOKEN.matcher(name).matches()) {
+            throw new IllegalStateException(property + " has an invalid HTTP header name '" + name
+                    + "' (letters, digits and !#$%&'*+.^_`|~- only, no spaces)");
+        }
     }
 
     /** M5: entries are single IPs (any notation, canonicalised) or CIDR blocks; a typo must fail fast. */
@@ -192,21 +234,29 @@ public class DetectionProperties implements InitializingBean {
 
     public static class Identity {
         private String encryptedCiAttribute = "detection.encryptedCi";
-        private String appVersionHeader = "X-App-Version";
-        private String osHeader = "X-Device-Os";
-        private String osVersionHeader = "X-Os-Version";
+        /** Header whose value identifies the device; stored only as an HMAC hash, never as evidence. */
         private String deviceIdHeader = "X-Device-Id";
+        /**
+         * R07 required headers: a request lacking any of them (absent or blank) is an R07 violation
+         * ({@code MISSING_HEADER:<name>}). Only presence is checked, the value is never stored. Empty (default):
+         * R07 checks the User-Agent only.
+         */
+        private List<String> requiredHeaders = new ArrayList<>();
+        /**
+         * Headers whose sanitised value (control characters removed, 64 bytes at most) is stored with each evidence
+         * event in EVENT.CLIENT_HEADERS. Must not contain Authorization, Cookie, Set-Cookie, Proxy-Authorization or the
+         * device-id-header.
+         */
+        private List<String> evidenceHeaders = new ArrayList<>();
         /** CIDR list. */
         private List<String> trustedProxies = new ArrayList<>();
 
         public String getEncryptedCiAttribute() { return encryptedCiAttribute; }
         public void setEncryptedCiAttribute(String v) { this.encryptedCiAttribute = v; }
-        public String getAppVersionHeader() { return appVersionHeader; }
-        public void setAppVersionHeader(String v) { this.appVersionHeader = v; }
-        public String getOsHeader() { return osHeader; }
-        public void setOsHeader(String v) { this.osHeader = v; }
-        public String getOsVersionHeader() { return osVersionHeader; }
-        public void setOsVersionHeader(String v) { this.osVersionHeader = v; }
+        public List<String> getRequiredHeaders() { return requiredHeaders; }
+        public void setRequiredHeaders(List<String> v) { this.requiredHeaders = v; }
+        public List<String> getEvidenceHeaders() { return evidenceHeaders; }
+        public void setEvidenceHeaders(List<String> v) { this.evidenceHeaders = v; }
         public String getDeviceIdHeader() { return deviceIdHeader; }
         public void setDeviceIdHeader(String v) { this.deviceIdHeader = v; }
         public List<String> getTrustedProxies() { return trustedProxies; }

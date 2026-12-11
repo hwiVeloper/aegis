@@ -14,7 +14,8 @@ final class EvidenceTestData {
 
     static DetectionEvent event(String id) {
         return new DetectionEvent(id, Instant.parse("2026-12-10T01:02:03.456Z"), "srv1", Dimension.USER, "hash-u1",
-                "10.0.0.1", "dev-hash", "1.2.3", "ANDROID", "14", "UA/1.0", "GET", "/api/x", RuleId.R02,
+                "10.0.0.1", "dev-hash",
+                java.util.Map.of("X-App-Version", "1.2.3", "X-Device-Os", "ANDROID", "X-Os-Version", "14"), "UA/1.0", "GET", "/api/x", RuleId.R02,
                 RuleMode.ENFORCE, 301.0, 300.0, Stage.NORMAL, Stage.WARN, Action.WARN, Action.THROTTLE, "trace-1",
                 "detail");
     }
@@ -26,8 +27,16 @@ final class EvidenceTestData {
     static DetectionEvent withLong(String id, String ua, String path, String detail) {
         DetectionEvent e = event(id);
         return new DetectionEvent(e.eventId(), e.occurredAt(), e.serverId(), e.dimension(), e.subjectHash(),
-                e.clientIp(), e.deviceHash(), e.appVersion(), e.os(), e.osVersion(), ua, e.method(), path,
+                e.clientIp(), e.deviceHash(), e.clientHeaders(), ua, e.method(), path,
                 e.ruleId(), e.ruleMode(), e.observed(), e.threshold(), e.prevStage(), e.newStage(), e.action(),
                 e.wouldBeAction(), e.traceId(), detail);
+    }
+
+    static DetectionEvent withHeaders(String id, java.util.Map<String, String> headers) {
+        DetectionEvent e = event(id);
+        return new DetectionEvent(e.eventId(), e.occurredAt(), e.serverId(), e.dimension(), e.subjectHash(),
+                e.clientIp(), e.deviceHash(), headers, e.userAgent(), e.method(), e.path(),
+                e.ruleId(), e.ruleMode(), e.observed(), e.threshold(), e.prevStage(), e.newStage(), e.action(),
+                e.wouldBeAction(), e.traceId(), e.detail());
     }
 }

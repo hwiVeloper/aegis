@@ -6,6 +6,9 @@ import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.RuleMode;
 import kr.co.hectofinancial.common.detection.core.Stage;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /** One piece of detection evidence. {@code subjectHash} carries no dimension prefix (the IP string for IP). */
 public record DetectionEvent(
@@ -16,9 +19,7 @@ public record DetectionEvent(
         String subjectHash,
         String clientIp,
         String deviceHash,
-        String appVersion,
-        String os,
-        String osVersion,
+        Map<String, String> clientHeaders,
         String userAgent,
         String method,
         String path,
@@ -32,4 +33,10 @@ public record DetectionEvent(
         Action wouldBeAction,
         String traceId,
         String detail) {
+
+    /** Header values captured per {@code detection.identity.evidence-headers}, in that order; null when none. */
+    public DetectionEvent {
+        clientHeaders = clientHeaders == null || clientHeaders.isEmpty() ? null
+                : Collections.unmodifiableMap(new LinkedHashMap<>(clientHeaders));
+    }
 }

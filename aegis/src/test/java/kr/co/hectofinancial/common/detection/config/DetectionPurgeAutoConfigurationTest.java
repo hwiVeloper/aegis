@@ -107,7 +107,7 @@ class DetectionPurgeAutoConfigurationTest {
                     ctx.getBean(kr.co.hectofinancial.common.detection.evidence.AsyncEvidenceWriter.class);
             writer.stop();
             writer.publish(new kr.co.hectofinancial.common.detection.evidence.DetectionEvent("e1", java.time.Instant.now(), "srv",
-                    kr.co.hectofinancial.common.detection.core.Dimension.USER, "h", "10.0.0.1", null, null, null, null, null, "GET",
+                    kr.co.hectofinancial.common.detection.core.Dimension.USER, "h", "10.0.0.1", null, null, null, "GET",
                     "/x", kr.co.hectofinancial.common.detection.core.RuleId.R01, kr.co.hectofinancial.common.detection.core.RuleMode.ENFORCE, 1.0,
                     1.0, kr.co.hectofinancial.common.detection.core.Stage.NORMAL, kr.co.hectofinancial.common.detection.core.Stage.WARN,
                     kr.co.hectofinancial.common.detection.core.Action.WARN, null, "t", null));

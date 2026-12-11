@@ -6,6 +6,7 @@ import kr.co.hectofinancial.common.detection.core.PageResponse;
 import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.RuleMode;
 import kr.co.hectofinancial.common.detection.core.Stage;
+import kr.co.hectofinancial.common.detection.identity.ClientHeaders;
 import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.time.Clock;
@@ -37,7 +38,7 @@ public class EvidenceJdbcRepository {
      * so a change here is checked automatically.
      */
     public static final List<String> COLUMNS = List.of("EVENT_ID", "OCCURRED_AT", "SERVER_ID", "DIMENSION",
-            "SUBJECT_HASH", "CLIENT_IP", "DEVICE_HASH", "APP_VERSION", "OS", "OS_VERSION", "USER_AGENT", "HTTP_METHOD",
+            "SUBJECT_HASH", "CLIENT_IP", "DEVICE_HASH", "CLIENT_HEADERS", "USER_AGENT", "HTTP_METHOD",
             "REQUEST_PATH", "RULE_ID", "RULE_MODE", "OBSERVED", "THRESHOLD", "PREV_STAGE", "NEW_STAGE", "ACTION",
             "WOULD_BE_ACTION", "TRACE_ID", "DETAIL");
     private static final String SELECT_COLUMNS = String.join(", ", COLUMNS);
@@ -230,8 +231,7 @@ public class EvidenceJdbcRepository {
         return new DetectionEvent(rs.getString("EVENT_ID"), rs.getTimestamp("OCCURRED_AT", utc()).toInstant(),
                 rs.getString("SERVER_ID"), enumOf(Dimension.class, rs.getString("DIMENSION")),
                 rs.getString("SUBJECT_HASH"), rs.getString("CLIENT_IP"), rs.getString("DEVICE_HASH"),
-                rs.getString("APP_VERSION"), rs.getString("OS"), rs.getString("OS_VERSION"),
-                rs.getString("USER_AGENT"), rs.getString("HTTP_METHOD"), rs.getString("REQUEST_PATH"),
+                ClientHeaders.fromJson(rs.getString("CLIENT_HEADERS")), rs.getString("USER_AGENT"), rs.getString("HTTP_METHOD"), rs.getString("REQUEST_PATH"),
                 enumOf(RuleId.class, rs.getString("RULE_ID")), enumOf(RuleMode.class, rs.getString("RULE_MODE")),
                 dbl(rs, "OBSERVED"), dbl(rs, "THRESHOLD"), enumOf(Stage.class, rs.getString("PREV_STAGE")),
                 enumOf(Stage.class, rs.getString("NEW_STAGE")), enumOf(Action.class, rs.getString("ACTION")),
@@ -261,9 +261,7 @@ public class EvidenceJdbcRepository {
         ps.setString(i++, str(e.subjectHash(), 64));
         ps.setString(i++, str(e.clientIp(), 45));
         ps.setString(i++, str(e.deviceHash(), 64));
-        ps.setString(i++, str(e.appVersion(), 32));
-        ps.setString(i++, str(e.os(), 32));
-        ps.setString(i++, str(e.osVersion(), 32));
+        ps.setString(i++, ClientHeaders.toJson(e.clientHeaders()));
         ps.setString(i++, str(e.userAgent(), 512));
         ps.setString(i++, str(e.method(), 10));
         ps.setString(i++, str(e.path(), 512));

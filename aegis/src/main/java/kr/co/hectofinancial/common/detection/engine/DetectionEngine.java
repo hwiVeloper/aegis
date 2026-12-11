@@ -212,7 +212,7 @@ public class DetectionEngine {
             Action would = v.enforce() ? null : Action.fromStage(r.shadowStage());
             String detail = v.rule() == RuleId.R07 ? r07Reason : null;
             emit(new DetectionEvent(UUID.randomUUID().toString(), clock.instant(), serverId, dim, hash,
-                    id.clientIp(), id.deviceHash(), id.appVersion(), id.os(), id.osVersion(), id.userAgent(),
+                    id.clientIp(), id.deviceHash(), id.clientHeaders(), id.userAgent(),
                     req.method(), req.path(), v.rule(), v.enforce() ? RuleMode.ENFORCE : RuleMode.MONITOR,
                     v.observed(), v.threshold(), r.prevStage(), r.stage(), action, would, req.traceId(), detail));
         }
@@ -284,7 +284,7 @@ public class DetectionEngine {
 
     private void emitIpOnlyR07(RequestInfo req, ClientIdentity id, String reason, boolean enforce) {
         emit(new DetectionEvent(UUID.randomUUID().toString(), clock.instant(), serverId, Dimension.IP,
-                id.clientIp(), id.clientIp(), id.deviceHash(), id.appVersion(), id.os(), id.osVersion(),
+                id.clientIp(), id.clientIp(), id.deviceHash(), id.clientHeaders(),
                 id.userAgent(), req.method(), req.path(), RuleId.R07,
                 enforce ? RuleMode.ENFORCE : RuleMode.MONITOR, null, null, Stage.NORMAL, Stage.NORMAL,
                 enforce ? Action.REJECT : Action.MONITOR_ONLY, enforce ? null : Action.REJECT, req.traceId(),

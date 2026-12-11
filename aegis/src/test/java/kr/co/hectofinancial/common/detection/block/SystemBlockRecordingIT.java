@@ -138,7 +138,7 @@ class SystemBlockRecordingIT {
 
         long t0 = System.nanoTime();
         var decision = engine.evaluatePostAuth(new RequestInfo("GET", "/x", "t"),
-                new ClientIdentity("1.2.3.4", hex(7), null, null, null, null, "okhttp"), null);
+                new ClientIdentity("1.2.3.4", hex(7), null, java.util.Map.of(), java.util.List.of(), "okhttp"), null);
         long tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
 
         assertThat(decision.code()).isNotNull();

@@ -27,6 +27,9 @@ detection:
   hmac-secret: ${DETECTION_HMAC_SECRET:}
   admin:
     api-key: ${DETECTION_ADMIN_API_KEY:}
+  identity:
+    required-headers: [X-App-Version, X-Device-Os, X-Device-Id]
+    evidence-headers: [X-App-Version, X-Device-Os, X-Os-Version]
   # Seeds for an empty DTC_RULE table only; afterwards the table (admin API) is the source of truth.
   rules:
     R01:

@@ -92,7 +92,8 @@ class DetectionEngineTest {
     }
 
     private static ClientIdentity id(String user, String device, String ua) {
-        return new ClientIdentity("9.9.9.9", user, device, "1.0", "iOS", "17", ua);
+        return new ClientIdentity("9.9.9.9", user, device, java.util.Map.of("X-App-Version", "1.0"),
+                device == null ? java.util.List.of("X-Device-Id") : java.util.List.of(), ua);
     }
 
     private static SubjectResult clean(String key) {
@@ -133,7 +134,7 @@ class DetectionEngineTest {
         evaluatorReturns();
         AtomicReference<String> deferred = new AtomicReference<>();
         engine().evaluatePreAuth(REQ, id("u1", null, "curl/8.4"), deferred::set);
-        assertThat(deferred.get()).isEqualTo("MISSING_HEADER:DEVICE_ID");
+        assertThat(deferred.get()).isEqualTo("MISSING_HEADER:X-Device-Id");
         List<SubjectCheck> checks = sentChecks();
         assertThat(checks).hasSize(1);
         assertThat(checks.get(0).dimension()).isEqualTo(Dimension.IP);
@@ -407,7 +408,7 @@ class DetectionEngineTest {
         assertThat(d1.rejects()).isTrue();
         assertThat(d2.rejects()).isTrue();
         assertThat(events).hasSize(1);
-        e.evaluatePostAuth(REQ, id(null, null, "curl/8"), "MISSING_HEADER:OS");
+        e.evaluatePostAuth(REQ, id(null, null, "curl/8"), "MISSING_HEADER:X-Device-Os");
         assertThat(events).hasSize(2);
     }
 

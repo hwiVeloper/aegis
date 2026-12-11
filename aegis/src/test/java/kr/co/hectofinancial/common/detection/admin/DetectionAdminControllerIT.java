@@ -160,7 +160,7 @@ class DetectionAdminControllerIT {
 
     private DetectionEvent event(String subjectHash, Dimension d) {
         return new DetectionEvent(UUID.randomUUID().toString(), Instant.now().minus(5, ChronoUnit.MINUTES), "srv1",
-                d, subjectHash, "10.0.0.1", "dev", "1.0", "ANDROID", "14", "UA", "GET", "/api/x", RuleId.R02,
+                d, subjectHash, "10.0.0.1", "dev", java.util.Map.of("X-App-Version", "1.0", "X-Os-Version", "14"), "UA", "GET", "/api/x", RuleId.R02,
                 RuleMode.ENFORCE, 301.0, 300.0, Stage.NORMAL, Stage.WARN, Action.WARN, Action.THROTTLE, "t", "d");
     }
 
@@ -178,9 +178,20 @@ class DetectionAdminControllerIT {
     }
 
     @Test
+    void searchEvents_exposesClientHeadersObject_notLegacyFields() throws Exception {
+        events.insertBatch(List.of(event("10.0.0.1", Dimension.IP)));
+        mvc.perform(get("/events")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].clientHeaders['X-App-Version']").value("1.0"))
+                .andExpect(jsonPath("$.items[0].clientHeaders['X-Os-Version']").value("14"))
+                .andExpect(jsonPath("$.items[0].appVersion").doesNotExist())
+                .andExpect(jsonPath("$.items[0].os").doesNotExist())
+                .andExpect(jsonPath("$.items[0].osVersion").doesNotExist());
+    }
+
+    @Test
     void searchEvents_defaultWindowIs24h() throws Exception {
         DetectionEvent old = new DetectionEvent(UUID.randomUUID().toString(), Instant.now().minus(3, ChronoUnit.DAYS),
-                "s", Dimension.IP, "10.0.0.9", null, null, null, null, null, null, null, null, RuleId.R01, null, null,
+                "s", Dimension.IP, "10.0.0.9", null, null, null, null, null, null, RuleId.R01, null, null,
                 null, null, null, null, null, null, null);
         events.insertBatch(List.of(old, event("10.0.0.1", Dimension.IP)));
         mvc.perform(get("/events")).andExpect(jsonPath("$.total").value(1));

@@ -29,6 +29,20 @@ class EvidenceFallbackLogTest {
     }
 
     @Test
+    void clientHeaders_roundTripThroughFallbackFile_keepingOrder() {
+        EvidenceFallbackLog log = new EvidenceFallbackLog(dir.resolve("h.log"), EvidenceFallbackLog.newObjectMapper());
+        java.util.Map<String, String> h = new java.util.LinkedHashMap<>();
+        h.put("X-Os-Version", "14");
+        h.put("X-App-Version", "5.2.1");
+        h.put("A-Last", "한글");
+        DetectionEvent e = EvidenceTestData.withHeaders("h1", h);
+        log.write(List.of(e));
+        DetectionEvent back = log.readAll().get(0);
+        assertThat(back).isEqualTo(e);
+        assertThat(List.copyOf(back.clientHeaders().keySet())).containsExactly("X-Os-Version", "X-App-Version", "A-Last");
+    }
+
+    @Test
     void readAll_missingFile_isEmpty_and_malformedLineSkipped() throws Exception {
         Path file = dir.resolve("e.log");
         EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());

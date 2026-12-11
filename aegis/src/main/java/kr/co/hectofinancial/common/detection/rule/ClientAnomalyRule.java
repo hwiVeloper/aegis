@@ -1,5 +1,6 @@
 package kr.co.hectofinancial.common.detection.rule;
 
+import kr.co.hectofinancial.common.detection.identity.ClientHeaders;
 import kr.co.hectofinancial.common.detection.identity.ClientIdentity;
 import java.util.List;
 import java.util.Locale;
@@ -21,14 +22,9 @@ public final class ClientAnomalyRule {
         RuleParams params = r07.params();
         List<String> exempt = params == null ? null : params.headerExemptPaths();
         if (!matcher.matches(exempt, path)) {
-            if (blank(id.appVersion())) {
-                return Optional.of("MISSING_HEADER:APP_VERSION");
-            }
-            if (blank(id.os())) {
-                return Optional.of("MISSING_HEADER:OS");
-            }
-            if (!id.hasDevice()) {
-                return Optional.of("MISSING_HEADER:DEVICE_ID");
+            List<String> missing = id.missingHeaders();
+            if (!missing.isEmpty()) {
+                return Optional.of("MISSING_HEADER:" + ClientHeaders.truncateUtf8(missing.get(0), 64));
             }
         }
         List<String> patterns = params == null ? null : params.userAgentPatterns();
@@ -42,9 +38,5 @@ public final class ClientAnomalyRule {
             }
         }
         return Optional.empty();
-    }
-
-    private static boolean blank(String s) {
-        return s == null || s.isBlank();
     }
 }

@@ -93,7 +93,7 @@ class DetectionEvidenceAutoConfigurationTest {
         runner().withUserConfiguration(StrictDs.class, ForeignTx.class).run(ctx -> {
             var repo = ctx.getBean(kr.co.hectofinancial.common.detection.evidence.EvidenceJdbcRepository.class);
             repo.insertBatch(java.util.List.of(new kr.co.hectofinancial.common.detection.evidence.DetectionEvent("fx",
-                    java.time.Instant.now(), null, null, null, null, null, null, null, null, null, null, null, null,
+                    java.time.Instant.now(), null, null, null, null, null, null, null, null, null, null,
                     null, null, null, null, null, null, null, null, null)));
             assertThat(new org.springframework.jdbc.core.JdbcTemplate(DbTestSupport.dataSource())
                     .queryForObject("SELECT COUNT(*) FROM DTC_EVENT", Long.class)).isEqualTo(1L);
@@ -108,7 +108,7 @@ class DetectionEvidenceAutoConfigurationTest {
         new kr.co.hectofinancial.common.detection.evidence.EvidenceFallbackLog(file,
                 kr.co.hectofinancial.common.detection.evidence.EvidenceFallbackLog.newObjectMapper())
                 .write(java.util.List.of(new kr.co.hectofinancial.common.detection.evidence.DetectionEvent("scheduled-1",
-                        java.time.Instant.now(), null, null, null, null, null, null, null, null, null, null, null,
+                        java.time.Instant.now(), null, null, null, null, null, null, null, null, null,
                         null, null, null, null, null, null, null, null, null, null)));
         runner().withUserConfiguration(Ds.class)
                 .withPropertyValues("detection.evidence.reimport-ms=100", "detection.server-id=srv-r38")

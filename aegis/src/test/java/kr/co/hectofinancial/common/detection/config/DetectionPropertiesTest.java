@@ -152,4 +152,66 @@ class DetectionPropertiesTest {
         runner().withPropertyValues("detection.hmac-secret=s", "detection.admin.enabled=false",
                 "detection.admin.base-path=/").run(ctx -> assertThat(ctx).hasNotFailed());
     }
+
+    @Test
+    void headerDefaults() {
+        runner().withPropertyValues("detection.hmac-secret=s").run(ctx -> {
+            DetectionProperties.Identity i = ctx.getBean(DetectionProperties.class).getIdentity();
+            assertThat(i.getDeviceIdHeader()).isEqualTo("X-Device-Id");
+            assertThat(i.getRequiredHeaders()).isEmpty();
+            assertThat(i.getEvidenceHeaders()).isEmpty();
+        });
+    }
+
+    @Test
+    void bindsRequiredAndEvidenceHeaders_inOrder() {
+        runner().withPropertyValues("detection.hmac-secret=s",
+                "detection.identity.required-headers=X-App-Version,X-Device-Id",
+                "detection.identity.evidence-headers=X-Os-Version,X-App-Version").run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    DetectionProperties.Identity i = ctx.getBean(DetectionProperties.class).getIdentity();
+                    assertThat(i.getRequiredHeaders()).containsExactly("X-App-Version", "X-Device-Id");
+                    assertThat(i.getEvidenceHeaders()).containsExactly("X-Os-Version", "X-App-Version");
+                });
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"authorization", "Cookie", "SET-COOKIE",
+            "Proxy-Authorization", "x-device-id"})
+    void evidenceHeaders_forbiddenName_failsStartupNamingIt(String forbidden) {
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.evidence-headers=X-A," + forbidden)
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
+                            .contains(forbidden).contains("evidence-headers");
+                });
+    }
+
+    @Test
+    void evidenceHeaders_forbiddenIsComparedAgainstConfiguredDeviceHeader() {
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.device-id-header=X-Dev",
+                "detection.identity.evidence-headers=x-dev").run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
+                            .contains("x-dev");
+                });
+    }
+
+    @Test
+    void headerNameWithSpace_failsStartup() {
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.required-headers[0]=X App")
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
+                            .contains("X App").contains("required-headers");
+                });
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.evidence-headers[0]=X App")
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
+    void requiredHeaders_mayContainTheDeviceHeaderAndSensitiveNames() {
+        runner().withPropertyValues("detection.hmac-secret=s",
+                "detection.identity.required-headers=X-Device-Id,Authorization").run(ctx -> assertThat(ctx).hasNotFailed());
+    }
 }

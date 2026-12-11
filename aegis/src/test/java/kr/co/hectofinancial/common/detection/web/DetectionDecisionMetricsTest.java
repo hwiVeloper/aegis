@@ -89,7 +89,7 @@ class DetectionDecisionMetricsTest {
                 mock(DetectionAlertNotifier.class), Clock.systemUTC(), "srv", false, Set.of(),
                 new DetectionMetrics(registry));
         ClientIdentityResolver resolver = req -> new ClientIdentity("9.9.9.9", authenticated ? "u1" : null, "dev1",
-                "1.0", "iOS", "17", "UA");
+                java.util.Map.of(), java.util.List.of(), "UA");
         DetectionResponseWriter writer = new DetectionResponseWriter();
         DetectionProperties props = new DetectionProperties();
         var builder = MockMvcBuilders.standaloneSetup(new Ctl())

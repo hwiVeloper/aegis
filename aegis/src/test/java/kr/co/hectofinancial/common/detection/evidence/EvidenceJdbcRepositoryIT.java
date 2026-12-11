@@ -43,6 +43,26 @@ class EvidenceJdbcRepositoryIT {
     }
 
     @Test
+    void clientHeaders_storedAsOneJsonColumn_roundTripKeepingOrder() {
+        java.util.Map<String, String> h = new java.util.LinkedHashMap<>();
+        h.put("X-Os-Version", "14");
+        h.put("X-App-Version", "5.2.1");
+        h.put("A-Last", "한글");
+        repo.insertBatch(List.of(EvidenceTestData.withHeaders("e-h", h), EvidenceTestData.withHeaders("e-none", Map.of())));
+        assertThat(jdbc.queryForObject("SELECT CLIENT_HEADERS FROM DTC_EVENT WHERE EVENT_ID='e-h'", String.class))
+                .isEqualTo("{\"X-Os-Version\":\"14\",\"X-App-Version\":\"5.2.1\",\"A-Last\":\"한글\"}");
+        assertThat(jdbc.queryForObject("SELECT CLIENT_HEADERS FROM DTC_EVENT WHERE EVENT_ID='e-none'", String.class))
+                .isNull();
+        var items = repo.search(new EvidenceJdbcRepository.EventSearch(java.time.Instant.parse("2026-12-10T00:00:00Z"),
+                java.time.Instant.parse("2026-12-11T00:00:00Z"), null, null, null, null, 0, 10)).items();
+        DetectionEvent back = items.stream().filter(x -> x.eventId().equals("e-h")).findFirst().orElseThrow();
+        assertThat(back.clientHeaders()).isEqualTo(h);
+        assertThat(List.copyOf(back.clientHeaders().keySet())).containsExactly("X-Os-Version", "X-App-Version", "A-Last");
+        assertThat(items.stream().filter(x -> x.eventId().equals("e-none")).findFirst().orElseThrow().clientHeaders())
+                .isNull();
+    }
+
+    @Test
     void occurredAt_roundTripsAsUtcRegardlessOfJvmZone() {
         java.util.TimeZone old = java.util.TimeZone.getDefault();
         try {
@@ -59,8 +79,7 @@ class EvidenceJdbcRepositoryIT {
     @Test
     void nullableFields_storedAsNull() {
         DetectionEvent e = event("e-null");
-        DetectionEvent n = new DetectionEvent("e-null", e.occurredAt(), null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        DetectionEvent n = new DetectionEvent("e-null", e.occurredAt(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         repo.insertBatch(List.of(n));
         assertThat(repo.countAll()).isEqualTo(1);
     }
