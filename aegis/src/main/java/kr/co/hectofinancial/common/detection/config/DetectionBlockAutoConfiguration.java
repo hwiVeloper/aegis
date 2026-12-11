@@ -6,6 +6,7 @@ import kr.co.hectofinancial.common.detection.block.BlockService;
 import kr.co.hectofinancial.common.detection.block.BlockSyncJob;
 import kr.co.hectofinancial.common.detection.block.SystemBlockWriter;
 import kr.co.hectofinancial.common.detection.engine.BlockRecorder;
+import kr.co.hectofinancial.common.detection.engine.DetectionKeyPrefix;
 import kr.co.hectofinancial.common.detection.engine.DetectionRedisNodes;
 import kr.co.hectofinancial.common.detection.evidence.EvidenceFallbackLog;
 import kr.co.hectofinancial.common.detection.evidence.FallbackBlock;
@@ -44,14 +45,16 @@ public class DetectionBlockAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    BlockRedisWriter detectionBlockRedisWriter(DetectionRedisNodes nodes, DetectionProperties props) {
-        return new BlockRedisWriter(nodes, props.getRedis().getKeyPrefix(), blockTimeoutMs(props));
+    BlockRedisWriter detectionBlockRedisWriter(DetectionRedisNodes nodes, DetectionKeyPrefix prefix,
+            DetectionProperties props) {
+        return new BlockRedisWriter(nodes, prefix.value(), blockTimeoutMs(props));
     }
 
     @Bean
     @ConditionalOnMissingBean
-    RedisJobLock detectionRedisJobLock(DetectionRedisNodes nodes, DetectionProperties props) {
-        return new RedisJobLock(nodes, props.getRedis().getKeyPrefix(),
+    RedisJobLock detectionRedisJobLock(DetectionRedisNodes nodes, DetectionKeyPrefix prefix,
+            DetectionProperties props) {
+        return new RedisJobLock(nodes, prefix.value(),
                 DetectionAutoConfiguration.serverId(props), blockTimeoutMs(props));
     }
 

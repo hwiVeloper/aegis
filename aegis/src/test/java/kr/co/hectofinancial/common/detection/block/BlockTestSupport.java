@@ -23,11 +23,6 @@ public final class BlockTestSupport {
             public List<NamedNode> writeNodes() {
                 return list;
             }
-
-            @Override
-            public RedisConnectionFactory readNode() {
-                return list.get(0).factory();
-            }
         };
     }
 

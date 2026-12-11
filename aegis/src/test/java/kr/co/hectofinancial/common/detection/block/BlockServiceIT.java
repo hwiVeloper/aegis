@@ -531,6 +531,46 @@ class BlockServiceIT {
     }
 
     @Test
+    void hitCountIsMaxOverWriteNodes() {
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        BlockTestSupport.set(a, "det:bh:" + KEY, "3");
+        BlockTestSupport.set(b, "det:bh:" + KEY, "5");
+
+        job(Clock.systemUTC()).sync();
+
+        assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(5);
+    }
+
+    @Test
+    void hitCountSkipsDownNode() {
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        BlockTestSupport.set(b, "det:bh:" + KEY, "4");
+        BlockRedisWriter oneDown = new BlockRedisWriter(BlockTestSupport.nodes(BlockTestSupport.deadNode("X"), b),
+                "det:");
+
+        new BlockSyncJob(repo, oneDown, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+                Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
+
+        assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(4);
+    }
+
+    @Test
+    void hitCountAllDownKeepsStored() {
+        service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
+        BlockTestSupport.set(a, "det:bh:" + KEY, "7");
+        job(Clock.systemUTC()).sync();
+        assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
+
+        BlockRedisWriter allDown = new BlockRedisWriter(
+                BlockTestSupport.nodes(BlockTestSupport.deadNode("X"), BlockTestSupport.deadNode("Y")), "det:");
+        assertThatThrownBy(() -> allDown.readHitCount(KEY)).isInstanceOf(RuntimeException.class);
+        new BlockSyncJob(repo, allDown, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+                Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
+
+        assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
+    }
+
+    @Test
     void sync_hitCountFailureOnOneBlock_doesNotSkipOthers() {
         service.recordSystemBlock(Dimension.USER, hex(11), Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
         service.recordSystemBlock(Dimension.USER, hex(12), Stage.LONG_BLOCK, RuleId.R01, 86_400_000);

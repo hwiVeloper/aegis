@@ -173,10 +173,22 @@ public class DetectionProperties implements InitializingBean {
 
     public static class Redis {
         private long nodeTimeoutMs = 50;
-        private String keyPrefix = "det:";
+        /**
+         * Bean names of the host's real-IP write {@code LettuceConnectionFactory} beans (never the VIP/read one), e.g.
+         * {@code redisConnectionFactory1, redisConnectionFactory2}. Empty: detection stays off unless the host defines
+         * a {@code DetectionRedisNodes} bean.
+         */
+        private List<String> writeConnectionFactories = new ArrayList<>();
+        /**
+         * Redis key prefix including its trailing separator. Unset: {@code det:<spring.application.name>:}
+         * ({@code det:} without a name).
+         */
+        private String keyPrefix;
 
         public long getNodeTimeoutMs() { return nodeTimeoutMs; }
         public void setNodeTimeoutMs(long v) { this.nodeTimeoutMs = v; }
+        public List<String> getWriteConnectionFactories() { return writeConnectionFactories; }
+        public void setWriteConnectionFactories(List<String> v) { this.writeConnectionFactories = v; }
         public String getKeyPrefix() { return keyPrefix; }
         public void setKeyPrefix(String v) { this.keyPrefix = v; }
     }

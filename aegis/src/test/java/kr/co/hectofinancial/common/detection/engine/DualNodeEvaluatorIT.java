@@ -140,11 +140,6 @@ class DualNodeEvaluatorIT {
             public List<NamedNode> writeNodes() {
                 return List.of(nodes);
             }
-
-            @Override
-            public RedisConnectionFactory readNode() {
-                return nodes[0].factory();
-            }
         };
         return new DualNodeEvaluator(redisNodes, runner, timeoutMs, alert);
     }

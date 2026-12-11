@@ -57,7 +57,7 @@ public class RedisNodesConfig {
     }
 
     @Bean
-    DetectionRedisNodes detectionRedisNodes(@Qualifier("redisRead") LettuceConnectionFactory read,
+    DetectionRedisNodes detectionRedisNodes(
             @Qualifier("redisWrite1") LettuceConnectionFactory write1,
             @Qualifier("redisWrite2") LettuceConnectionFactory write2) {
         List<NamedNode> writes = List.of(new NamedNode("write1", write1), new NamedNode("write2", write2));
@@ -65,11 +65,6 @@ public class RedisNodesConfig {
             @Override
             public List<NamedNode> writeNodes() {
                 return writes;
-            }
-
-            @Override
-            public org.springframework.data.redis.connection.RedisConnectionFactory readNode() {
-                return read;
             }
         };
     }

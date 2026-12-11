@@ -59,21 +59,34 @@ public class BlockRedisWriter {
         return delete(subjectKey, "blk:");
     }
 
-    /** Hit counter on the read node; 0 when absent. */
+    /**
+     * Hit counter: the maximum over the write nodes that answered (0 when absent). Both nodes count the same
+     * requests, so the values agree when healthy and the maximum covers a node that was down for a while. A node that
+     * fails is skipped; when every node fails the call throws so the caller keeps the stored value.
+     */
     public long readHitCount(String subjectKey) {
         byte[] key = bytes(prefix + "bh:" + subjectKey);
-        try {
-            return BoundedCalls.call(timeoutMs, () -> {
-                try (RedisConnection c = nodes.readNode().getConnection()) {
-                    byte[] v = c.stringCommands().get(key);
-                    return v == null ? 0L : Long.parseLong(new String(v, StandardCharsets.UTF_8));
-                }
-            });
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalStateException("hit count read failed: " + e, e);
+        List<BoundedCalls.Result<Long>> results = BoundedCalls.fanOut(nodes.writeNodes(), timeoutMs, n -> {
+            try (RedisConnection c = n.factory().getConnection()) {
+                byte[] v = c.stringCommands().get(key);
+                return v == null ? 0L : Long.parseLong(new String(v, StandardCharsets.UTF_8));
+            }
+        });
+        long max = 0;
+        int answered = 0;
+        Throwable lastError = null;
+        for (BoundedCalls.Result<Long> r : results) {
+            if (r.ok()) {
+                answered++;
+                max = Math.max(max, r.value());
+            } else {
+                lastError = r.error();
+            }
         }
+        if (answered == 0) {
+            throw new IllegalStateException("hit count read failed on every write node: " + lastError, lastError);
+        }
+        return max;
     }
 
     private int delete(String subjectKey, String... families) {

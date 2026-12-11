@@ -3,6 +3,7 @@ package kr.co.hectofinancial.common.detection.config;
 import kr.co.hectofinancial.common.detection.engine.BlockRecorder;
 import kr.co.hectofinancial.common.detection.engine.DetectionEngine;
 import kr.co.hectofinancial.common.detection.engine.DetectionEventSink;
+import kr.co.hectofinancial.common.detection.engine.DetectionKeyPrefix;
 import kr.co.hectofinancial.common.detection.engine.DetectionRedisNodes;
 import kr.co.hectofinancial.common.detection.engine.DetectionScriptRunner;
 import kr.co.hectofinancial.common.detection.engine.DualNodeEvaluator;
@@ -48,6 +49,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
@@ -127,12 +129,20 @@ public class DetectionAutoConfiguration {
             return new ScriptExecutorLifecycle(DetectionScriptRunner.newDefaultExecutor());
         }
 
+        /** Resolved once at startup, so every server of one service (same WAR, same name) agrees. */
         @Bean
         @ConditionalOnMissingBean
-        DetectionScriptRunner detectionScriptRunner(ObjectProvider<ObjectMapper> mapper, DetectionProperties props,
+        DetectionKeyPrefix detectionKeyPrefix(DetectionProperties props, Environment env) {
+            return DetectionKeyPrefix.resolve(props.getRedis().getKeyPrefix(),
+                    env.getProperty("spring.application.name"));
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        DetectionScriptRunner detectionScriptRunner(ObjectProvider<ObjectMapper> mapper, DetectionKeyPrefix prefix,
                 ScriptExecutorLifecycle executor) {
-            return new DetectionScriptRunner(mapper.getIfAvailable(ObjectMapper::new),
-                    props.getRedis().getKeyPrefix(), executor.executor());
+            return new DetectionScriptRunner(mapper.getIfAvailable(ObjectMapper::new), prefix.value(),
+                    executor.executor());
         }
     }
 
