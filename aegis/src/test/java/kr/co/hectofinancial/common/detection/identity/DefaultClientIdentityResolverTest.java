@@ -3,10 +3,14 @@ package kr.co.hectofinancial.common.detection.identity;
 import kr.co.hectofinancial.common.detection.config.DetectionProperties;
 import kr.co.hectofinancial.common.detection.core.Dimension;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@ExtendWith(OutputCaptureExtension.class)
 class DefaultClientIdentityResolverTest {
     private final SubjectHasher hasher = new SubjectHasher("secret");
     private final DetectionProperties.Identity props = new DetectionProperties.Identity();
@@ -119,13 +123,15 @@ class DefaultClientIdentityResolverTest {
         assertThat(ci.calls).hasValue(1);
     }
 
-    @Test void resolverException_skipsUserDimension_noPropagation_noValueInLog() {
+    @Test void resolverException_skipsUserDimension_noPropagation_noValueInLog(CapturedOutput output) {
         var resolver = with(new CountingCi(r -> {
             throw new IllegalStateException("token ci-secret-value is broken");
         }));
         var id = resolver.resolve(base());
         assertThat(id.userHash()).isNull();
         assertThat(id.clientIp()).isEqualTo("203.0.113.9");
+        assertThat(output.getAll()).contains("EncryptedCiResolver failed (java.lang.IllegalStateException)")
+                .doesNotContain("ci-secret-value");
     }
 
     @Test void resolverValue_isHashed() {
