@@ -212,6 +212,21 @@ class DetectionJdbcAutoConfigurationTest {
     }
 
     @Test
+    void noDataSource_fallbackSinkLog_cannotBeForgedByClientText(CapturedOutput output) {
+        String evil = "\r\nFORGED\u2028x\u202E";
+        runner().run(ctx -> ctx.getBean(DetectionEventSink.class).publish(new DetectionEvent("ev-forge",
+                java.time.Instant.parse("2026-12-11T00:00:00Z"), "srv", Dimension.USER, "a".repeat(64), "1.2.3.4",
+                null, java.util.Map.of("X-App-Version", "v" + evil), "ua" + evil, "GET", "/p" + evil, RuleId.R01,
+                RuleMode.MONITOR, 11.0, 10.0, Stage.NORMAL, Stage.NORMAL, Action.MONITOR_ONLY, null, "t",
+                "d" + evil)));
+        String line = output.getAll().lines().filter(l -> l.contains("detection event (no evidence DB)"))
+                .findFirst().orElseThrow();
+        assertThat(line).contains("ev-forge").contains("uaFORGEDx").contains("/pFORGEDx").doesNotContain("\u2028")
+                .doesNotContain("\u202E");
+        assertThat(output.getAll()).doesNotContain("\nFORGED").doesNotContain("\rFORGED");
+    }
+
+    @Test
     void withDataSource_noDatabaseWarning(CapturedOutput output) {
         runner().withUserConfiguration(One.class).run(ctx -> assertThat(ctx).hasNotFailed());
         assertThat(output.getAll()).doesNotContain("증적 DB 미설정");

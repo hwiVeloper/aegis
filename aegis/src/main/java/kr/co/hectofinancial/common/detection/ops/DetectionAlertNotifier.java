@@ -12,8 +12,8 @@ import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
  *
  * <p>The library always logs on the {@code aegis.alert} logger itself. Service implementations are called
  * asynchronously on the single {@code aegis-alert} thread, never on a request thread, so they may block briefly; an
- * exception is caught and logged (throttled) and never reaches the request path. Payloads carry hashes only, never a
- * raw CI or device id.
+ * exception is caught and logged (throttled) and never reaches the request path. CI and device appear in payloads only
+ * as hashes, never as a raw CI or device id.
  */
 public interface DetectionAlertNotifier {
 
@@ -43,7 +43,8 @@ public interface DetectionAlertNotifier {
 
     /**
      * A detection evidence event was recorded (first threshold crossing of a rule in a window, MONITOR mode
-     * included). Called once per recorded event; the event carries hashes only.
+     * included). Called once per recorded event; CI and device appear in the event only as hashes (client IP, user
+     * agent, path and the configured evidence headers are included as captured).
      */
     default void detected(DetectionEvent event) {
     }

@@ -1,5 +1,6 @@
 package kr.co.hectofinancial.common.detection.admin;
 
+import kr.co.hectofinancial.common.detection.core.SafeText;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
@@ -113,6 +114,7 @@ public class AdminAuditRepository {
         return admitted[0];
     }
 
+    /** At most {@code maxBytes} UTF-8 bytes; every character {@link SafeText} would strip becomes {@code '?'}. */
     static String clean(String s, int maxBytes) {
         if (s == null) {
             return null;
@@ -122,7 +124,7 @@ public class AdminAuditRepository {
         for (int i = 0; i < s.length(); ) {
             int cp = s.codePointAt(i);
             i += Character.charCount(cp);
-            if (Character.isISOControl(cp)) {
+            if (SafeText.unsafe(cp)) { // control, U+2028/U+2029, bidi and zero-width characters
                 cp = '?';
             }
             int len = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8).length;

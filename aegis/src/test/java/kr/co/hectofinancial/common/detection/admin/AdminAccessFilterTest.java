@@ -113,6 +113,40 @@ class AdminAccessFilterTest {
     }
 
     @Test
+    void operatorIdWithControlCharacters_isRejected_andNeverReachesTheController() throws Exception {
+        for (String op : List.of("ops\u001b[31m", "ops\u2028x", "o\u202Eps")) {
+            AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of(), ips, audit, active());
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", "/admin/rules");
+            req.setRemoteAddr("10.1.2.3");
+            req.addHeader("X-Admin-Api-Key", "k");
+            req.addHeader("X-Operator-Id", op);
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            MockFilterChain chain = new MockFilterChain();
+            f.doFilter(req, res, chain);
+            assertThat(res.getStatus()).as(op).isEqualTo(400);
+            assertThat(res.getContentAsString()).contains("\"code\":\"INVALID_REQUEST\"")
+                    .contains("X-Operator-Id must not contain control characters");
+            assertThat(chain.getRequest()).isNull();
+        }
+        verify(audit, org.mockito.Mockito.times(3)).recordDenied(any(), any(),
+                org.mockito.ArgumentMatchers.eq("INVALID_REQUEST"), any());
+    }
+
+    @Test
+    void operatorIdWithSurroundingSpaces_isTrimmedAndAccepted() throws Exception {
+        AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of(), ips, audit, active());
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/admin/rules");
+        req.setRemoteAddr("10.1.2.3");
+        req.addHeader("X-Admin-Api-Key", "k");
+        req.addHeader("X-Operator-Id", "  hong 길동 ");
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        f.doFilter(req, res, chain);
+        assertThat(chain.getRequest()).isNotNull();
+        assertThat(chain.getRequest().getAttribute(AdminAccessFilter.ATTR_OPERATOR)).isEqualTo("hong 길동");
+    }
+
+    @Test
     void inactive_authorisedCaller_gets503_andNeverReachesTheController() throws Exception {
         AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of("10.0.0.0/8"), ips, audit, inactive());
         MockHttpServletRequest req = new MockHttpServletRequest("GET", "/admin/rules");

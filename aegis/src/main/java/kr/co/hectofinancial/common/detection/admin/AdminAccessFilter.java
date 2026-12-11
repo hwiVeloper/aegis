@@ -1,5 +1,6 @@
 package kr.co.hectofinancial.common.detection.admin;
 
+import kr.co.hectofinancial.common.detection.core.SafeText;
 import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import jakarta.servlet.FilterChain;
@@ -18,9 +19,10 @@ import org.springframework.web.util.UrlPathHelper;
 
 /**
  * Gate of the admin API (only the base-path subtree is handled): client address allow-list (403), then API key
- * (constant-time, 401), then operator id. Fails closed: with no key configured every request is refused. Refusals are audited
- * (throttled) as {@code ACCESS_DENIED}. On success the operator id and canonical client IP are stored as request
- * attributes for the controller. While aegis is inactive ({@link DetectionActivation}: tables missing) the same
+ * (constant-time, 401), then operator id (required, at most {@value #MAX_OPERATOR_BYTES} UTF-8 bytes, no control,
+ * line-separator or format characters; 400). Fails closed: with no key configured every request is refused. Refusals
+ * are audited (throttled) as {@code ACCESS_DENIED}. On success the operator id and canonical client IP are stored as
+ * request attributes for the controller. While aegis is inactive ({@link DetectionActivation}: tables missing) the same
  * checks still run first (normal 401/403/400 answers, so an unauthorised caller learns nothing about the state), but
  * nothing is audited (the tables may not exist); a caller who passes them gets 503 {@code DETECTION_INACTIVE}.
  */
@@ -122,6 +124,12 @@ public class AdminAccessFilter extends OncePerRequestFilter {
         if (operator.getBytes(StandardCharsets.UTF_8).length > MAX_OPERATOR_BYTES) {
             deny(res, path, operatorHeader, clientIp, 400, "INVALID_REQUEST",
                     "X-Operator-Id is too long (max " + MAX_OPERATOR_BYTES + " bytes in UTF-8)");
+            return;
+        }
+        // the id reaches logs, alerts and DB rows: refuse anything SafeText would strip (CR/LF, ESC, U+2028, bidi...)
+        if (!SafeText.of(operator, MAX_OPERATOR_BYTES).equals(operator)) {
+            deny(res, path, operatorHeader, clientIp, 400, "INVALID_REQUEST",
+                    "X-Operator-Id must not contain control characters");
             return;
         }
         if (!activation.isActive()) {

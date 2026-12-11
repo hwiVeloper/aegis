@@ -53,6 +53,33 @@ class EvidenceFallbackLogTest {
     }
 
     @Test
+    void unparseableLine_isLoggedSanitisedAndCapped() throws Exception {
+        Path file = dir.resolve("u.log");
+        EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
+        String garbage = "{broken\u001b[31m\u2028" + "z".repeat(2000);
+        Files.writeString(file, garbage + "\n", java.nio.charset.StandardCharsets.UTF_8);
+
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(EvidenceFallbackLog.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThat(log.readAll()).isEmpty();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        String msg = appender.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                .filter(m -> m.startsWith("Unparseable evidence line")).findFirst().orElseThrow();
+        assertThat(msg).doesNotContain("\u001b").doesNotContain("\u2028").contains("{broken[31m");
+        String logged = msg.substring(msg.indexOf("{broken"));
+        int zs = (int) logged.chars().filter(c -> c == 'z').count();
+        assertThat(logged.getBytes(java.nio.charset.StandardCharsets.UTF_8)).hasSizeLessThanOrEqualTo(512);
+        assertThat(zs).isPositive().isLessThan(512);
+    }
+
+    @Test
     void write_withInterruptFlagSet_stillWritesAndKeepsFlag() throws Exception {
         Path file = dir.resolve("i.log");
         EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());

@@ -266,7 +266,7 @@ public class DetectionProperties implements InitializingBean {
          */
         private List<String> requiredHeaders = new ArrayList<>();
         /**
-         * 값을 증적 EVENT.CLIENT_HEADERS 에 남길 헤더(제어 문자 제거, 64바이트로 자름). Authorization, Cookie,
+         * 값을 증적 EVENT.CLIENT_HEADERS 에 남길 헤더(제어·줄 구분·서식 문자 제거, 64바이트로 자름). Authorization, Cookie,
          * Set-Cookie, Proxy-Authorization, device-id-header 와 예약어 {@code _truncated} 는 넣을 수 없다(기동 실패).
          */
         private List<String> evidenceHeaders = new ArrayList<>();

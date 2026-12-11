@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import kr.co.hectofinancial.common.detection.core.SafeText;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +24,8 @@ import org.slf4j.LoggerFactory;
 public class EvidenceFallbackLog {
 
     private static final Logger LOG = LoggerFactory.getLogger(EvidenceFallbackLog.class);
+    /** An unparseable line (torn, corrupted or tampered) is logged through {@link SafeText} and cut to this size. */
+    static final int MAX_LOGGED_LINE_BYTES = 512;
 
     private final Path file;
     private final ObjectMapper om;
@@ -109,8 +112,8 @@ public class EvidenceFallbackLog {
     }
 
     /**
-     * Events and BLOCK lines of {@code path}. Unparseable lines (e.g. a torn last line after a crash) are logged and
-     * skipped; they remain in the file.
+     * Events and BLOCK lines of {@code path}. Unparseable lines (e.g. a torn last line after a crash) are logged
+     * (sanitised, at most {@value #MAX_LOGGED_LINE_BYTES} bytes of the line) and skipped; they remain in the file.
      */
     public Entries readEntries(Path path) {
         if (!Files.exists(path)) {
@@ -133,7 +136,8 @@ public class EvidenceFallbackLog {
                         events.add(om.treeToValue(node, DetectionEvent.class));
                     }
                 } catch (IOException | IllegalArgumentException ex) {
-                    LOG.error("Unparseable evidence line {} in {}: {}", n, path, line);
+                    LOG.error("Unparseable evidence line {} in {}: {}", n, path,
+                            SafeText.of(line, MAX_LOGGED_LINE_BYTES));
                 }
             }
         } catch (IOException e) {

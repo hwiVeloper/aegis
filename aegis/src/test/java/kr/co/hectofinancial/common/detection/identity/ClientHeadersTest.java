@@ -89,6 +89,16 @@ class ClientHeadersTest {
     }
 
     @Test
+    void sanitize_removesLineSeparatorsAndBidiControls() {
+        assertThat(ClientHeaders.sanitize("1\u2028FORGED\u2029x\u202Ey\u200Bz")).isEqualTo("1FORGEDxyz");
+    }
+
+    @Test
+    void toJson_stripsUnsafeCharactersFromNamesToo() {
+        assertThat(ClientHeaders.toJson(Map.of("X-A\u2028\u202E", "v"))).isEqualTo("{\"X-A\":\"v\"}");
+    }
+
+    @Test
     void fromJson_nullBlankOrBrokenIsNull() {
         assertThat(ClientHeaders.fromJson(null)).isNull();
         assertThat(ClientHeaders.fromJson(" ")).isNull();

@@ -49,6 +49,11 @@ class AdminAuditRepositoryTest {
     }
 
     @Test
+    void clean_masksControlLineSeparatorAndBidiCharacters() {
+        assertThat(AdminAuditRepository.clean("a\r\nb\u2028c\u202Ed\u001b", 64)).isEqualTo("a??b?c?d?");
+    }
+
+    @Test
     void writeFailure_isSwallowed_loggedAndAlerted() {
         DataSource broken = mock(DataSource.class);
         try {

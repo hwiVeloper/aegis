@@ -34,7 +34,9 @@ public class DetectionFallbackAutoConfiguration {
 
     /**
      * Without a {@code DetectionDatabase} the log is the only record of the evidence, so each event (one per rule
-     * window, hashes only) is logged at INFO.
+     * window) is logged at INFO with {@link kr.co.hectofinancial.common.detection.evidence.DetectionEvent#toString()}:
+     * the same fields the evidence row would hold, client text (user agent, path, header values, ...) sanitised and
+     * truncated to the column widths. CI and device appear only as hashes; the client IP is logged as is.
      */
     @Bean
     @ConditionalOnMissingBean

@@ -3,6 +3,7 @@ package kr.co.hectofinancial.common.detection.identity;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import kr.co.hectofinancial.common.detection.core.SafeText;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -11,9 +12,9 @@ import java.util.Map;
 
 /**
  * Sanitising and JSON (de)serialisation of the {@code evidence-headers} values kept with every evidence event
- * (EVENT.CLIENT_HEADERS). Values lose control characters (so a header can never forge log lines or JSON structure) and
- * are capped at {@value #MAX_VALUE_BYTES} UTF-8 bytes; the whole JSON never exceeds {@value #MAX_JSON_BYTES} bytes.
- * Uses a library-private {@link ObjectMapper}, never the host's (R22).
+ * (EVENT.CLIENT_HEADERS). Values lose control, line-separator and format characters ({@link SafeText}, so a header can
+ * never forge log lines or JSON structure) and are capped at {@value #MAX_VALUE_BYTES} UTF-8 bytes; the whole JSON never
+ * exceeds {@value #MAX_JSON_BYTES} bytes. Uses a library-private {@link ObjectMapper}, never the host's (R22).
  */
 public final class ClientHeaders {
 
@@ -28,41 +29,24 @@ public final class ClientHeaders {
     private ClientHeaders() {
     }
 
-    /** Removes ISO control characters (CR, LF, TAB, NUL, ...) and caps the value at 64 UTF-8 bytes. */
+    /**
+     * {@link SafeText#of}: removes control, line/paragraph-separator and format characters (CR, LF, TAB, NUL, ESC,
+     * U+2028, bidi controls, zero-width, ...) and caps the value at 64 UTF-8 bytes.
+     */
     public static String sanitize(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        StringBuilder sb = new StringBuilder(raw.length());
-        raw.codePoints().filter(cp -> !Character.isISOControl(cp)).forEach(sb::appendCodePoint);
-        return truncateUtf8(sb.toString(), MAX_VALUE_BYTES);
+        return SafeText.of(raw, MAX_VALUE_BYTES);
     }
 
     /** Truncates to at most {@code maxBytes} UTF-8 bytes without splitting a code point. */
     public static String truncateUtf8(String s, int maxBytes) {
-        if (s == null) {
-            return null;
-        }
-        if (s.length() <= maxBytes / 3 || s.getBytes(StandardCharsets.UTF_8).length <= maxBytes) {
-            return s;
-        }
-        int bytes = 0;
-        int end = 0;
-        while (end < s.length()) {
-            int cp = s.codePointAt(end);
-            int len = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-            if (bytes + len > maxBytes) {
-                break;
-            }
-            bytes += len;
-            end += Character.charCount(cp);
-        }
-        return s.substring(0, end);
+        return SafeText.truncate(s, maxBytes);
     }
 
     /**
      * {@code {"Name":"value",...}} in map order, at most 1000 UTF-8 bytes; {@code null} for a null or empty map. When it
-     * does not fit, entries are dropped from the end and {@code "_truncated":"true"} is appended.
+     * does not fit, entries are dropped from the end and {@code "_truncated":"true"} is appended. Values are
+     * {@linkplain #sanitize sanitised}; names lose the same characters (they are configured header names, but an event
+     * read back from a tampered fallback file could carry anything).
      */
     public static String toJson(Map<String, String> headers) {
         if (headers == null || headers.isEmpty()) {
@@ -77,7 +61,7 @@ public final class ClientHeaders {
             if (TRUNCATED_KEY.equals(e.getKey())) {
                 marked = true;
             } else {
-                entries.add(Map.entry(e.getKey(), sanitize(e.getValue())));
+                entries.add(Map.entry(SafeText.of(e.getKey(), Integer.MAX_VALUE), sanitize(e.getValue())));
             }
         }
         if (entries.isEmpty() && !marked) {
