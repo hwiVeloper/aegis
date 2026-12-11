@@ -5,7 +5,7 @@ import kr.co.hectofinancial.common.detection.evidence.EvidenceFallbackLog;
 import kr.co.hectofinancial.common.detection.evidence.EvidenceJdbcRepository;
 import kr.co.hectofinancial.common.detection.evidence.EvidenceReimporter;
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
-import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
+import kr.co.hectofinancial.common.detection.ops.CompositeAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionMetrics;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -53,7 +53,7 @@ public class DetectionEvidenceAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(kr.co.hectofinancial.common.detection.engine.DetectionEventSink.class)
     AsyncEvidenceWriter detectionEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog log,
-            DetectionAlertNotifier alert, DetectionProperties props, ObjectProvider<DetectionMetrics> metrics,
+            CompositeAlertNotifier alert, DetectionProperties props, ObjectProvider<DetectionMetrics> metrics,
             DetectionActivation activation) {
         return new AsyncEvidenceWriter(repo, log, alert, props.getEvidence(),
                 metrics.getIfAvailable(() -> new DetectionMetrics(new SimpleMeterRegistry())), activation);

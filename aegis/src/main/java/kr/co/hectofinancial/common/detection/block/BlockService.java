@@ -128,6 +128,11 @@ public class BlockService implements BlockRecorder {
         } catch (RuntimeException e) {
             LOG.warn("Failed to raise manual block alert: {}", e.toString());
         }
+        try {
+            alert.manualBlockChanged(record, false, operatorId);
+        } catch (RuntimeException e) {
+            LOG.warn("Failed to raise manual block alert: {}", e.toString());
+        }
         return record;
     }
 
@@ -163,9 +168,15 @@ public class BlockService implements BlockRecorder {
                         e.toString());
             }
         }
-        return new BlockRecord(before.blockId(), before.dimension(), before.subjectHash(), before.blockType(),
-                before.causeRule(), before.startedAt(), before.expiresAt(), now, operatorId, reason,
-                before.createdBy(), before.createReason(), before.hitCount());
+        BlockRecord released = new BlockRecord(before.blockId(), before.dimension(), before.subjectHash(),
+                before.blockType(), before.causeRule(), before.startedAt(), before.expiresAt(), now, operatorId,
+                reason, before.createdBy(), before.createReason(), before.hitCount());
+        try {
+            alert.manualBlockChanged(released, true, operatorId);
+        } catch (RuntimeException e) {
+            LOG.warn("Failed to raise block release alert: {}", e.toString());
+        }
+        return released;
     }
 
     private void applyStrongestActive(Dimension d, String subjectHash, Instant now, String why) {

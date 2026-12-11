@@ -1,8 +1,10 @@
 package kr.co.hectofinancial.common.detection.ops;
 
+import kr.co.hectofinancial.common.detection.block.BlockRecord;
 import kr.co.hectofinancial.common.detection.core.Dimension;
 import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.Stage;
+import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
 import java.time.Clock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,6 +59,22 @@ public class LoggingAlertNotifier implements DetectionAlertNotifier {
         long s = throttle.tryAcquire("adminAuditFailed");
         if (s >= 0) {
             LOG.warn("admin audit write failed: {}{}", detail, LogThrottle.suffix(s));
+        }
+    }
+
+    /** Once per recorded evidence event (already rate-limited by the window); hashes only. */
+    @Override
+    public void detected(DetectionEvent e) {
+        LOG.info("detected rule={} mode={} dimension={} subject={} observed={} threshold={}", e.ruleId(),
+                e.ruleMode(), e.dimension(), e.subjectHash(), e.observed(), e.threshold());
+    }
+
+    /** A manual block is already logged by {@link #blockStarted}; only the release is logged here. */
+    @Override
+    public void manualBlockChanged(BlockRecord record, boolean released, String operator) {
+        if (released) {
+            LOG.warn("manual block released block={} dimension={} subject={} operator={}", record.blockId(),
+                    record.dimension(), record.subjectHash(), operator);
         }
     }
 }

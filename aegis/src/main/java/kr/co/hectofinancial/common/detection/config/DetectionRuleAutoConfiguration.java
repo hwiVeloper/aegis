@@ -1,7 +1,7 @@
 package kr.co.hectofinancial.common.detection.config;
 
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
-import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
+import kr.co.hectofinancial.common.detection.ops.CompositeAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import kr.co.hectofinancial.common.detection.rule.JdbcRuleProvider;
 import kr.co.hectofinancial.common.detection.rule.PropertiesRuleProvider;
@@ -46,7 +46,7 @@ public class DetectionRuleAutoConfiguration {
     @ConditionalOnBean(JdbcRuleProvider.class)
     @ConditionalOnMissingBean
     RuleAdminService detectionRuleAdminService(DetectionDatabase db, JdbcRuleProvider provider,
-            DetectionAlertNotifier alert) {
+            CompositeAlertNotifier alert) {
         return new RuleAdminService(db.dataSource(), db.tables(), provider, alert);
     }
 }

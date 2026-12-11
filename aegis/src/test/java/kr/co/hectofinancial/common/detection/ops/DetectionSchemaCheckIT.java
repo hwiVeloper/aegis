@@ -140,6 +140,7 @@ class DetectionSchemaCheckIT {
 
     static final class RecordingAlert implements DetectionAlertNotifier {
         final List<String> inactive = new CopyOnWriteArrayList<>();
+        final List<String> threads = new CopyOnWriteArrayList<>();
 
         @Override
         public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
@@ -159,6 +160,7 @@ class DetectionSchemaCheckIT {
 
         @Override
         public void detectionInactive(String reason) {
+            threads.add(Thread.currentThread().getName());
             inactive.add(reason);
         }
     }
@@ -182,7 +184,9 @@ class DetectionSchemaCheckIT {
     static void assertInactive(MockMvc mvc, DetectionActivation activation, DetectionScheduler scheduler,
             RecordingAlert alert, String prefix) throws Exception {
         assertThat(activation.isActive()).isFalse();
-        assertThat(alert.inactive).hasSize(1);
+        // the alert reaches the service bean asynchronously, on the aegis-alert thread
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(alert.inactive).hasSize(1));
+        assertThat(alert.threads).containsExactly("aegis-alert");
         assertThat(scheduler.taskNames()).isEmpty();
         assertThat(scheduler.isRunning()).isFalse();
 
@@ -211,7 +215,8 @@ class DetectionSchemaCheckIT {
         // nothing was written: no rule seed, no audit row
         assertThat(rows(prefix + "RULE")).isZero();
         assertThat(rows(prefix + "ADMIN_AUDIT")).isZero();
-        assertThat(alert.inactive).hasSize(1);
+        // the alert reaches the service bean asynchronously, on the aegis-alert thread
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(alert.inactive).hasSize(1));
     }
 
     @Nested
@@ -308,7 +313,8 @@ class DetectionSchemaCheckIT {
             await().atMost(Duration.ofSeconds(10)).until(() -> !activation.isActive());
             await().atMost(Duration.ofSeconds(10)).until(() -> !scheduler.isRunning());
             assertThat(scheduler.taskNames()).isEmpty();
-            assertThat(alert.inactive).hasSize(1);
+            // the alert reaches the service bean asynchronously, on the aegis-alert thread
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(alert.inactive).hasSize(1));
             assertThat(logs(Level.ERROR, "SCD_EVENT")).hasSize(1);
             RedisTestSupport.flushAll(); // jobs ran while active; from now on nothing may touch Redis
             assertInactive(mvc, activation, scheduler, alert, "SCD_");

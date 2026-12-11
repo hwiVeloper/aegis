@@ -3,8 +3,6 @@ package kr.co.hectofinancial.common.detection.config;
 import kr.co.hectofinancial.common.detection.engine.BlockRecorder;
 import kr.co.hectofinancial.common.detection.engine.DetectionEventSink;
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
-import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
-import kr.co.hectofinancial.common.detection.ops.LoggingAlertNotifier;
 import kr.co.hectofinancial.common.detection.rule.PropertiesRuleProvider;
 import kr.co.hectofinancial.common.detection.rule.RuleProvider;
 import org.slf4j.Logger;
@@ -49,11 +47,5 @@ public class DetectionFallbackAutoConfiguration {
     @ConditionalOnMissingBean
     DetectionActivation detectionActivation() {
         return new DetectionActivation();
-    }
-
-    @Bean
-    @ConditionalOnMissingBean
-    DetectionAlertNotifier detectionAlertNotifier() {
-        return new LoggingAlertNotifier();
     }
 }

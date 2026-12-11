@@ -15,6 +15,8 @@ import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
 import kr.co.hectofinancial.common.detection.identity.DefaultClientIdentityResolver;
 import kr.co.hectofinancial.common.detection.identity.SubjectHasher;
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
+import kr.co.hectofinancial.common.detection.ops.AsyncAlertDispatcher;
+import kr.co.hectofinancial.common.detection.ops.CompositeAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionMetrics;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
@@ -74,6 +76,25 @@ public class DetectionAutoConfiguration {
     @Configuration(proxyBeanMethods = false)
     @Order(1)
     static class Core {
+
+        /** Runs service alert code on the {@code aegis-alert} thread; closed (drained) with the context. */
+        @Bean
+        AsyncAlertDispatcher detectionAlertDispatcher(DetectionProperties props) {
+            return new AsyncAlertDispatcher(props.getAlert().getQueueCapacity(),
+                    props.getAlert().getShutdownWaitMs());
+        }
+
+        /**
+         * The only alert bean library classes inject (by this concrete type, so service beans of
+         * {@link DetectionAlertNotifier} are neither ambiguous nor able to replace it): logs always, then calls every
+         * service-defined notifier asynchronously. Not conditional, so it exists for every consumer whatever the
+         * auto-configuration order.
+         */
+        @Bean
+        CompositeAlertNotifier detectionAlertNotifier(AsyncAlertDispatcher dispatcher,
+                ObjectProvider<DetectionAlertNotifier> serviceNotifiers) {
+            return new CompositeAlertNotifier(new LoggingAlertNotifier(), dispatcher, serviceNotifiers);
+        }
 
         @Bean
         @ConditionalOnMissingBean
@@ -164,7 +185,7 @@ public class DetectionAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean
         DualNodeEvaluator detectionDualNodeEvaluator(DetectionRedisNodes nodes, DetectionScriptRunner runner,
-                DetectionProperties props, DetectionAlertNotifier alert, DetectionMetrics metrics) {
+                DetectionProperties props, CompositeAlertNotifier alert, DetectionMetrics metrics) {
             return new DualNodeEvaluator(nodes, runner, props.getRedis().getNodeTimeoutMs(), alert, metrics);
         }
 
@@ -172,7 +193,7 @@ public class DetectionAutoConfiguration {
         @ConditionalOnMissingBean
         DetectionEngine detectionEngine(RuleProvider rules, RequestPathMatcher matcher, ClientAnomalyRule anomaly,
                 DualNodeEvaluator evaluator, EscalationPolicy policy, DetectionEventSink sink,
-                BlockRecorder blockRecorder, DetectionAlertNotifier alert, ObjectProvider<Clock> clock,
+                BlockRecorder blockRecorder, CompositeAlertNotifier alert, ObjectProvider<Clock> clock,
                 DetectionProperties props, DetectionMetrics metrics) {
             return new DetectionEngine(rules, matcher, anomaly, evaluator, policy, sink, blockRecorder, alert,
                     clock.getIfAvailable(Clock::systemUTC), serverId(props), props.isForceMonitor(),

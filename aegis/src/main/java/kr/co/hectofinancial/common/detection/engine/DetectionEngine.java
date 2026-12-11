@@ -297,5 +297,10 @@ public class DetectionEngine {
         } catch (RuntimeException ex) {
             LOG.warn("Failed to publish detection event", ex);
         }
+        try {
+            alert.detected(e);
+        } catch (RuntimeException ex) {
+            LOG.warn("Failed to raise detected alert: {}", ex.toString());
+        }
     }
 }

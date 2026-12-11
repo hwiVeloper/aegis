@@ -1,7 +1,7 @@
 package kr.co.hectofinancial.common.detection.config;
 
 import kr.co.hectofinancial.common.detection.admin.AdminAuditRepository;
-import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
+import kr.co.hectofinancial.common.detection.ops.CompositeAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import kr.co.hectofinancial.common.detection.ops.EvidencePurgeJob;
 import kr.co.hectofinancial.common.detection.ops.RedisJobLock;
@@ -42,7 +42,7 @@ public class DetectionPurgeAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean
         EvidencePurgeJob detectionEvidencePurgeJob(DetectionDatabase db, RedisJobLock lock,
-                ObjectProvider<AdminAuditRepository> auditBean, DetectionAlertNotifier alert,
+                ObjectProvider<AdminAuditRepository> auditBean, CompositeAlertNotifier alert,
                 ObjectProvider<Clock> clockProvider, DetectionProperties props, DetectionScheduler scheduler) {
             Clock clock = clockProvider.getIfAvailable(Clock::systemUTC);
             // the admin API (and its audit repository) may be disabled or absent: audit through the same class

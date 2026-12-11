@@ -37,6 +37,7 @@ public class DetectionProperties implements InitializingBean {
     private Admin admin = new Admin();
     private Web web = new Web();
     private Jdbc jdbc = new Jdbc();
+    private Alert alert = new Alert();
 
     private static Map<RuleId, RuleSeed> defaultRules() {
         Map<RuleId, RuleSeed> m = new EnumMap<>(RuleId.class);
@@ -195,6 +196,21 @@ public class DetectionProperties implements InitializingBean {
     public void setAdmin(Admin admin) { this.admin = admin; }
     public Jdbc getJdbc() { return jdbc; }
     public void setJdbc(Jdbc jdbc) { this.jdbc = jdbc; }
+    public Alert getAlert() { return alert; }
+    public void setAlert(Alert alert) { this.alert = alert; }
+
+    /** 서비스가 구현한 {@code DetectionAlertNotifier} 를 호출하는 비동기 알림 처리({@code detection.alert.*}). */
+    public static class Alert {
+        /** 서비스 알림 대기열 용량(실행 중 포함). 가득 차면 새 알림은 버리고 건수만 로그로 남긴다. */
+        private int queueCapacity = 1000;
+        /** 종료 시 남은 알림을 처리하기 위해 기다리는 최대 시간(ms). 넘으면 나머지는 버린다. */
+        private long shutdownWaitMs = 5000;
+
+        public int getQueueCapacity() { return queueCapacity; }
+        public void setQueueCapacity(int v) { this.queueCapacity = v; }
+        public long getShutdownWaitMs() { return shutdownWaitMs; }
+        public void setShutdownWaitMs(long v) { this.shutdownWaitMs = v; }
+    }
 
     /** Database selection and table naming ({@code detection.jdbc.*}). */
     public static class Jdbc {

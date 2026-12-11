@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -255,6 +256,40 @@ class DetectionEngineTest {
         assertThat(ev.observed()).isEqualTo(11.0);
         assertThat(ev.detail()).isNull();
         verify(recorder, never()).recordSystemBlock(any(), any(), any(), any(), anyLong());
+    }
+
+    @Test void monitorFirstCrossing_raisesDetectedOnce_withHashedEvent_noRawDeviceId() {
+        ruleList = rules(RuleMode.MONITOR, RuleMode.MONITOR);
+        SubjectResult crossing = new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL,
+                Stage.THROTTLE, List.of(new Violation(RuleId.R01, false, true, 11, 10)));
+        evaluatorReturns(crossing);
+        engine().evaluatePostAuth(REQ, id("u1", "device-hash-1", "okhttp"), null);
+
+        ArgumentCaptor<DetectionEvent> cap = ArgumentCaptor.forClass(DetectionEvent.class);
+        verify(alert, times(1)).detected(cap.capture());
+        assertThat(cap.getValue()).isSameAs(events.get(0));
+        assertThat(cap.getValue().ruleMode()).isEqualTo(RuleMode.MONITOR);
+        assertThat(cap.getValue().subjectHash()).isEqualTo("u1");
+        assertThat(cap.getValue().toString()).doesNotContain("raw-device-id");
+    }
+
+    @Test void sameWindowRepeatedExceed_noFurtherDetected() {
+        ruleList = rules(RuleMode.MONITOR, RuleMode.MONITOR);
+        SubjectResult repeat = new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL, Stage.NORMAL,
+                List.of(new Violation(RuleId.R01, false, false, 12, 10)));
+        evaluatorReturns(repeat);
+        engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        assertThat(events).isEmpty();
+        verify(alert, never()).detected(any());
+    }
+
+    @Test void detectedAlertFailure_neverBreaksTheRequest() {
+        ruleList = rules(RuleMode.MONITOR, RuleMode.MONITOR);
+        evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL, Stage.THROTTLE,
+                List.of(new Violation(RuleId.R01, false, true, 11, 10))));
+        org.mockito.Mockito.doThrow(new IllegalStateException("boom")).when(alert).detected(any());
+        assertThat(engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null)).isEqualTo(Decision.allow());
+        assertThat(events).hasSize(1);
     }
 
     @Test void monitorViolation_eventHasWouldBeAction() {

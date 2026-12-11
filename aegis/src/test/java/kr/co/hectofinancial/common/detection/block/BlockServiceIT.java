@@ -90,6 +90,22 @@ class BlockServiceIT {
     }
 
     @Test
+    void manualBlockAndRelease_notifyManualBlockChanged() {
+        List<String> seen = new java.util.ArrayList<>();
+        BlockService svc = new BlockService(repo, writer, new NoopAlert() {
+            @Override
+            public void manualBlockChanged(BlockRecord record, boolean released, String operator) {
+                seen.add(record.blockId() + ":" + released + ":" + operator + ":" + (record.releasedAt() != null));
+            }
+        }, Clock.systemUTC(), LONG_BLOCK_SECONDS);
+
+        BlockRecord r = svc.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "fraud", "op1");
+        assertThat(seen).containsExactly(r.blockId() + ":false:op1:false");
+        svc.release(r.blockId(), "mistake", "op2");
+        assertThat(seen).containsExactly(r.blockId() + ":false:op1:false", r.blockId() + ":true:op2:true");
+    }
+
+    @Test
     void manualBlock_indefinite_usesLongBlockTtlAndNullExpiry() {
         BlockRecord r = service.manualBlock(Dimension.IP, "10.0.0.1", null, "abuse", "op1");
         assertThat(r.expiresAt()).isNull();
@@ -701,7 +717,7 @@ class BlockServiceIT {
         assertThat(s.blockedStage()).isEqualTo(Stage.MANUAL_BLOCK);
     }
 
-    private static final class NoopAlert implements DetectionAlertNotifier {
+    private static class NoopAlert implements DetectionAlertNotifier {
         @Override
         public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
         }

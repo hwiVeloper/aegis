@@ -11,7 +11,7 @@ import kr.co.hectofinancial.common.detection.evidence.EvidenceReimporter;
 import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
 import kr.co.hectofinancial.common.detection.identity.SubjectHasher;
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
-import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
+import kr.co.hectofinancial.common.detection.ops.CompositeAlertNotifier;
 import kr.co.hectofinancial.common.detection.rule.RuleAdminService;
 import kr.co.hectofinancial.common.detection.rule.RuleProvider;
 import jakarta.servlet.DispatcherType;
@@ -50,7 +50,7 @@ public class DetectionAdminAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    AdminAuditRepository detectionAdminAuditRepository(DetectionDatabase db, DetectionAlertNotifier alert,
+    AdminAuditRepository detectionAdminAuditRepository(DetectionDatabase db, CompositeAlertNotifier alert,
             ObjectProvider<Clock> clock) {
         return new AdminAuditRepository(db.dataSource(), db.tables(), alert, clock.getIfAvailable(Clock::systemUTC));
     }

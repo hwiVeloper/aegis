@@ -138,7 +138,7 @@ DEVICE 차원은 `THROTTLE` 까지만 올라갑니다(IP 는 `TEMP_BLOCK`, USER 
 10. **룰 시드:** yml 의 `detection.rules.*` 는 `DTC_RULE` 이 비어 있을 때만 시드로 쓰입니다. 이후에는 DB(운영 API)가 원본입니다. 데모 시드: R01·R03·R07 `ENFORCE`, 나머지 `MONITOR`; R04 경로 `/api/accounts, /api/accounts/*, /api/transactions`, R05 경로 `/api/accounts/{id}`(`idVariable: id`), R07 헤더 예외 `/web/**`(웹뷰). `PARAMS_JSON` 과 변경 이력 스냅샷은 4,000바이트(UTF-8, 한글 3바이트) 이하여야 하며 넘으면 400 입니다.
 11. **룰 파라미터와 순차 배포:** `PARAMS_JSON` 은 모르는 필드를 거부합니다(`FAIL_ON_UNKNOWN_PROPERTIES`, R22). 새 버전이 파라미터 필드를 추가한 경우 **모든 서버가 새 버전으로 올라간 뒤에** 그 필드를 운영 API 로 쓰세요. 순차 배포 중에 쓰면 구버전 서버는 그 행을 무효로 보고 이전 값을 유지(WARN 로그)하므로 서버마다 룰이 달라집니다.
 12. **제외 대상:** `detection.exclusions.ips` 는 단일 IP(표기 무관, 정규화 비교)와 CIDR(`10.0.0.0/8`)을 받습니다. 잘못된 값은 기동 실패로 알려 줍니다. `exclusions.paths` 는 경로 패턴, `exclusions.subject-hashes` 는 HMAC 해시입니다.
-13. **알림 구현:** 사내 `DetectionAlertNotifier` 빈의 `blockStarted` 는 **요청 스레드에서** 호출됩니다(차단이 시작된 그 요청). 메신저·메일 전송처럼 느린 작업은 자체 비동기 큐로 넘기고 즉시 반환하게 구현하세요. 막히면 해당 요청 응답이 늦어집니다.
+13. **알림 구현:** 사내 알림 API 등은 `DetectionAlertNotifier` 를 빈으로 구현하고 필요한 메서드만 재정의하세요(전부 `default` 빈 구현). 라이브러리는 항상 `detection.alert` 로거에 기록하고, 구현은 별도 `aegis-alert` 스레드에서 **비동기로** 호출합니다(요청 스레드가 아님). 예외는 잡아 60초에 1회 WARN 으로만 남기고, 대기열(`detection.alert.queue-capacity`, 기본 1000)이 가득 차면 새 알림을 버리고 건수를 로그로 남깁니다. 종료 시 `detection.alert.shutdown-wait-ms`(기본 5000) 동안 남은 알림을 처리합니다.
 
 ## 5. 룰·단계 요약
 
@@ -202,5 +202,5 @@ Redis 키는 접두사 `det:` 를 쓰고 모든 키에 TTL 이 있습니다. 판
 - **보관/정리:** 기본 365일(`detection.evidence.retention-days`, 최소 1). 매일 03:30(`detection.schedule.purge-cron`, JVM 기본 시간대) 정리 배치가 도는데, 서버 여러 대가 동시에 실행하지 않도록 Redis 락을 씁니다. 사내 보관 규정이 다르면 설정만 바꿉니다.
 - **주기:** 룰 갱신 30초(`detection.schedule.rule-refresh-ms`), 차단 동기화 60초(`block-sync-ms`; Oracle 의 유효 차단을 양쪽 Redis 에 다시 써서 노드 재시작 후에도 복구).
 - **메트릭(Micrometer, `/actuator/metrics/<이름>`):** `detection.decisions`(tag `action`; 요청당 최종 판정 1회), `detection.violations`(tag `rule`, `enforce`), `detection.redis.node.errors`(tag `node`), `detection.evaluation.duration`(Redis 판정 시간), `detection.evidence.fallback`(폴백 파일로 우회한 이벤트 수), `detection.evidence.queue.size`(증적 큐 길이). 태그 값은 룰ID·조치·노드명뿐이며 고객/IP/경로는 쓰지 않습니다.
-- **알림:** Redis 노드 장애, 증적 폴백, 차단 시작, 룰 변경은 `DetectionAlertNotifier` 로 전달됩니다. 기본 구현은 로그입니다(장애성 알림은 60초에 1회로 제한). 사내 알림 시스템에 연결하려면 이 인터페이스의 빈을 등록하세요. `blockStarted` 는 요청 스레드에서 불리므로 **막히지 않게**(자체 비동기 전송) 구현해야 합니다(4절 13).
+- **알림:** Redis 노드 장애, 증적 폴백, 차단 시작, 룰 변경, 탐지 증적 기록(`detected`), 수동 차단/해제(`manualBlockChanged`), 비활성화(`detectionInactive`)가 `DetectionAlertNotifier` 로 전달됩니다. 라이브러리는 항상 로그를 남기고(장애성 알림은 60초에 1회로 제한), 서비스가 정의한 `DetectionAlertNotifier` 빈은 추가로 비동기 호출됩니다(4절 13). 빈이 없으면 로그만 남습니다.
 - **fail-open:** 탐지 로직의 어떤 예외도 요청을 실패시키지 않습니다. Redis 2대가 모두 실패/타임아웃이면 통과시키고 오류를 기록·알림합니다.

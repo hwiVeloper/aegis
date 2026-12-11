@@ -10,7 +10,7 @@ import kr.co.hectofinancial.common.detection.engine.DetectionKeyPrefix;
 import kr.co.hectofinancial.common.detection.engine.DetectionRedisNodes;
 import kr.co.hectofinancial.common.detection.evidence.EvidenceFallbackLog;
 import kr.co.hectofinancial.common.detection.evidence.FallbackBlock;
-import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
+import kr.co.hectofinancial.common.detection.ops.CompositeAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import kr.co.hectofinancial.common.detection.ops.RedisJobLock;
 import java.time.Clock;
@@ -66,7 +66,7 @@ public class DetectionBlockAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     SystemBlockWriter detectionSystemBlockWriter(DetectionProperties props,
-            ObjectProvider<EvidenceFallbackLog> fallbackLog, DetectionAlertNotifier alert) {
+            ObjectProvider<EvidenceFallbackLog> fallbackLog, CompositeAlertNotifier alert) {
         EvidenceFallbackLog log = fallbackLog.getIfAvailable();
         return new SystemBlockWriter(props.getEvidence().getBlockQueueCapacity(),
                 SystemBlockWriter.DEFAULT_SHUTDOWN_WAIT_MS, block -> {
@@ -86,7 +86,7 @@ public class DetectionBlockAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(BlockRecorder.class)
     BlockService detectionBlockService(BlockRepository repository, BlockRedisWriter writer,
-            DetectionAlertNotifier alert, ObjectProvider<Clock> clock, DetectionProperties props,
+            CompositeAlertNotifier alert, ObjectProvider<Clock> clock, DetectionProperties props,
             SystemBlockWriter systemBlocks) {
         return new BlockService(repository, writer, alert, clock.getIfAvailable(Clock::systemUTC),
                 props.getEscalation().getLongBlockSeconds(), systemBlocks);

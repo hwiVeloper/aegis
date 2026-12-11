@@ -3,6 +3,7 @@ package kr.co.hectofinancial.common.detection.config;
 import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
 import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
+import kr.co.hectofinancial.common.detection.ops.CompositeAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionSchemaCheck;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
@@ -58,10 +59,14 @@ public class DetectionJdbcAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     @DependsOnDatabaseInitialization
-    DetectionSchemaCheck detectionSchemaCheck(DetectionDatabase db, ObjectProvider<DetectionAlertNotifier> alert,
+    DetectionSchemaCheck detectionSchemaCheck(DetectionDatabase db, ObjectProvider<CompositeAlertNotifier> alert,
             ObjectProvider<DetectionScheduler> scheduler, DetectionProperties props) {
-        return new DetectionSchemaCheck(db, new DetectionActivation(), alert.getIfAvailable(LoggingAlertNotifier::new),
+        return new DetectionSchemaCheck(db, new DetectionActivation(), orLogging(alert.getIfAvailable()),
                 scheduler.getIfAvailable(), props.getJdbc().getSchemaRecheckMs());
+    }
+
+    private static DetectionAlertNotifier orLogging(DetectionAlertNotifier n) {
+        return n != null ? n : new LoggingAlertNotifier();
     }
 
     /** Created only after the startup table check has decided (or scheduled its re-checks). */
