@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 
 /**
  * The one alert bean the library itself uses ({@code detectionAlertNotifier}); library classes inject this concrete
@@ -20,14 +21,14 @@ import org.springframework.beans.factory.ObjectProvider;
  * beans are looked up lazily on that thread at the first alert: nothing of the service runs on a request thread or
  * while this bean is created (the startup table check raises its alert before most beans exist).
  */
-public class CompositeAlertNotifier implements DetectionAlertNotifier {
+public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInitializingSingleton {
 
     private static final Logger LOG = LoggerFactory.getLogger(CompositeAlertNotifier.class);
 
     private final LoggingAlertNotifier logging;
     private final AsyncAlertDispatcher dispatcher;
     private final ObjectProvider<DetectionAlertNotifier> beans;
-    /** Only touched by the dispatcher thread. */
+    /** Set once on the main thread after all singletons exist; the alert thread only reads it. */
     private volatile List<DetectionAlertNotifier> hosts;
 
     public CompositeAlertNotifier(LoggingAlertNotifier logging, AsyncAlertDispatcher dispatcher,
@@ -35,6 +36,26 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier {
         this.logging = logging;
         this.dispatcher = dispatcher;
         this.beans = beans;
+    }
+
+    /**
+     * Resolves the service notifiers on the starting thread (never a request thread, never racing context close), so
+     * their construction stays off the alert thread. Alerts raised earlier (the startup table check) fall back to a
+     * lazy lookup on the alert thread.
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
+        try {
+            hosts = lookup();
+        } catch (RuntimeException e) {
+            LOG.warn("service alert notifiers could not be resolved at startup: {}", e.toString());
+        }
+    }
+
+    private List<DetectionAlertNotifier> lookup() {
+        return beans.orderedStream()
+                .filter(n -> !(n instanceof CompositeAlertNotifier) && !(n instanceof LoggingAlertNotifier))
+                .toList();
     }
 
     @Override
@@ -102,9 +123,7 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier {
         List<DetectionAlertNotifier> h = hosts;
         if (h == null) {
             try {
-                h = beans.orderedStream()
-                        .filter(n -> !(n instanceof CompositeAlertNotifier) && !(n instanceof LoggingAlertNotifier))
-                        .toList();
+                h = lookup();
                 hosts = h;
             } catch (RuntimeException e) {
                 dispatcher.failed(type, null, e);

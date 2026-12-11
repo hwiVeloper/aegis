@@ -69,12 +69,10 @@ public class LoggingAlertNotifier implements DetectionAlertNotifier {
                 e.ruleMode(), e.dimension(), e.subjectHash(), e.observed(), e.threshold());
     }
 
-    /** A manual block is already logged by {@link #blockStarted}; only the release is logged here. */
+    /** Manual blocks and releases are operator actions: both are always logged (never throttled). */
     @Override
     public void manualBlockChanged(BlockRecord record, boolean released, String operator) {
-        if (released) {
-            LOG.warn("manual block released block={} dimension={} subject={} operator={}", record.blockId(),
-                    record.dimension(), record.subjectHash(), operator);
-        }
+        LOG.warn("manual block {} block={} dimension={} subject={} operator={}", released ? "released" : "started",
+                record.blockId(), record.dimension(), record.subjectHash(), operator);
     }
 }

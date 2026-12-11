@@ -124,11 +124,6 @@ public class BlockService implements BlockRecorder {
             LOG.warn("manual block {} saved but Redis write failed; block sync will apply it: {}", id, e.toString());
         }
         try {
-            alert.blockStarted(d, subjectHash, Stage.MANUAL_BLOCK, null);
-        } catch (RuntimeException e) {
-            LOG.warn("Failed to raise manual block alert: {}", e.toString());
-        }
-        try {
             alert.manualBlockChanged(record, false, operatorId);
         } catch (RuntimeException e) {
             LOG.warn("Failed to raise manual block alert: {}", e.toString());

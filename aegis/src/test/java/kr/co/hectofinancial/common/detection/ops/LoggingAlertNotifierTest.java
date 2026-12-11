@@ -85,4 +85,15 @@ class LoggingAlertNotifierTest {
         }
         assertThat(messages()).hasSize(6).noneMatch(m -> m.contains("suppressed"));
     }
+
+    @Test
+    void manualBlockAndRelease_areBothLogged_neverThrottled() {
+        var rec = new kr.co.hectofinancial.common.detection.block.BlockRecord(7, Dimension.USER, "h", Stage.MANUAL_BLOCK,
+                null, Instant.parse("2026-12-10T00:00:00Z"), null, null, null, null, "op1", "why", 0);
+        notifier.manualBlockChanged(rec, false, "op1");
+        notifier.manualBlockChanged(rec, true, "op2");
+        assertThat(messages()).hasSize(2);
+        assertThat(messages().get(0)).contains("manual block started").contains("block=7").contains("operator=op1");
+        assertThat(messages().get(1)).contains("manual block released").contains("operator=op2");
+    }
 }

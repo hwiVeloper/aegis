@@ -94,6 +94,11 @@ class BlockServiceIT {
         List<String> seen = new java.util.ArrayList<>();
         BlockService svc = new BlockService(repo, writer, new NoopAlert() {
             @Override
+            public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
+                seen.add("UNEXPECTED blockStarted");
+            }
+
+            @Override
             public void manualBlockChanged(BlockRecord record, boolean released, String operator) {
                 seen.add(record.blockId() + ":" + released + ":" + operator + ":" + (record.releasedAt() != null));
             }
