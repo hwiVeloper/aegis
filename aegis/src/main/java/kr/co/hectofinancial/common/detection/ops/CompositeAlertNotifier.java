@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.BeanFactoryAware;
+import org.springframework.beans.factory.BeanFactoryUtils;
 import org.springframework.beans.factory.BeanNameAware;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -65,12 +66,16 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
         this.beanName = name;
     }
 
-    /** Bean definitions are complete here, so "no service notifier at all" is known before any alert. */
+    /**
+     * Bean definitions are complete here, so "no service notifier at all" is known before any alert. Ancestor contexts
+     * count too: {@link #lookup()} also finds notifiers defined only in a parent context.
+     */
     @Override
     public void setBeanFactory(BeanFactory beanFactory) {
         if (beanFactory instanceof ConfigurableListableBeanFactory f) {
             factory = f;
-            hostDefinitions = Arrays.stream(f.getBeanNamesForType(DetectionAlertNotifier.class, true, false))
+            hostDefinitions = Arrays.stream(BeanFactoryUtils.beanNamesForTypeIncludingAncestors(f,
+                            DetectionAlertNotifier.class, true, false))
                     .anyMatch(n -> !n.equals(beanName));
         }
     }
@@ -99,7 +104,11 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
                 .toList();
     }
 
-    /** Makes every service notifier bean depend on the dispatcher, so it is destroyed only after the drain. */
+    /**
+     * Makes every service notifier bean of this context depend on the dispatcher, so it is destroyed only after the
+     * drain. Notifiers of a parent context are not registered (only local beans are looked at): a parent outlives its
+     * children, so they are still alive while this context's dispatcher drains.
+     */
     private void outliveDispatcher(List<DetectionAlertNotifier> list) {
         if (factory == null || list.isEmpty()) {
             return;

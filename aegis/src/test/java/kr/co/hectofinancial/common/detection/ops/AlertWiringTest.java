@@ -96,6 +96,32 @@ class AlertWiringTest {
         }
     }
 
+    static final List<String> PARENT_INACTIVE_SEEN = new CopyOnWriteArrayList<>();
+
+    /** A service notifier that lives only in the parent context. */
+    @Configuration(proxyBeanMethods = false)
+    static class ParentHost {
+        @Bean
+        DetectionAlertNotifier parentHost() {
+            return new DetectionAlertNotifier() {
+                @Override
+                public void detectionInactive(String reason) {
+                    PARENT_INACTIVE_SEEN.add(reason);
+                }
+            };
+        }
+    }
+
+    /** Raises an alert while the child context is still starting; the child defines no notifier of its own. */
+    @Configuration(proxyBeanMethods = false)
+    static class EarlyAlertOnly {
+        @Bean
+        Object earlyRaiser(CompositeAlertNotifier alert) {
+            alert.detectionInactive("early-child");
+            return new Object();
+        }
+    }
+
     /** Created after the alert beans, so it would be destroyed before them without a registered dependency. */
     static class SlowDisposableHost implements DetectionAlertNotifier, org.springframework.beans.factory.DisposableBean {
         private volatile boolean destroyed;
@@ -165,6 +191,7 @@ class AlertWiringTest {
         HOST_CREATED_ON.clear();
         INACTIVE_SEEN.clear();
         AFTER_DESTROY.clear();
+        PARENT_INACTIVE_SEEN.clear();
         logger = (Logger) LoggerFactory.getLogger("aegis.alert");
         appender.start();
         logger.addAppender(appender);
@@ -243,6 +270,18 @@ class AlertWiringTest {
             assertThat(INACTIVE_SEEN).containsExactly("early");
             assertThat(HOST_CREATED_ON).hasSize(1).doesNotContain("aegis-alert");
         });
+    }
+
+    @Test
+    void alertRaisedDuringStartup_reachesNotifierDefinedOnlyInParentContext() {
+        try (org.springframework.context.annotation.AnnotationConfigApplicationContext parent =
+                new org.springframework.context.annotation.AnnotationConfigApplicationContext(ParentHost.class)) {
+            runner.withParent(parent).withUserConfiguration(EarlyAlertOnly.class).run(ctx -> {
+                assertThat(ctx).hasNotFailed();
+                await().atMost(10, TimeUnit.SECONDS).until(() -> PARENT_INACTIVE_SEEN.size() == 1);
+                assertThat(PARENT_INACTIVE_SEEN).containsExactly("early-child");
+            });
+        }
     }
 
     @Test
