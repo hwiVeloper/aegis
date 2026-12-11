@@ -323,6 +323,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 | WARN | `aegis 테이블 확인 불가, 탐지는 활성 유지(fail-open)하고 60000 ms 후 다시 확인: ...` | 기동 때 DB 에 못 붙음 |
 | WARN | `증적 DB 미설정: DataSource 빈이 없어 증적은 로그로만 남음(차단 이력·룰 테이블·운영 API·보관 정리 없음). DataSource 를 등록하세요(여러 개면 aegis.jdbc.data-source 로 지정)` | DataSource 가 없어 증적이 DB 에 남지 않음(탐지·차단은 동작) |
 | WARN | `증적 DB 미설정: DataSource 빈 [<이름>] 이 DetectionJdbcAutoConfiguration 보다 늦게 등록되어 쓰지 못함, 증적은 로그로만 남음. 그 빈을 등록하는 자동 구성에 before = DetectionJdbcAutoConfiguration.class 를 지정하거나 일반 @Configuration 에서 등록하세요` | DataSource 가 aegis 보다 늦게 등록됨 |
+| WARN | `증적 DB 미사용: DetectionJdbcAutoConfiguration 이 제외되어 증적은 로그로만 남음(차단 이력·룰 테이블·운영 API·보관 정리 없음). DB 에 남기려면 spring.autoconfigure.exclude 또는 @SpringBootApplication(exclude) 에서 DetectionJdbcAutoConfiguration 을 빼세요` | 서비스가 `DetectionJdbcAutoConfiguration` 을 자동 구성에서 제외함 |
 
 상황에 따라 보이는 INFO:
 
@@ -375,7 +376,8 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 | `aegis.jdbc.schema-recheck-ms` | `60000` | 기동 때 테이블 확인을 못 했을 때(DB 접속 실패 등) 다시 확인하는 주기(ms). 1 미만이면 기동 실패 |
 
 - aegis 자동 구성은 기본 순서의 자동 구성(Spring Boot, 보통의 공통 모듈) **뒤에** 처리됩니다. 그래서 공통 모듈의 자동 구성이 등록한 `DataSource` 도 클래스 이름과 관계없이 찾습니다.
-- `DataSource` 가 없으면 탐지·차단은 그대로 동작하지만 증적은 로그(INFO `detection event (no evidence DB) ...`)로만 남고, 차단 이력·룰 테이블·운영 API·보관 정리가 없습니다. 기동 때 WARN `증적 DB 미설정: ...` 이 나옵니다.
+- `DataSource` 가 없으면 탐지·차단은 그대로 동작하지만 증적은 로그(INFO `detection event (no evidence DB) ...`)로만 남고, 차단 이력·룰 테이블·운영 API·보관 정리가 없습니다. 기동 때 WARN `증적 DB 미설정: ...` 이 나옵니다. `DetectionJdbcAutoConfiguration` 을 자동 구성에서 제외했다면 대신 WARN `증적 DB 미사용: ...` 이 나오고, 이때 `aegis.jdbc.data-source` 를 지정했으면 기동이 실패합니다.
+- 서비스의 **자동 구성**이 aegis 빈 유무로 조건을 거는 경우(`@ConditionalOnBean(DetectionDatabase.class)` 등) 반드시 `@AutoConfiguration(after = <그 빈을 만드는 aegis 자동 구성>.class)` 를 지정하세요(예: `DetectionDatabase` 는 `DetectionJdbcAutoConfiguration`). aegis 자동 구성은 모두 늦게 처리되므로, 순서를 지정하지 않으면 aegis 가 빈을 등록하기 전에 조건이 평가되어 항상 거짓이 됩니다. 일반 `@Configuration` 은 자동 구성보다 먼저 처리되므로 이런 조건에 쓰지 마세요.
 
 ### 4.4 `aegis.identity.*`
 
@@ -384,7 +386,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 | `aegis.identity.encrypted-ci-attribute` | `aegis.encryptedCi` | 기본 `EncryptedCiResolver` 가 암호화 CI 를 읽는 요청 attribute 이름 |
 | `aegis.identity.device-id-header` | `X-Device-Id` | DEVICE 차원 기준 헤더. 값은 해시로만 저장. 요청에 없으면 DEVICE 차원을 건너뜀 |
 | `aegis.identity.required-headers` | `[]` | R07 필수 헤더. 하나라도 없거나 비면 위반(사유 `MISSING_HEADER:<이름>`). 값은 저장하지 않음. 비면 R07 은 User-Agent 만 검사(INFO) |
-| `aegis.identity.evidence-headers` | `[]` | 값을 증적 `CLIENT_HEADERS`(JSON)에 남길 헤더. 값은 제어 문자 제거·64바이트로 자름. JSON 전체 1000바이트 초과 시 뒤 항목부터 버리고 `"_truncated":"true"` 추가. `Authorization`·`Cookie`·`Set-Cookie`·`Proxy-Authorization`·`device-id-header` 와 예약어 `_truncated` 는 넣을 수 없음(기동 실패) |
+| `aegis.identity.evidence-headers` | `[]` | 값을 증적 `CLIENT_HEADERS`(JSON)에 남길 헤더. 값은 제어 문자·줄 구분 문자(U+2028 등)·서식 문자(방향 제어·폭 없는 문자 등) 제거, 64바이트로 자름. JSON 전체 1000바이트 초과 시 뒤 항목부터 버리고 `"_truncated":"true"` 추가. `Authorization`·`Cookie`·`Set-Cookie`·`Proxy-Authorization`·`device-id-header` 와 예약어 `_truncated` 는 넣을 수 없음(기동 실패) |
 | `aegis.identity.trusted-proxies` | `[]` | 신뢰 프록시 CIDR. 이 대역에서 온 요청만 `X-Forwarded-For` 를 오른쪽부터 읽어 신뢰 프록시가 아닌 첫 IP 를 클라이언트 IP 로 씀. 비면 소켓 주소 사용 |
 
 헤더 이름은 HTTP 토큰 문자만 됩니다(공백 불가). 틀리면 기동 실패합니다.
@@ -614,7 +616,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 | `adminAuditFailed(String detail)` | 운영자 작업 기록 실패 |
 | `detectionInactive(String reason)` | 테이블·컬럼이 없어 aegis 비활성 |
 
-알림에는 해시만 들어 있고 원문 CI·디바이스 ID 는 없습니다.
+알림에 CI·디바이스는 해시로만 들어 있고 원문 CI·디바이스 ID 는 없습니다(`detected` 의 `DetectionEvent` 에는 클라이언트 IP·User-Agent·경로 등 요청 정보도 들어 있음).
 
 주의:
 
@@ -722,8 +724,9 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | 룰 목록 / 룰 변경 (사유 필수) | `GET /rules` / `PUT /rules/{ruleId}` |
 | 폴백 파일 재적재 (호출받은 서버의 파일만) | `POST /evidence/reimport` |
 
+- `X-Operator-Id` 는 앞뒤 공백을 지운 값이 쓰이고, 비면 401 `OPERATOR_REQUIRED`, UTF-8 64바이트를 넘거나 제어·줄 구분·서식 문자(CR/LF, ESC, U+2028, 방향 제어 등)가 있으면 400 `INVALID_REQUEST` 입니다(이 값은 로그·알림·감사 행에 그대로 남기 때문).
 - 접근 검사 순서: **허용 IP → API 키 → 운영자 ID**. 허용 IP 밖이면 키와 무관하게 403 이 먼저 나갑니다(403 이 401 보다 먼저).
-- 응답 코드: 403 `FORBIDDEN`(IP), 401 `ADMIN_KEY_NOT_CONFIGURED` / `UNAUTHORIZED` / `OPERATOR_REQUIRED`, 400 `INVALID_REQUEST`(운영자 ID 64바이트 초과 등).
+- 응답 코드: 403 `FORBIDDEN`(IP), 401 `ADMIN_KEY_NOT_CONFIGURED` / `UNAUTHORIZED` / `OPERATOR_REQUIRED`, 400 `INVALID_REQUEST`(운영자 ID 64바이트 초과, 운영자 ID 에 제어 문자·줄 구분 문자·서식 문자 포함 등).
 - 호출은 `<접두어>ADMIN_AUDIT` 에 남습니다. 단, 거부(`ACCESS_DENIED`)는 (클라이언트 IP, 사유) 조합당 10초에 1건만 남기고(요청 폭주로 DB 를 두드리지 않도록), aegis 비활성(테이블 없음) 중에는 아무것도 남기지 않습니다.
 - 특정 고객 조회는 암호화 CI 를 **헤더 `X-Encrypted-Ci`** 로 보냅니다. URL 쿼리에 넣으면 400 입니다(접근 로그에 남기 때문). 서버가 해시로 바꿔 조회하고 원문은 저장·응답하지 않습니다.
 - 수동 차단 본문: `{"dimension":"USER","encryptedCi":"...","durationMinutes":60,"reason":"..."}`. USER 는 `encryptedCi` 또는 `subjectHash`, DEVICE 는 `subjectHash`, IP 는 `ip`. `durationMinutes` 를 빼면 해제할 때까지.
@@ -822,6 +825,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | `aegis.jdbc.schema '<값>' is not a valid identifier: ...` / `... is longer than 30 characters` | 스키마 형식 | 수정 |
 | `aegis.jdbc.data-source=<이름>: no DataSource bean with that name (DataSource beans: [...])` | DataSource 이름 오타, 또는 DataSource 가 하나도 없음 | 괄호 안 목록에서 고름. 없으면 DataSource 등록 |
 | `aegis.jdbc.data-source=<이름>: the bean is registered after DetectionJdbcAutoConfiguration, so detection cannot use it; ...` | 그 DataSource 를 등록하는 자동 구성이 aegis 보다 늦게 처리됨 | 그 자동 구성에 `before = DetectionJdbcAutoConfiguration.class` 지정, 또는 일반 `@Configuration` 에서 등록 |
+| `aegis.jdbc.data-source=<이름> is set but DetectionJdbcAutoConfiguration is excluded (...)` | `aegis.jdbc.data-source` 를 지정했는데 `DetectionJdbcAutoConfiguration` 을 자동 구성에서 제외함 | 제외를 빼거나 속성을 지움 |
 | `Several DataSource beans [...] and none is @Primary: set aegis.jdbc.data-source to the bean name detection must use` | DataSource 여러 개 | `aegis.jdbc.data-source` 지정 |
 | `aegis.identity.evidence-headers must not contain '<헤더>' (credential or device-id header; its value would be stored in clear)` | 금지 헤더 | 목록에서 제거 |
 | `aegis.identity.<...> has an invalid HTTP header name '<값>' ...` | 헤더 이름에 공백 등 | 수정 |
@@ -845,7 +849,8 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | INFO | `aegis.identity.required-headers is empty: R07 checks the User-Agent only` | 필수 헤더 미설정 | 의도가 아니면 `required-headers` 지정 |
 | WARN | `증적 DB 미설정: DataSource 빈이 없어 증적은 로그로만 남음(차단 이력·룰 테이블·운영 API·보관 정리 없음). DataSource 를 등록하세요(여러 개면 aegis.jdbc.data-source 로 지정)` | DataSource 없음 | 증적을 DB 에 남기려면 DataSource 등록 |
 | WARN | `증적 DB 미설정: DataSource 빈 [<이름>] 이 DetectionJdbcAutoConfiguration 보다 늦게 등록되어 쓰지 못함, 증적은 로그로만 남음. 그 빈을 등록하는 자동 구성에 before = DetectionJdbcAutoConfiguration.class 를 지정하거나 일반 @Configuration 에서 등록하세요` | DataSource 가 aegis 보다 늦게 등록됨 | 메시지대로 순서 조정 |
-| INFO | `detection event (no evidence DB) DetectionEvent[...]` | DataSource 없이 동작 중, 증적 1건 | 위 WARN 참고 |
+| WARN | `증적 DB 미사용: DetectionJdbcAutoConfiguration 이 제외되어 증적은 로그로만 남음(차단 이력·룰 테이블·운영 API·보관 정리 없음). DB 에 남기려면 spring.autoconfigure.exclude 또는 @SpringBootApplication(exclude) 에서 DetectionJdbcAutoConfiguration 을 빼세요` | `spring.autoconfigure.exclude` 또는 `@SpringBootApplication(exclude = ...)` 에 `DetectionJdbcAutoConfiguration` 이 들어 있음 | 의도가 아니면 제외 목록에서 뺌 |
+| INFO | `detection event (no evidence DB) DetectionEvent[...]` | DataSource 없이 동작 중, 증적 1건. DB 행에 들어갈 항목을 한 줄로 남김: CI·디바이스는 해시, 클라이언트 IP 는 그대로, User-Agent·경로·헤더 값 등 클라이언트 문자열은 제어·줄 구분·서식 문자를 지우고 컬럼 크기(바이트)로 자름 | 위 WARN 참고 |
 | WARN | `aegis.admin.enabled=true but aegis.admin.api-key is not set: every request to /internal/detection is refused with 401 ADMIN_KEY_NOT_CONFIGURED` | 운영 API 키 없음 | `aegis.admin.api-key` 주입 |
 | ERROR | `aegis.admin.allowed-ips is invalid (...); admin API refuses all clients until fixed` | 허용 IP 오타 | 수정 후 재기동 |
 | INFO | `detection evidence purge not registered: no RedisJobLock bean (needs a DataSource and detection Redis nodes)` | Redis 또는 DataSource 없음 | 보관 기간 정리가 돌지 않음. 설정 확인 |
