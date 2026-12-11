@@ -110,7 +110,7 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 다섯 단계입니다. 각 단계의 자세한 설명은 링크를 따라가세요.
 
 1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT` ([3.1](#31-의존성))
-2. **테이블 생성** — DDL 템플릿을 테이블 접두어로 치환해 DBA 에게 적용을 요청 ([3.2](#32-테이블-생성-ddl))
+2. **테이블 생성·권한 부여** — DDL 템플릿을 테이블 접두어로 치환해 DBA 에게 적용을 요청하고, 소유 스키마가 접속 계정과 다르면 접속 계정에 GRANT ([3.2](#32-테이블-생성-ddl))
 3. **yml 설정** — Redis 쓰기 연결 빈 이름, 테이블 접두어, HMAC 비밀키, 헤더, 신뢰 프록시, 운영 API 키 ([3.3](#33-yml-설정-전체-예시))
 4. **인증 연동** — `EncryptedCiResolver` 빈 1개, 또는 기존 인증 코드에서 요청 attribute 1줄 ([5](#5-인증-연동))
 5. **기동 로그 확인 후 MONITOR 로 운영** — WARN/ERROR 가 없는지 확인하고, 이벤트를 보며 룰을 ENFORCE 로 전환 ([3.5](#35-기동-로그로-확인하기), [7.1](#71-monitor--enforce-전환))
@@ -119,6 +119,7 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 
 - [ ] 서비스 JVM 이 Java 21 이상이다 (JEUS 포함)
 - [ ] 테이블 5개(`<접두어>EVENT`, `BLOCK`, `RULE`, `RULE_HIST`, `ADMIN_AUDIT`)가 있다
+- [ ] 테이블 소유자가 접속 계정과 다르면, 접속 계정이 5개 테이블 모두에 `SELECT, INSERT, UPDATE, DELETE` 권한을 받았다
 - [ ] `detection.redis.write-connection-factories` 에 **실 IP** 연결 팩토리 빈 이름 2개를 적었다 (VIP 아님)
 - [ ] `detection.hmac-secret`, `detection.admin.api-key` 를 환경변수로 주입했다
 - [ ] 기동 로그에 `aegis 비활성`, `Redis 노드 미설정` 이 없다
@@ -204,6 +205,21 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
    sqlplus <계정>@//dbhost:1521/SERVICE @aegis-schema.sql
    ```
 
+4. **테이블 소유자(스키마)가 서비스의 접속 계정과 다르면** 접속 계정에 권한을 줍니다. 5개 테이블 모두에 `SELECT, INSERT, UPDATE, DELETE` 가 필요합니다. 아래는 소유자 `OWNER_NAME`, 접두어 `TB_DTC_`, 접속 계정 `APP_USER` 의 예입니다(소유자 또는 DBA 가 실행).
+
+   ```sql
+   GRANT SELECT, INSERT, UPDATE, DELETE ON OWNER_NAME.TB_DTC_EVENT TO APP_USER;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON OWNER_NAME.TB_DTC_BLOCK TO APP_USER;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON OWNER_NAME.TB_DTC_RULE TO APP_USER;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON OWNER_NAME.TB_DTC_RULE_HIST TO APP_USER;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON OWNER_NAME.TB_DTC_ADMIN_AUDIT TO APP_USER;
+   ```
+
+   - 같은 문장이 템플릿 끝에 주석으로 들어 있습니다(`${SCHEMA}${PREFIX}` 치환 후 `<APP_ACCOUNT>` 를 바꾸고 주석 해제).
+   - `detection.jdbc.schema: OWNER_NAME` 을 지정하면 aegis 가 `OWNER_NAME.TB_DTC_EVENT` 처럼 스키마를 붙여 부르므로 **synonym 은 필요 없습니다.** `schema` 를 지정하지 않으려면 접속 계정에 같은 이름의 synonym 이 있어야 합니다.
+   - `SELECT` 권한이 없으면 Oracle 이 테이블이 없을 때와 같은 ORA-00942 를 돌려주므로, aegis 는 "테이블 없음"으로 판단해 **스스로 꺼집니다**([8.3](#83-테이블이-없을-때-aegis-비활성)).
+   - `INSERT/UPDATE/DELETE` 권한이 없으면 증적이 조용히 폴백 파일로만 쌓이고, 룰 시드·차단 해제·보관 기간 정리가 실패합니다.
+
 규칙:
 
 - 접두어·스키마는 `[A-Za-z][A-Za-z0-9_$#]*` 이어야 합니다.
@@ -235,7 +251,7 @@ detection:
 
   jdbc:
     table-prefix: TB_DTC_                  # DDL 치환에 쓴 값과 같아야 합니다
-    schema: OWNER_NAME                     # 선택. 테이블 소유자가 접속 계정과 다를 때
+    schema: OWNER_NAME                     # 선택. 테이블 소유자가 접속 계정과 다를 때 (접속 계정에 GRANT 필요, 3.2)
     data-source: dataSource                # 선택. DataSource 가 여러 개이고 @Primary 가 없을 때만
 
   identity:
@@ -348,7 +364,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 | 키 | 기본값 | 설명 |
 |---|---|---|
 | `detection.jdbc.table-prefix` | `DTC_` | 테이블 접두어. `[A-Za-z][A-Za-z0-9_$#]*`, 최대 19자 (위반 시 기동 실패) |
-| `detection.jdbc.schema` | (빈 값) | 테이블 소유 스키마. 빈 값이면 접속 계정 기본 스키마. 최대 30자 |
+| `detection.jdbc.schema` | (빈 값) | 테이블 소유 스키마. 빈 값이면 접속 계정 기본 스키마. 최대 30자. 소유자가 접속 계정과 다르면 접속 계정에 5개 테이블의 `SELECT, INSERT, UPDATE, DELETE` 권한 필요([3.2](#32-테이블-생성-ddl)) |
 | `detection.jdbc.data-source` | (빈 값) | 사용할 `DataSource` 빈 이름. 빈 값이면 유일한 것 또는 `@Primary`. 여러 개인데 `@Primary` 가 없으면 기동 실패 |
 | `detection.jdbc.schema-recheck-ms` | `60000` | 기동 때 테이블 확인을 못 했을 때(DB 접속 실패 등) 다시 확인하는 주기(ms). 1 미만이면 기동 실패 |
 
@@ -762,7 +778,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 
 기동 때 5개 테이블에 aegis 가 쓰는 컬럼 전부로 `SELECT ... WHERE 1=0` 을 실행합니다. 서비스의 Flyway·Liquibase·`spring.sql.init` 이 먼저 끝난 뒤 실행되므로, 거기서 만드는 테이블은 없다고 판정되지 않습니다.
 
-테이블·컬럼이 없으면(ORA-00942/ORA-00904 같은 SQL 문법 오류):
+테이블·컬럼이 없으면(ORA-00942/ORA-00904 같은 SQL 문법 오류. 접속 계정에 `SELECT` 권한이 없을 때도 ORA-00942 가 나므로 같게 취급됩니다):
 
 - 서비스는 **정상 기동**합니다.
 - aegis 만 꺼집니다: 필터·인터셉터는 판정 없이 통과, Redis·DB 호출 없음, 스케줄 작업 없음, 증적 쓰기 없음.
@@ -807,7 +823,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | WARN | `Redis 노드 미설정으로 탐지 비활성: detection.redis.write-connection-factories 를 지정하거나 DetectionRedisNodes 빈을 정의하세요` | 쓰기 연결 미설정 | [3.4](#34-redis-연결) |
 | WARN | `탐지 쓰기 노드가 1대뿐이라 이중 쓰기 아님: <빈 이름> (노드 장애 시 해당 구간은 탐지 불가)` | 1대만 지정 | 2대 모두 지정 |
 | WARN | `연결 팩토리 '<빈 이름>' 의 Lettuce ClientOptions.disconnectedBehavior 가 REJECT_COMMANDS 가 아니어서 노드 장애 시 명령이 버퍼에 쌓일 수 있음` | Lettuce 기본(버퍼링) | 공통 모듈과 협의해 `REJECT_COMMANDS` |
-| ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (table <이름> does not exist). ...` | 테이블 없음 | DDL 적용 후 재기동 |
+| ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (table <이름> does not exist). ...` | 테이블 없음, **또는 접속 계정에 그 테이블의 `SELECT` 권한이 없음**(Oracle 이 같은 ORA-00942 를 줌), 또는 `detection.jdbc.schema`/synonym 누락 | 테이블이 있으면 [3.2](#32-테이블-생성-ddl) 4단계의 GRANT 후 재기동, 없으면 DDL 적용 후 재기동 |
 | ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (table <이름> lacks columns [...]). ...` | 컬럼 없음(구버전 DDL) | 최신 템플릿으로 재생성 후 재기동 |
 | WARN | `aegis 테이블 확인 불가, 탐지는 활성 유지(fail-open)하고 60000 ms 후 다시 확인: ...` | 기동 때 DB 접속 실패 | DB·DataSource 확인. 자동 재확인됨 |
 | INFO | `detection.identity.required-headers is empty: R07 checks the User-Agent only` | 필수 헤더 미설정 | 의도가 아니면 `required-headers` 지정 |

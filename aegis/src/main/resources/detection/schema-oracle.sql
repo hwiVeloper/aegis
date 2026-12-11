@@ -91,3 +91,13 @@ CREATE TABLE ${SCHEMA}${PREFIX}ADMIN_AUDIT (
     CREATED_AT TIMESTAMP NOT NULL,
     CONSTRAINT ${PREFIX}AA_PK PRIMARY KEY (AUDIT_ID)
 );
+
+-- Privileges (run as the owner or a DBA). Needed when the application connects with another account than the table
+-- owner (detection.jdbc.schema set). Without SELECT, Oracle answers ORA-00942 as for a missing table and aegis switches
+-- itself off at startup; without INSERT/UPDATE/DELETE evidence goes to the fallback file and rule seeding, block
+-- release and the evidence purge fail. Replace <APP_ACCOUNT> and uncomment:
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON ${SCHEMA}${PREFIX}EVENT TO <APP_ACCOUNT>;
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON ${SCHEMA}${PREFIX}BLOCK TO <APP_ACCOUNT>;
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON ${SCHEMA}${PREFIX}RULE TO <APP_ACCOUNT>;
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON ${SCHEMA}${PREFIX}RULE_HIST TO <APP_ACCOUNT>;
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON ${SCHEMA}${PREFIX}ADMIN_AUDIT TO <APP_ACCOUNT>;
