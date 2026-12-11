@@ -2,6 +2,7 @@ package kr.co.hectofinancial.common.detection.config;
 
 import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.RuleMode;
+import kr.co.hectofinancial.common.detection.identity.ClientHeaders;
 import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
 import kr.co.hectofinancial.common.detection.rule.RuleParams;
 import java.util.ArrayList;
@@ -21,9 +22,9 @@ public class DetectionProperties implements InitializingBean {
     private boolean enabled = true;
     /** true 이면 규칙 모드와 무관하게 모든 규칙을 강제로 MONITOR(기록만, 차단·제한 없음)로 동작시킨다. */
     private boolean forceMonitor = false;
-    /** Empty means the host name is used. */
+    /** 이 서버의 식별자. 증적의 SERVER_ID 와 폴백 파일 이름에 쓰인다. 비어 있으면 호스트 이름을 쓴다. 서버마다 다르게 지정한다. */
     private String serverId = "";
-    /** Required when detection is enabled; the hasher bean fails startup without it (no Bean Validation needed). */
+    /** CI·디바이스 ID 를 HMAC-SHA256 으로 해시할 비밀키. 탐지가 켜져 있으면 필수이며, 없으면 기동에 실패한다. 환경변수 등으로 주입한다. */
     private String hmacSecret;
     private Identity identity = new Identity();
     private Redis redis = new Redis();
@@ -86,7 +87,7 @@ public class DetectionProperties implements InitializingBean {
 
     /**
      * Header names must be RFC 7230 tokens; evidence headers must not be credentials or the device-id header (whose raw
-     * value must only ever exist as a hash). Required headers are only checked for presence, so they are unrestricted.
+     * value must only ever exist as a hash), nor the reserved {@link ClientHeaders#TRUNCATED_KEY} key. Required headers are only checked for presence, so they are unrestricted.
      */
     private void validateHeaders() {
         String device = identity.getDeviceIdHeader();
@@ -100,6 +101,10 @@ public class DetectionProperties implements InitializingBean {
             if (SENSITIVE_HEADERS.contains(lower) || lower.equals(device.toLowerCase(java.util.Locale.ROOT))) {
                 throw new IllegalStateException("detection.identity.evidence-headers must not contain '" + h
                         + "' (credential or device-id header; its value would be stored in clear)");
+            }
+            if (lower.equals(ClientHeaders.TRUNCATED_KEY)) {
+                throw new IllegalStateException("detection.identity.evidence-headers must not contain '" + h
+                        + "' (reserved: marks a CLIENT_HEADERS value that was cut to fit)");
             }
         }
         if (nullSafe(identity.getRequiredHeaders()).isEmpty()) {
@@ -212,32 +217,31 @@ public class DetectionProperties implements InitializingBean {
         public void setShutdownWaitMs(long v) { this.shutdownWaitMs = v; }
     }
 
-    /** Database selection and table naming ({@code detection.jdbc.*}). */
+    /** 증적 DB 선택과 테이블 이름({@code detection.jdbc.*}). */
     public static class Jdbc {
         /** Default of {@code table-prefix}; the only place the library spells the default table names. */
         public static final String DEFAULT_TABLE_PREFIX = "DTC_";
 
         /**
-         * Prefix of the five tables ({@code <prefix>EVENT}, {@code BLOCK}, {@code RULE}, {@code RULE_HIST},
-         * {@code ADMIN_AUDIT}). Must match {@code [A-Za-z][A-Za-z0-9_$#]*} and be at most 19 characters (the longest
-         * table name stays within Oracle's 30 bytes); otherwise startup fails.
+         * 다섯 테이블({@code <접두어>EVENT}, {@code BLOCK}, {@code RULE}, {@code RULE_HIST}, {@code ADMIN_AUDIT})의
+         * 이름 접두어. {@code [A-Za-z][A-Za-z0-9_$#]*} 형식이고 19자 이하여야 한다(가장 긴 테이블 이름이 Oracle 의
+         * 30바이트 안에 들도록). 어기면 기동에 실패한다.
          */
         private String tablePrefix = DEFAULT_TABLE_PREFIX;
         /**
-         * Owner (schema) of the tables, e.g. {@code OWNER_NAME} for {@code OWNER_NAME.<prefix>EVENT}. Empty:
-         * unqualified names (the connection's default schema). Same identifier rule as the prefix, at most 30
-         * characters.
+         * 테이블 소유자(스키마). 예: {@code OWNER_NAME} 이면 {@code OWNER_NAME.<접두어>EVENT}. 비어 있으면 스키마 없이
+         * 접속 계정의 기본 스키마를 쓴다. 접두어와 같은 식별자 규칙이며 30자 이하.
          */
         private String schema = "";
         /**
-         * Bean name of the {@code DataSource} the library uses. Empty: the only {@code DataSource} bean, or the
-         * {@code @Primary} one; with several and no primary, startup fails asking for this property.
+         * 탐지가 쓸 {@code DataSource} 빈 이름. 비어 있으면 유일한 {@code DataSource} 빈, 여러 개면 {@code @Primary}
+         * 빈을 쓰고, 여러 개인데 {@code @Primary} 가 없으면 기동에 실패한다. 지정한 이름의 빈이 없으면(또는 탐지 자동
+         * 구성보다 늦게 등록되면) 기동에 실패한다.
          */
         private String dataSource = "";
         /**
-         * When the startup table check cannot decide (e.g. the database is unreachable), detection stays active and
-         * the check is repeated this often until the tables are confirmed present (stop checking) or missing
-         * (detection becomes inactive until restart).
+         * 기동 때 테이블 확인이 결론을 못 내면(예: DB 접속 불가) 탐지는 활성으로 두고 이 주기(ms)마다 다시 확인한다.
+         * 테이블이 있으면 재확인을 멈추고, 없으면 재기동 전까지 비활성이 된다. 1 미만이면 기동에 실패한다.
          */
         private long schemaRecheckMs = 60_000;
 
@@ -254,21 +258,18 @@ public class DetectionProperties implements InitializingBean {
     public static class Identity {
         /** 암호화된 CI 를 담고 있는 HttpServletRequest 속성 이름. 호스트(인증 단계)가 이 속성에 넣어 주면 인증 후에 HMAC 해시로 변환해 사용한다. */
         private String encryptedCiAttribute = "detection.encryptedCi";
-        /** Header whose value identifies the device; stored only as an HMAC hash, never as evidence. */
+        /** 디바이스 ID 를 담은 요청 헤더 이름. 값은 HMAC 해시로만 쓰고 원문은 어디에도 남기지 않는다. */
         private String deviceIdHeader = "X-Device-Id";
         /**
-         * R07 required headers: a request lacking any of them (absent or blank) is an R07 violation
-         * ({@code MISSING_HEADER:<name>}). Only presence is checked, the value is never stored. Empty (default):
-         * R07 checks the User-Agent only.
+         * R07 필수 헤더. 하나라도 없거나 비어 있으면 R07 위반(사유 {@code MISSING_HEADER:<이름>}). 있는지만 보고 값은
+         * 저장하지 않는다. 비어 있으면(기본값) R07 은 User-Agent 만 검사한다.
          */
         private List<String> requiredHeaders = new ArrayList<>();
         /**
-         * Headers whose sanitised value (control characters removed, 64 bytes at most) is stored with each evidence
-         * event in EVENT.CLIENT_HEADERS. Must not contain Authorization, Cookie, Set-Cookie, Proxy-Authorization or the
-         * device-id-header.
+         * 값을 증적 EVENT.CLIENT_HEADERS 에 남길 헤더(제어 문자 제거, 64바이트로 자름). Authorization, Cookie,
+         * Set-Cookie, Proxy-Authorization, device-id-header 와 예약어 {@code _truncated} 는 넣을 수 없다(기동 실패).
          */
         private List<String> evidenceHeaders = new ArrayList<>();
-        /** CIDR list. */
         /** 신뢰하는 프록시/로드밸런서 CIDR 목록. 이 대역에서 온 요청만 X-Forwarded-For 를 해석해 실제 클라이언트 IP 를 구한다. */
         private List<String> trustedProxies = new ArrayList<>();
 
@@ -288,14 +289,14 @@ public class DetectionProperties implements InitializingBean {
         /** Redis 노드 호출 타임아웃(ms). 초과하면 해당 노드는 건너뛰고(fail-open) 요청은 계속된다. */
         private long nodeTimeoutMs = 50;
         /**
-         * Bean names of the host's real-IP write {@code LettuceConnectionFactory} beans (never the VIP/read one), e.g.
-         * {@code redisConnectionFactory1, redisConnectionFactory2}. Empty: detection stays off unless the host defines
-         * a {@code DetectionRedisNodes} bean.
+         * 탐지가 쓸 서비스의 실 IP 쓰기용 {@code LettuceConnectionFactory} 빈 이름 목록(VIP/읽기용은 넣지 않는다).
+         * 예: {@code redisConnectionFactory1, redisConnectionFactory2}. 비어 있으면 서비스가 {@code DetectionRedisNodes}
+         * 빈을 정의하지 않는 한 탐지는 꺼진다.
          */
         private List<String> writeConnectionFactories = new ArrayList<>();
         /**
-         * Redis key prefix including its trailing separator. Unset: {@code det:<spring.application.name>:}
-         * ({@code det:} without a name).
+         * Redis 키 접두어(끝 구분자 포함). 지정하지 않으면 {@code det:<spring.application.name>:}
+         * (애플리케이션 이름이 없으면 {@code det:}).
          */
         private String keyPrefix;
 
@@ -308,11 +309,14 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Escalation {
-        /** 위반 누적 횟수가 이 값 이상이면 THROTTLE(요청 제한) 단계로 올린다. */
+        /**
+         * 위반 누적 횟수가 이 값 이상이면 THROTTLE(요청 제한) 단계로 올린다. 위반 횟수는 ENFORCE 룰의 위반만 센다
+         * (룰 윈도우마다 첫 위반 1회). MONITOR 룰의 위반은 단계를 올리지 않는다.
+         */
         private int throttleAt = 2;
         /** 위반 누적 횟수가 이 값 이상이면 임시 차단(TEMP) 단계로 올린다. */
         private int tempBlockAt = 4;
-        /** 위반 횟수를 누적하는 기간(초). */
+        /** ENFORCE 위반 횟수를 누적하는 기간(초). */
         private long violationWindowSeconds = 3600;
         /** 임시 차단 지속 시간(초). */
         private long tempBlockSeconds = 600;
@@ -340,7 +344,10 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Exclusions {
-        /** 탐지에서 제외할 경로(Ant 패턴). 기본값은 Actuator 와 /error. */
+        /**
+         * 탐지에서 제외할 경로. Spring {@code PathPattern} 문법이며 {@code **} 는 패턴 끝에만 쓸 수 있다(예:
+         * {@code /actuator/**}). 기본값은 Actuator 와 /error.
+         */
         private List<String> paths = new ArrayList<>(List.of("/actuator/**", "/error"));
         /** 탐지에서 제외할 클라이언트 IP 또는 CIDR 목록. 형식이 잘못되면 기동에 실패한다. */
         private List<String> ips = new ArrayList<>();
@@ -360,9 +367,15 @@ public class DetectionProperties implements InitializingBean {
         private Boolean enabled;
         /** 규칙 동작 모드. 미지정 시 MONITOR(기록만). */
         private RuleMode mode;
-        /** 윈도우 내 허용 횟수 기준값. 규칙마다 의미가 다르다(0 은 해당 없음). */
+        /**
+         * 룰별 임계값. R01~R04 는 윈도우 안 요청 수(초과 시 위반, 0 이면 모든 요청이 위반), R05 는 윈도우 안 서로
+         * 다른 ID 수(±1 연속 증감 임계는 {@code params.seqThreshold}). R06·R07 은 쓰지 않는다(0).
+         */
         private Integer threshold;
-        /** 판정 윈도우(초). */
+        /**
+         * 윈도우(초). R01~R05 는 고정 판정 윈도우. R06·R07 은 첫 위반 표식의 유지 시간으로, 그 안의 반복 위반은 위반
+         * 횟수를 다시 올리지 않는다.
+         */
         private Integer windowSeconds;
         /** 규칙별 추가 파라미터(경로 패턴, ID 변수, 순차 임계값, UA 패턴 등). */
         private RuleParams params;
@@ -435,9 +448,9 @@ public class DetectionProperties implements InitializingBean {
         private int queryTimeoutSeconds = 10;
         /** 증적 보관 일수. 1 미만이면 기동에 실패한다. */
         private int retentionDays = 365;
-        /** Every server reimports its own fallback file this often (R38); 0 or less disables the schedule. */
+        /** 각 서버가 자기 폴백 파일을 DB 로 다시 적재하는 주기(ms). 0 이하이면 재적재 작업을 등록하지 않는다. */
         private long reimportMs = 300_000;
-        /** Capacity of the queue that writes SYSTEM block rows off the request thread (R37). */
+        /** 시스템 차단 이력(BLOCK 행)을 요청 스레드 밖에서 기록하는 대기열 용량. 가득 차면 폴백 파일로 넘긴다. */
         private int blockQueueCapacity = 1000;
 
         public long getReimportMs() { return reimportMs; }
@@ -463,7 +476,7 @@ public class DetectionProperties implements InitializingBean {
         private long ruleRefreshMs = 30000;
         /** DB 의 차단 목록을 Redis 와 동기화하는 주기(ms). */
         private long blockSyncMs = 60000;
-        /** Evidence purge, Spring cron (6 fields), evaluated in the JVM's default time zone. */
+        /** 보관 기간이 지난 증적을 지우는 주기. Spring cron(6필드)이며 JVM 기본 시간대로 해석한다. */
         private String purgeCron = "0 30 3 * * *";
 
         public long getRuleRefreshMs() { return ruleRefreshMs; }
@@ -502,9 +515,15 @@ public class DetectionProperties implements InitializingBean {
         private boolean enabled = true;
         /** 관리 API 기본 경로. '/' 로 시작하고 '/' 로 끝나지 않아야 하며, 잘못되면 기동에 실패한다. */
         private String basePath = "/internal/detection";
-        /** 관리 API 호출용 키(X-Admin-Api-Key 헤더). 비어 있으면 관리 API 요청을 모두 401(ADMIN_KEY_NOT_CONFIGURED)로 거절한다. */
+        /**
+         * 관리 API 호출용 키(X-Admin-Api-Key 헤더). 허용 IP 검사가 먼저라 허용되지 않은 주소는 키와 무관하게 403 이다.
+         * 비어 있으면 허용 IP 를 통과한 요청을 모두 401(ADMIN_KEY_NOT_CONFIGURED)로 거절한다.
+         */
         private String apiKey;
-        /** 관리 API 호출을 허용할 IP 또는 CIDR 목록. 비어 있으면(기본값) 모든 주소를 허용하고 API 키만으로 보호된다. 잘못된 항목이 하나라도 있으면 오류 로그 후 모든 클라이언트를 거절한다. */
+        /**
+         * 관리 API 호출을 허용할 IP 또는 CIDR 목록. API 키보다 먼저 검사하며 목록 밖 주소는 403 이다. 비어 있으면(기본값)
+         * 모든 주소를 허용하고 API 키만으로 보호된다. 잘못된 항목이 하나라도 있으면 오류 로그 후 모든 클라이언트를 거절한다.
+         */
         private List<String> allowedIps = new ArrayList<>();
 
         public boolean isEnabled() { return enabled; }

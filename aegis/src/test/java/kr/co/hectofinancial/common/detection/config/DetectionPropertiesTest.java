@@ -197,6 +197,17 @@ class DetectionPropertiesTest {
                 });
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"_truncated", "_TRUNCATED"})
+    void evidenceHeaders_reservedTruncatedKey_failsStartup(String reserved) {
+        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.evidence-headers=X-A," + reserved)
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
+                            .contains(reserved).contains("evidence-headers").contains("reserved");
+                });
+    }
+
     @Test
     void headerNameWithSpace_failsStartup() {
         runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.required-headers[0]=X App")
