@@ -21,6 +21,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -288,6 +289,55 @@ class DetectionJdbcAutoConfigurationTest {
                             .hasMessageContaining("aegis.jdbc.data-source=lastDataSource")
                             .hasMessageContaining("DetectionJdbcAutoConfiguration");
                 });
+    }
+
+    /** aegis imported the way a host gets it (import selector), so exclusions are recorded in the condition report. */
+    @Configuration(proxyBeanMethods = false)
+    @ImportAutoConfiguration({DetectionAutoConfiguration.class, DetectionJdbcAutoConfiguration.class,
+            DetectionEvidenceAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
+            DetectionFallbackAutoConfiguration.class})
+    static class ImportedAegis {
+    }
+
+    private ApplicationContextRunner jdbcExcluded() {
+        return new ApplicationContextRunner()
+                .withUserConfiguration(ImportedAegis.class, One.class)
+                .withPropertyValues("aegis.hmac-secret=s3cret",
+                        "aegis.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'),
+                        "spring.autoconfigure.exclude=" + DetectionJdbcAutoConfiguration.class.getName());
+    }
+
+    @Test
+    void jdbcAutoConfigurationExcluded_warnsAboutTheExclusion_notLateRegistration(CapturedOutput output) {
+        jdbcExcluded().run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            assertThat(ctx).doesNotHaveBean(DetectionDatabase.class);
+            assertThat(ctx.getBean(DetectionEventSink.class)).isNotInstanceOf(AsyncEvidenceWriter.class);
+        });
+        assertThat(output.getAll()).contains("증적 DB 미사용: DetectionJdbcAutoConfiguration 이 제외되어 증적은 로그로만 남음")
+                .doesNotContain("증적 DB 미설정");
+    }
+
+    @Test
+    void jdbcAutoConfigurationExcluded_namedDataSource_failsNamingTheExclusion() {
+        jdbcExcluded().withPropertyValues("aegis.jdbc.data-source=only").run(ctx -> {
+            assertThat(ctx).hasFailed();
+            assertThat(ctx.getStartupFailure()).hasMessageContaining(
+                    "aegis.jdbc.data-source=only is set but DetectionJdbcAutoConfiguration is excluded");
+        });
+    }
+
+    @Test
+    void jdbcAutoConfigurationImportedNotExcluded_usesTheDataSource(CapturedOutput output) {
+        new ApplicationContextRunner()
+                .withUserConfiguration(ImportedAegis.class, One.class)
+                .withPropertyValues("aegis.hmac-secret=s3cret",
+                        "aegis.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'))
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).hasSingleBean(DetectionDatabase.class);
+                });
+        assertThat(output.getAll()).doesNotContain("증적 DB 미사용").doesNotContain("증적 DB 미설정");
     }
 
     @Test
