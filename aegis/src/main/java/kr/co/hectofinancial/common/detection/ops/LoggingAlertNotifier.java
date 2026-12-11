@@ -10,7 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Default notifier: WARN lines on the {@code detection.alert} logger. Outage-type alerts (redis unavailable, evidence
+ * Default notifier: WARN lines on the {@code detection.alert} logger ({@link #detected} only at DEBUG). Outage-type alerts (redis unavailable, evidence
  * fallback, audit failure) log at most once per 60 s (R12); the next line that gets through reports how many were
  * suppressed. Block and rule-change alerts are security/audit events and are never throttled.
  */
@@ -62,10 +62,13 @@ public class LoggingAlertNotifier implements DetectionAlertNotifier {
         }
     }
 
-    /** Once per recorded evidence event (already rate-limited by the window); hashes only. */
+    /**
+     * Once per recorded evidence event, on the request thread: DEBUG only, since the event itself is already the
+     * evidence (database, fallback file, or the INFO line of the log-only sink when there is no database). Hashes only.
+     */
     @Override
     public void detected(DetectionEvent e) {
-        LOG.info("detected rule={} mode={} dimension={} subject={} observed={} threshold={}", e.ruleId(),
+        LOG.debug("detected rule={} mode={} dimension={} subject={} observed={} threshold={}", e.ruleId(),
                 e.ruleMode(), e.dimension(), e.subjectHash(), e.observed(), e.threshold());
     }
 

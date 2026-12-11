@@ -5,12 +5,20 @@ import kr.co.hectofinancial.common.detection.core.Dimension;
 import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.Stage;
 import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.BeanFactoryAware;
+import org.springframework.beans.factory.BeanNameAware;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 
 /**
  * The one alert bean the library itself uses ({@code detectionAlertNotifier}); library classes inject this concrete
@@ -18,18 +26,32 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
  *
  * <p>Every alert is logged synchronously (the logging notifier is cheap and throttled) and then handed to the
  * {@link AsyncAlertDispatcher}, whose thread calls every service-defined {@link DetectionAlertNotifier} bean. Those
- * beans are looked up lazily on that thread at the first alert: nothing of the service runs on a request thread or
- * while this bean is created (the startup table check raises its alert before most beans exist).
+ * beans are resolved once on the starting thread when every singleton exists ({@link #afterSingletonsInstantiated});
+ * an alert raised before that (the startup table check) waits on the alert thread, at most
+ * {@value #STARTUP_WAIT_MS} ms, for that list, so no service bean is ever created on the alert thread or a request
+ * thread. When the context has no service notifier, nothing is queued and the alert thread is never started. Each
+ * service notifier is registered as depending on the dispatcher, so the dispatcher drains its queue on shutdown
+ * before any service notifier is destroyed.
  */
-public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInitializingSingleton {
+public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInitializingSingleton, BeanFactoryAware,
+        BeanNameAware {
+
+    /** How long an alert raised during startup waits for the service notifiers to be resolved. */
+    static final long STARTUP_WAIT_MS = 30_000;
 
     private static final Logger LOG = LoggerFactory.getLogger(CompositeAlertNotifier.class);
 
     private final LoggingAlertNotifier logging;
     private final AsyncAlertDispatcher dispatcher;
     private final ObjectProvider<DetectionAlertNotifier> beans;
-    /** Set once on the main thread after all singletons exist; the alert thread only reads it. */
-    private volatile List<DetectionAlertNotifier> hosts;
+    /** Released once {@link #hosts} is final; alert tasks wait on it. */
+    private final CountDownLatch resolved = new CountDownLatch(1);
+    /** Set once on the starting thread after all singletons exist; the alert thread reads it after {@link #resolved}. */
+    private volatile List<DetectionAlertNotifier> hosts = List.of();
+    /** Before {@link #resolved}: whether any other bean definition of the notifier type exists (unknown: true). */
+    private volatile boolean hostDefinitions = true;
+    private ConfigurableListableBeanFactory factory;
+    private String beanName;
 
     public CompositeAlertNotifier(LoggingAlertNotifier logging, AsyncAlertDispatcher dispatcher,
             ObjectProvider<DetectionAlertNotifier> beans) {
@@ -38,24 +60,64 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
         this.beans = beans;
     }
 
+    @Override
+    public void setBeanName(String name) {
+        this.beanName = name;
+    }
+
+    /** Bean definitions are complete here, so "no service notifier at all" is known before any alert. */
+    @Override
+    public void setBeanFactory(BeanFactory beanFactory) {
+        if (beanFactory instanceof ConfigurableListableBeanFactory f) {
+            factory = f;
+            hostDefinitions = Arrays.stream(f.getBeanNamesForType(DetectionAlertNotifier.class, true, false))
+                    .anyMatch(n -> !n.equals(beanName));
+        }
+    }
+
     /**
      * Resolves the service notifiers on the starting thread (never a request thread, never racing context close), so
-     * their construction stays off the alert thread. Alerts raised earlier (the startup table check) fall back to a
-     * lazy lookup on the alert thread.
+     * their construction stays off the alert thread, then releases the alerts waiting for them.
      */
     @Override
     public void afterSingletonsInstantiated() {
         try {
-            hosts = lookup();
+            List<DetectionAlertNotifier> list = lookup();
+            hosts = list;
+            outliveDispatcher(list);
         } catch (RuntimeException e) {
             LOG.warn("service alert notifiers could not be resolved at startup: {}", e.toString());
+        } finally {
+            resolved.countDown();
         }
     }
 
+    /** Service notifiers only: neither this bean nor a plain {@link LoggingAlertNotifier} (subclasses are kept). */
     private List<DetectionAlertNotifier> lookup() {
         return beans.orderedStream()
-                .filter(n -> !(n instanceof CompositeAlertNotifier) && !(n instanceof LoggingAlertNotifier))
+                .filter(n -> !(n instanceof CompositeAlertNotifier) && n.getClass() != LoggingAlertNotifier.class)
                 .toList();
+    }
+
+    /** Makes every service notifier bean depend on the dispatcher, so it is destroyed only after the drain. */
+    private void outliveDispatcher(List<DetectionAlertNotifier> list) {
+        if (factory == null || list.isEmpty()) {
+            return;
+        }
+        Map<String, AsyncAlertDispatcher> dispatchers = factory.getBeansOfType(AsyncAlertDispatcher.class, false,
+                false);
+        Map<String, DetectionAlertNotifier> notifiers = factory.getBeansOfType(DetectionAlertNotifier.class, false,
+                false);
+        dispatchers.forEach((dispatcherName, d) -> {
+            if (d != dispatcher) {
+                return;
+            }
+            notifiers.forEach((hostName, n) -> {
+                if (list.stream().anyMatch(h -> h == n)) {
+                    factory.registerDependentBean(hostName, dispatcherName);
+                }
+            });
+        });
     }
 
     @Override
@@ -104,6 +166,9 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
         } catch (RuntimeException e) {
             LOG.warn("alert {} logging failed: {}", type, e.toString());
         }
+        if (!mayHaveHosts()) {
+            return;
+        }
         try {
             dispatcher.submit(type, () -> {
                 for (DetectionAlertNotifier host : hosts(type)) {
@@ -119,17 +184,22 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
         }
     }
 
+    private boolean mayHaveHosts() {
+        return resolved.getCount() == 0 ? !hosts.isEmpty() : hostDefinitions;
+    }
+
+    /** On the alert thread: waits (bounded) until startup has resolved the service notifiers. */
     private List<DetectionAlertNotifier> hosts(String type) {
-        List<DetectionAlertNotifier> h = hosts;
-        if (h == null) {
-            try {
-                h = lookup();
-                hosts = h;
-            } catch (RuntimeException e) {
-                dispatcher.failed(type, null, e);
+        try {
+            if (!resolved.await(STARTUP_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                LOG.warn("alert {} not sent to service notifiers: context not started within {} ms", type,
+                        STARTUP_WAIT_MS);
                 return List.of();
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return List.of();
         }
-        return h;
+        return hosts;
     }
 }

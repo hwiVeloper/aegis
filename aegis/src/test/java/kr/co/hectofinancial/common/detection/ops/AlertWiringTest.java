@@ -66,6 +66,88 @@ class AlertWiringTest {
         }
     }
 
+    static final List<String> HOST_CREATED_ON = new CopyOnWriteArrayList<>();
+    static final List<String> INACTIVE_SEEN = new CopyOnWriteArrayList<>();
+    static final List<String> AFTER_DESTROY = new CopyOnWriteArrayList<>();
+
+    /**
+     * Raises an alert while the context is still starting (like the startup table check) and gives the alert thread
+     * time to act before the host notifier below is created. Being registered first, it also makes the alert beans
+     * exist before the host notifier.
+     */
+    @Configuration(proxyBeanMethods = false)
+    static class EarlyAlertThenHost {
+        @Bean
+        Object earlyRaiser(CompositeAlertNotifier alert) throws InterruptedException {
+            alert.detectionInactive("early");
+            Thread.sleep(500);
+            return new Object();
+        }
+
+        @Bean
+        DetectionAlertNotifier lateHost() {
+            HOST_CREATED_ON.add(Thread.currentThread().getName());
+            return new DetectionAlertNotifier() {
+                @Override
+                public void detectionInactive(String reason) {
+                    INACTIVE_SEEN.add(reason);
+                }
+            };
+        }
+    }
+
+    /** Created after the alert beans, so it would be destroyed before them without a registered dependency. */
+    static class SlowDisposableHost implements DetectionAlertNotifier, org.springframework.beans.factory.DisposableBean {
+        private volatile boolean destroyed;
+
+        @Override
+        public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
+            if (destroyed) {
+                AFTER_DESTROY.add(subjectHash);
+            }
+            try {
+                Thread.sleep(5);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            BLOCK_SEEN.add(subjectHash);
+        }
+
+        @Override
+        public void destroy() {
+            destroyed = true;
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class AlertBeansFirstThenDisposableHost {
+        @Bean
+        Object alertUser(CompositeAlertNotifier alert) {
+            return new Object();
+        }
+
+        @Bean
+        SlowDisposableHost disposableHost() {
+            return new SlowDisposableHost();
+        }
+    }
+
+    /** A service notifier that extends the library's logging one: still a service notifier. */
+    static class LoggingSubclassHost extends LoggingAlertNotifier {
+        @Override
+        public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
+            BLOCK_SEEN.add("sub:" + subjectHash);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class LoggingSubclass {
+        @Bean
+        LoggingSubclassHost loggingSubclassHost() {
+            return new LoggingSubclassHost();
+        }
+    }
+
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
                     DetectionFallbackAutoConfiguration.class))
@@ -80,6 +162,9 @@ class AlertWiringTest {
         DETECTED_SEEN.clear();
         BLOCK_SEEN.clear();
         THREADS.clear();
+        HOST_CREATED_ON.clear();
+        INACTIVE_SEEN.clear();
+        AFTER_DESTROY.clear();
         logger = (Logger) LoggerFactory.getLogger("detection.alert");
         appender.start();
         logger.addAppender(appender);
@@ -133,7 +218,8 @@ class AlertWiringTest {
             assertThat(BLOCK_SEEN).containsExactly("IP:9.9.9.9:LONG_BLOCK");
             assertThat(THREADS).containsExactly("aegis-alert");
             assertThat(logs()).anySatisfy(m -> assertThat(m).contains("block started").contains("9.9.9.9"));
-            assertThat(logs()).anySatisfy(m -> assertThat(m).contains("detected rule=R01"));
+            // detected is DEBUG on the logging notifier (the evidence itself is persisted), so not on INFO
+            assertThat(logs()).noneSatisfy(m -> assertThat(m).contains("detected rule=R01"));
         });
     }
 
@@ -146,6 +232,48 @@ class AlertWiringTest {
             }
             ctx.close();
             assertThat(BLOCK_SEEN).hasSize(20);
+        });
+    }
+
+    @Test
+    void alertRaisedDuringStartup_waitsForStartup_hostNotCreatedOnAlertThread() {
+        runner.withUserConfiguration(EarlyAlertThenHost.class).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            await().atMost(10, TimeUnit.SECONDS).until(() -> INACTIVE_SEEN.size() == 1);
+            assertThat(INACTIVE_SEEN).containsExactly("early");
+            assertThat(HOST_CREATED_ON).hasSize(1).doesNotContain("aegis-alert");
+        });
+    }
+
+    @Test
+    void closingTheContext_drainsBeforeServiceNotifiersAreDestroyed() {
+        runner.withUserConfiguration(AlertBeansFirstThenDisposableHost.class).run(ctx -> {
+            CompositeAlertNotifier alert = ctx.getBean(CompositeAlertNotifier.class);
+            for (int i = 0; i < 20; i++) {
+                alert.blockStarted(Dimension.USER, "h" + i, Stage.TEMP_BLOCK, RuleId.R01);
+            }
+            ctx.close();
+            assertThat(BLOCK_SEEN).hasSize(20);
+            assertThat(AFTER_DESTROY).isEmpty();
+        });
+    }
+
+    @Test
+    void noServiceNotifier_noAlertTask_noAlertThread() {
+        runner.run(ctx -> {
+            CompositeAlertNotifier alert = ctx.getBean(CompositeAlertNotifier.class);
+            alert.blockStarted(Dimension.USER, "h1", Stage.TEMP_BLOCK, RuleId.R01);
+            alert.detected(event());
+            assertThat(ctx.getBean(AsyncAlertDispatcher.class).taskCount()).isZero();
+        });
+    }
+
+    @Test
+    void serviceNotifierExtendingLoggingNotifier_isCalled() {
+        runner.withUserConfiguration(LoggingSubclass.class).run(ctx -> {
+            ctx.getBean(CompositeAlertNotifier.class).blockStarted(Dimension.USER, "h1", Stage.TEMP_BLOCK,
+                    RuleId.R01);
+            await().atMost(10, TimeUnit.SECONDS).until(() -> BLOCK_SEEN.contains("sub:h1"));
         });
     }
 

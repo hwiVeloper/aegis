@@ -96,4 +96,22 @@ class LoggingAlertNotifierTest {
         assertThat(messages().get(0)).contains("manual block started").contains("block=7").contains("operator=op1");
         assertThat(messages().get(1)).contains("manual block released").contains("operator=op2");
     }
+
+    @Test
+    void detected_isDebugOnly_notOnInfo() {
+        var e = new kr.co.hectofinancial.common.detection.evidence.DetectionEvent("e1",
+                Instant.parse("2026-12-10T00:00:00Z"), "srv", Dimension.USER, "a".repeat(64), "1.2.3.4", null, null,
+                "ua", "GET", "/p", RuleId.R01, kr.co.hectofinancial.common.detection.core.RuleMode.MONITOR, 11.0, 10.0,
+                Stage.NORMAL, Stage.NORMAL, kr.co.hectofinancial.common.detection.core.Action.MONITOR_ONLY, null, "t",
+                null);
+        logger.setLevel(Level.INFO);
+        notifier.detected(e);
+        assertThat(messages()).isEmpty();
+        logger.setLevel(Level.DEBUG);
+        notifier.detected(e);
+        assertThat(appender.list).singleElement().satisfies(ev -> {
+            assertThat(ev.getLevel()).isEqualTo(Level.DEBUG);
+            assertThat(ev.getFormattedMessage()).contains("detected rule=R01");
+        });
+    }
 }

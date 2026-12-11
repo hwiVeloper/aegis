@@ -74,6 +74,11 @@ public class AsyncAlertDispatcher implements DisposableBean {
         }
     }
 
+    /** Alerts ever handed to the executor (for tests: none means no {@code aegis-alert} thread was started). */
+    long taskCount() {
+        return executor.getTaskCount();
+    }
+
     private void run(String type, Runnable task) {
         try {
             task.run();
