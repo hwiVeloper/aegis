@@ -5,3 +5,6 @@ logs/
 .idea/
 .superpowers/
 out/
+
+# POC tool settings (may hold a test-account token)
+tools/poc/poc.env

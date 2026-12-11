@@ -911,6 +911,8 @@ powershell -ExecutionPolicy Bypass -File demo-app\scripts\attack.ps1
 bash demo-app/scripts/attack.sh        # BASE_URL=http://host:8080 으로 대상 변경
 ```
 
+데모 앱이 아닌 서비스에 모든 룰(R01~R07, 단계 상승, 정상 사용자 오탐)을 시나리오별로 보내 보려면 [`tools/poc`](tools/poc/README.md) 의 POC 점검 도구를 씁니다(대상·헤더·토큰을 `poc.env` 로 설정, DB 없는 MONITOR 모드 기준).
+
 | 시나리오 | 기대 결과 (데모 시드: R01·R03·R07 ENFORCE, 나머지 MONITOR) |
 |---|---|
 | 1. 정상 앱 헤더로 1초 15회 x 4라운드 | 1라운드 전부 200(첫 위반은 경고만), 2라운드부터 11번째 요청부터 429 |

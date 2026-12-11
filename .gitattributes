@@ -1,0 +1,4 @@
+# POC scripts: bash needs LF even on a Windows checkout, the Windows scripts keep CRLF
+tools/poc/*.sh text eol=lf
+tools/poc/*.ps1 text eol=crlf
+tools/poc/*.bat text eol=crlf
