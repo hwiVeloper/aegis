@@ -17,7 +17,9 @@ public class DetectionProperties implements InitializingBean {
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(DetectionProperties.class);
 
+    /** 탐지 기능 전체 사용 여부. false 이면 필터·인터셉터·스케줄러가 동작하지 않는다. */
     private boolean enabled = true;
+    /** true 이면 규칙 모드와 무관하게 모든 규칙을 강제로 MONITOR(기록만, 차단·제한 없음)로 동작시킨다. */
     private boolean forceMonitor = false;
     /** Empty means the host name is used. */
     private String serverId = "";
@@ -27,6 +29,7 @@ public class DetectionProperties implements InitializingBean {
     private Redis redis = new Redis();
     private Escalation escalation = new Escalation();
     private Exclusions exclusions = new Exclusions();
+    /** 규칙별(R01~R07) 초기값. 일부만 지정하면 나머지는 기본값을 유지한다. 운영 중 변경은 관리 API/DB 가 우선한다. */
     private Map<RuleId, RuleSeed> rules = defaultRules();
     private boolean rulesMerged;
     private Evidence evidence = new Evidence();
@@ -233,6 +236,7 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Identity {
+        /** 암호화된 CI 를 담고 있는 HttpServletRequest 속성 이름. 호스트(인증 단계)가 이 속성에 넣어 주면 인증 후에 HMAC 해시로 변환해 사용한다. */
         private String encryptedCiAttribute = "detection.encryptedCi";
         /** Header whose value identifies the device; stored only as an HMAC hash, never as evidence. */
         private String deviceIdHeader = "X-Device-Id";
@@ -249,6 +253,7 @@ public class DetectionProperties implements InitializingBean {
          */
         private List<String> evidenceHeaders = new ArrayList<>();
         /** CIDR list. */
+        /** 신뢰하는 프록시/로드밸런서 CIDR 목록. 이 대역에서 온 요청만 X-Forwarded-For 를 해석해 실제 클라이언트 IP 를 구한다. */
         private List<String> trustedProxies = new ArrayList<>();
 
         public String getEncryptedCiAttribute() { return encryptedCiAttribute; }
@@ -264,6 +269,7 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Redis {
+        /** Redis 노드 호출 타임아웃(ms). 초과하면 해당 노드는 건너뛰고(fail-open) 요청은 계속된다. */
         private long nodeTimeoutMs = 50;
         /**
          * Bean names of the host's real-IP write {@code LettuceConnectionFactory} beans (never the VIP/read one), e.g.
@@ -286,12 +292,19 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Escalation {
+        /** 위반 누적 횟수가 이 값 이상이면 THROTTLE(요청 제한) 단계로 올린다. */
         private int throttleAt = 2;
+        /** 위반 누적 횟수가 이 값 이상이면 임시 차단(TEMP) 단계로 올린다. */
         private int tempBlockAt = 4;
+        /** 위반 횟수를 누적하는 기간(초). */
         private long violationWindowSeconds = 3600;
+        /** 임시 차단 지속 시간(초). */
         private long tempBlockSeconds = 600;
+        /** 임시 차단이 이 횟수 이상 반복되면 장기 차단(LONG)으로 올린다. */
         private int longBlockAfterTemps = 3;
+        /** 임시 차단 횟수를 누적하는 기간(초). */
         private long tempCountWindowSeconds = 86400;
+        /** 장기 차단 지속 시간(초). */
         private long longBlockSeconds = 86400;
 
         public int getThrottleAt() { return throttleAt; }
@@ -311,8 +324,11 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Exclusions {
+        /** 탐지에서 제외할 경로(Ant 패턴). 기본값은 Actuator 와 /error. */
         private List<String> paths = new ArrayList<>(List.of("/actuator/**", "/error"));
+        /** 탐지에서 제외할 클라이언트 IP 또는 CIDR 목록. 형식이 잘못되면 기동에 실패한다. */
         private List<String> ips = new ArrayList<>();
+        /** 탐지에서 제외할 주체(CI/디바이스 HMAC 해시) 목록. */
         private List<String> subjectHashes = new ArrayList<>();
 
         public List<String> getPaths() { return paths; }
@@ -324,10 +340,15 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class RuleSeed {
+        /** 규칙 사용 여부. 미지정 시 true. */
         private Boolean enabled;
+        /** 규칙 동작 모드. 미지정 시 MONITOR(기록만). */
         private RuleMode mode;
+        /** 윈도우 내 허용 횟수 기준값. 규칙마다 의미가 다르다(0 은 해당 없음). */
         private Integer threshold;
+        /** 판정 윈도우(초). */
         private Integer windowSeconds;
+        /** 규칙별 추가 파라미터(경로 패턴, ID 변수, 순차 임계값, UA 패턴 등). */
         private RuleParams params;
 
         public RuleSeed() {
@@ -386,11 +407,17 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Evidence {
+        /** 증적(evidence) 비동기 기록 큐 용량. 가득 차면 폴백 파일로 넘긴다. */
         private int queueCapacity = 10000;
+        /** DB 에 한 번에 기록하는 증적 배치 크기. */
         private int batchSize = 500;
+        /** 증적 큐를 DB 로 비우는 주기(ms). */
         private long flushIntervalMs = 1000;
+        /** DB 기록 실패 시 증적을 저장하는 폴백 파일 경로. 비어 있으면 {@code logs/detection-evidence-<serverId>.log}. */
         private String fallbackFile = "";
+        /** 증적 기록 SQL 의 쿼리 타임아웃(초). */
         private int queryTimeoutSeconds = 10;
+        /** 증적 보관 일수. 1 미만이면 기동에 실패한다. */
         private int retentionDays = 365;
         /** Every server reimports its own fallback file this often (R38); 0 or less disables the schedule. */
         private long reimportMs = 300_000;
@@ -416,7 +443,9 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Schedule {
+        /** DB 의 규칙 설정을 다시 읽는 주기(ms). */
         private long ruleRefreshMs = 30000;
+        /** DB 의 차단 목록을 Redis 와 동기화하는 주기(ms). */
         private long blockSyncMs = 60000;
         /** Evidence purge, Spring cron (6 fields), evaluated in the JVM's default time zone. */
         private String purgeCron = "0 30 3 * * *";
@@ -430,7 +459,9 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Web {
+        /** 탐지 서블릿 필터의 순서. 값이 작을수록 먼저 실행된다. */
         private int filterOrder = Ordered.HIGHEST_PRECEDENCE + 10;
+        /** 탐지 MVC 인터셉터의 순서(인증 이후 주체 확정 단계). */
         private int interceptorOrder = Ordered.LOWEST_PRECEDENCE - 100;
         /**
          * R39. true (default): a rejection caused only by a DEVICE throttle is parked until post-auth, so the USER
@@ -451,9 +482,13 @@ public class DetectionProperties implements InitializingBean {
     }
 
     public static class Admin {
+        /** 관리 API 사용 여부. */
         private boolean enabled = true;
+        /** 관리 API 기본 경로. '/' 로 시작하고 '/' 로 끝나지 않아야 하며, 잘못되면 기동에 실패한다. */
         private String basePath = "/internal/detection";
+        /** 관리 API 호출용 키(X-Admin-Api-Key 헤더). 비어 있으면 관리 API 요청을 모두 401(ADMIN_KEY_NOT_CONFIGURED)로 거절한다. */
         private String apiKey;
+        /** 관리 API 호출을 허용할 IP 또는 CIDR 목록. */
         private List<String> allowedIps = new ArrayList<>();
 
         public boolean isEnabled() { return enabled; }

@@ -2,6 +2,7 @@ plugins {
     id 'java-library'
     id 'java-test-fixtures'
     id 'io.spring.dependency-management'
+    id 'maven-publish'
 }
 
 import org.springframework.boot.gradle.plugin.SpringBootPlugin
@@ -40,3 +41,82 @@ dependencies {
     testFixturesApi 'com.github.codemonstur:embedded-redis:1.4.4'
     testFixturesApi 'com.h2database:h2'
 }
+
+// ---- Publishing (design 3.5) ----------------------------------------------------------------------------------
+// Test fixtures (embedded Redis, H2) are for this project's tests only and are never published.
+components.java.withVariantsFromConfiguration(configurations.testFixturesApiElements) { skip() }
+components.java.withVariantsFromConfiguration(configurations.testFixturesRuntimeElements) { skip() }
+
+java { withSourcesJar() }
+
+// The POM must carry concrete versions and no BOM section, so Maven and Gradle consumers resolve it the same way
+// without importing the Spring Boot BOM themselves.
+dependencyManagement { generatedPomCustomization { enabled = false } }
+
+def repoProp = { String prop, String env -> providers.gradleProperty(prop).orElse(providers.environmentVariable(env)).orNull }
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            versionMapping {
+                usage('java-api') { fromResolutionResult() }
+                usage('java-runtime') { fromResolutionResult() }
+            }
+            pom {
+                name = 'aegis'
+                description = 'Abnormal-access detection library for Spring Boot services (Redis counters, JDBC evidence, MVC filter/interceptor)'
+            }
+        }
+    }
+    repositories {
+        // Registered only when a URL is supplied; URL and credentials are never committed.
+        def url = repoProp('aegisRepoUrl', 'AEGIS_REPO_URL')
+        if (url) {
+            maven {
+                name = 'maven'
+                setUrl(url)
+                if (url.startsWith('http://')) {
+                    allowInsecureProtocol = true
+                }
+                def user = repoProp('aegisRepoUser', 'AEGIS_REPO_USER')
+                def pass = repoProp('aegisRepoPassword', 'AEGIS_REPO_PASSWORD')
+                if (user && pass) {
+                    credentials { username = user; password = pass }
+                }
+            }
+        }
+    }
+}
+
+tasks.register('verifyPublication') {
+    group = 'verification'
+    description = 'Publishes to the local Maven repository and checks the generated POM and artifacts.'
+    dependsOn 'generatePomFileForMavenJavaPublication', 'publishToMavenLocal'
+    def pomFile = layout.buildDirectory.file('publications/mavenJava/pom-default.xml')
+    def ver = project.version.toString()
+    def grp = project.group.toString()
+    def localDir = new File(System.getProperty('user.home'), '.m2/repository/' + grp.replace('.', '/') + '/aegis/' + ver)
+    doLast {
+        def errors = []
+        def pom = new XmlSlurper().parse(pomFile.get().asFile)
+        if (pom.dependencyManagement.size() > 0) errors << 'POM has a <dependencyManagement> section'
+        if (pom.groupId.text() != 'kr.co.hectofinancial.common') errors << "groupId is '${pom.groupId.text()}'"
+        if (pom.artifactId.text() != 'aegis') errors << "artifactId is '${pom.artifactId.text()}'"
+        if (pom.version.text() != '1.0.0-SNAPSHOT') errors << "version is '${pom.version.text()}'"
+        def deps = pom.dependencies.dependency
+        if (deps.size() == 0) errors << 'POM has no dependencies'
+        deps.each { d ->
+            def ga = "${d.groupId.text()}:${d.artifactId.text()}"
+            if (!d.version.text()) errors << "dependency ${ga} has no version"
+            if (ga.contains('embedded-redis') || ga.contains('h2database')) errors << "test-only dependency ${ga} leaked"
+        }
+        def base = "aegis-${ver}"
+        ["${base}.jar", "${base}-sources.jar", "${base}.pom"].each { n ->
+            def f = new File(localDir, n)
+            if (!f.isFile() || f.length() == 0) errors << "missing in local repository: ${f}"
+        }
+        if (errors) throw new GradleException('Publication check failed:\n - ' + errors.join('\n - '))
+    }
+}
+tasks.named('check') { dependsOn 'verifyPublication' }
