@@ -1,31 +1,864 @@
-# 자동화 공격 탐지 모듈 (aegis) 와 데모 앱 (demo-app)
+# aegis 적용 가이드
 
-모바일 앱/웹뷰 API 에 대한 매크로·스크래핑·계정 열거(automation attack)를 탐지하고, 단계적으로 제한·차단하는 라이브러리와 그 사용 예제입니다.
+aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이브러리**입니다.
+이 문서만 보고 서비스에 적용할 수 있도록 썼습니다. 처음이라면 [2. 빠른 시작](#2-빠른-시작)부터 따라 하세요.
+
+- 의존성: `kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT`
+- 패키지: `kr.co.hectofinancial.common.detection`
+- 설정 접두어: `detection.*`
+- 요구 사항: **Java 21 이상**(라이브러리가 Java 21 바이트코드), Spring Boot 3.5.x, 서블릿 Spring MVC, Oracle 12c 이상, Lettuce Redis
 
 | 모듈 | 내용 |
 |---|---|
-| `aegis` | Spring Boot 자동 구성 라이브러리 (패키지 `kr.co.hectofinancial.common.detection`). 서블릿 필터 + MVC 인터셉터, Redis Lua 판정(2대 병렬), Oracle 증적, 운영 API |
-| `demo-app` | 실서비스와 같은 구조(WAR, Redis 3연결, 외부 인증 필터)로 라이브러리를 붙여 본 데모 (패키지 `kr.co.hectofinancial.demo`) |
+| `aegis` | 라이브러리 본체 (Spring Boot 자동 구성) |
+| `demo-app` | 실서비스와 같은 구조(WAR, Redis 연결 3개, 외부 인증 필터)로 aegis 를 붙인 예제 |
 
-Docker 는 어디에도 쓰지 않습니다. 테스트와 로컬 실행은 JVM 안에서 띄우는 임베디드 Redis(Redis 5.0.14, Windows 바이너리 포함)와 H2(Oracle 호환 모드)로 돌아갑니다.
+## 목차
 
-## 1. 로컬 실행 (외부 인프라 없음)
+1. [aegis 란](#1-aegis-란)
+2. [빠른 시작](#2-빠른-시작)
+3. [설치](#3-설치)
+4. [설정 레퍼런스](#4-설정-레퍼런스)
+5. [인증 연동](#5-인증-연동)
+6. [알림 연동](#6-알림-연동)
+7. [운영](#7-운영)
+8. [장애 시 동작](#8-장애-시-동작)
+9. [문제 해결](#9-문제-해결)
+10. [로컬 데모 실행](#10-로컬-데모-실행)
+11. [라이브러리 배포](#11-라이브러리-배포)
 
-요구사항: JDK 21.
+---
+
+## 1. aegis 란
+
+### 1.1 왜 필요한가
+
+금융권 보안 점검의 두 요건을 서비스마다 같은 방식으로 충족하기 위한 공통 모듈입니다.
+
+1. 대량 조회·반복 호출 같은 자동화 공격을 탐지하고 차단한다.
+2. 봇/AI 에이전트의 자동화·고속 요청을 탐지·대응하고, **그 이력(증적)을 남긴다.**
+
+aegis 는 탐지 기준(룰)·탐지 이력·차단 이력·운영자 작업 기록을 모두 Oracle 테이블에 남깁니다.
+
+### 1.2 무엇을 탐지하나
+
+요청마다 세 가지 주체(차원)를 셉니다.
+
+| 차원 | 기준 값 | 저장 형태 |
+|---|---|---|
+| USER | 암호화 CI (인증된 요청만) | HMAC-SHA256 해시 |
+| DEVICE | 디바이스 ID 헤더 (`detection.identity.device-id-header`) | HMAC-SHA256 해시 |
+| IP | 클라이언트 IP (`trusted-proxies` 로 `X-Forwarded-For` 해석) | IP 문자열 |
+
+원문 CI·디바이스 ID 와 `Authorization`/`Cookie` 값은 Redis·로그·DB·폴백 파일 어디에도 남지 않습니다.
+
+| 룰 | 이름 | 차원 | 기본 조건 |
+|---|---|---|---|
+| R01 | 순간 고속 호출 | USER, DEVICE | 1초에 10회 초과 |
+| R02 | 지속 반복 호출 | USER, DEVICE | 1분에 300회 초과 |
+| R03 | IP 과다 호출 | IP | 1분에 600회 초과 |
+| R04 | 대량 조회 | USER | 지정한 조회 경로를 하루 2,000회 초과 (**경로를 지정해야 동작**) |
+| R05 | 순차 ID 열거 | USER, DEVICE | 지정 경로의 ID 를 10분에 서로 다른 값 100개 초과, 또는 ±1 연속 20회 (**경로를 지정해야 동작**) |
+| R06 | 기계적 호출 간격 | USER, DEVICE | 최근 20개 호출 간격의 변동계수 < 0.1 이고 평균 간격 < 2초 |
+| R07 | 비정상 클라이언트 | DEVICE, USER (IP 만 있으면 요청 단위) | 필수 헤더 누락, 또는 봇 User-Agent(`curl`, `python-requests`, `HeadlessChrome`, `Selenium` 등) |
+
+룰은 모두 처음에 **MONITOR**(기록만, 차단 없음)입니다. 운영하면서 룰별로 **ENFORCE**(실제 제한)로 바꿉니다([7.1](#71-monitor--enforce-전환)).
+
+### 1.3 어떻게 대응하나 (단계)
+
+ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
+
+| 단계 | 진입 조건 (기본값) | 응답 |
+|---|---|---|
+| WARN | 위반 1회 | 통과 + 이력 기록 |
+| THROTTLE | 위반 2~3회 | **위반한 요청만** 429 `RATE_LIMITED` |
+| TEMP_BLOCK | 위반 4회 이상 | 10분간 모든 요청 429 `TEMPORARILY_BLOCKED` |
+| LONG_BLOCK | 24시간 안에 TEMP_BLOCK 3회 | 24시간 모든 요청 403 `BLOCKED` |
+| MANUAL_BLOCK | 운영자 수동 차단 | 모든 요청 403 `BLOCKED` |
+
+- "위반 1회"는 한 룰의 한 윈도우에서 **임계치를 처음 넘은 순간 1회**입니다. 같은 윈도우에서 계속 넘는 요청은 횟수를 더 올리지 않습니다.
+- 위반 횟수는 첫 위반 때 만든 카운터에 쌓이고, 카운터는 그때부터 `violation-window-seconds`(기본 1시간) 뒤 사라집니다.
+- **ENFORCE 룰 위반만 단계를 올립니다.** MONITOR 룰 위반은 별도 그림자 카운터에 쌓이고, "ENFORCE 였다면 받았을 조치"가 증적의 `WOULD_BE_ACTION` 에 남습니다.
+- 차원별 자동 상승 상한: USER 는 LONG_BLOCK, IP 는 TEMP_BLOCK(통신사 NAT 보호), DEVICE 는 THROTTLE(디바이스 ID 는 위조 가능). 수동 차단은 모든 차원에 됩니다.
+- R07 위반이 IP 만 있는 요청(디바이스 헤더·CI 없음)에서 나면 IP 단계를 올리지 않고 **그 요청만** 거절합니다(ENFORCE 일 때 403). 이 경우 증적은 서버마다 (IP, 사유) 조합당 윈도우에 1건만 남깁니다.
+- 응답 본문: `{"code": "RATE_LIMITED" | "TEMPORARILY_BLOCKED" | "BLOCKED", "message": "...", "retryAfterSeconds": n}`. 429 에는 `Retry-After` 헤더가 붙습니다.
+
+### 1.4 요청 흐름
+
+```
+요청
+ → [PreAuthDetectionFilter]  서블릿 필터, 가장 앞 (detection.web.filter-order)
+      제외 경로·IP 확인 → IP·DEVICE 판정 (Redis 쓰기 노드 전부에 Lua 병렬 실행, 엄격한 쪽 채택)
+      차단이면 여기서 응답
+ → [서비스의 기존 인증]  토큰 검증. 여기서 401 로 끝나도 IP·DEVICE 카운트는 이미 반영됨
+ → [PostAuthDetectionInterceptor]  MVC 인터셉터 (detection.web.interceptor-order)
+      EncryptedCiResolver 로 암호화 CI 를 얻어 USER 판정 (R01·R02·R04·R05·R06·R07)
+      차단이면 여기서 응답
+ → 컨트롤러
+
+증적 이벤트 → 메모리 큐 → 별도 스레드가 Oracle 배치 INSERT (실패하면 폴백 파일)
+```
+
+- Redis 는 서비스 공통 모듈의 **실 IP 쓰기 연결**만 씁니다. VIP 연결은 쓰지 않습니다. 실 IP Redis 끼리 동기화되지 않아도 되도록, 모든 판정을 모든 쓰기 노드에서 원자적으로 실행하고 더 엄격한 결과를 따릅니다.
+- 탐지 경로의 어떤 예외도 요청을 실패시키지 않습니다(fail-open).
+- `detection.web.defer-device-throttle`(기본 `true`)는 DEVICE 만의 THROTTLE 거절을 인증 후 단계까지 미룹니다. 자세한 장단점은 [7.6](#76-device-제한-보류-defer-device-throttle).
+
+---
+
+## 2. 빠른 시작
+
+다섯 단계입니다. 각 단계의 자세한 설명은 링크를 따라가세요.
+
+1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT` ([3.1](#31-의존성))
+2. **테이블 생성** — DDL 템플릿을 테이블 접두어로 치환해 DBA 에게 적용을 요청 ([3.2](#32-테이블-생성-ddl))
+3. **yml 설정** — Redis 쓰기 연결 빈 이름, 테이블 접두어, HMAC 비밀키, 헤더, 신뢰 프록시, 운영 API 키 ([3.3](#33-yml-설정-전체-예시))
+4. **인증 연동** — `EncryptedCiResolver` 빈 1개, 또는 기존 인증 코드에서 요청 attribute 1줄 ([5](#5-인증-연동))
+5. **기동 로그 확인 후 MONITOR 로 운영** — WARN/ERROR 가 없는지 확인하고, 이벤트를 보며 룰을 ENFORCE 로 전환 ([3.5](#35-기동-로그로-확인하기), [7.1](#71-monitor--enforce-전환))
+
+체크리스트:
+
+- [ ] 서비스 JVM 이 Java 21 이상이다 (JEUS 포함)
+- [ ] 테이블 5개(`<접두어>EVENT`, `BLOCK`, `RULE`, `RULE_HIST`, `ADMIN_AUDIT`)가 있다
+- [ ] `detection.redis.write-connection-factories` 에 **실 IP** 연결 팩토리 빈 이름 2개를 적었다 (VIP 아님)
+- [ ] `detection.hmac-secret`, `detection.admin.api-key` 를 환경변수로 주입했다
+- [ ] 기동 로그에 `aegis 비활성`, `Redis 노드 미설정` 이 없다
+
+---
+
+## 3. 설치
+
+### 3.1 의존성
+
+Gradle:
+
+```groovy
+repositories {
+    mavenCentral()
+    maven { url = '<사내 Maven 저장소 URL>' }   // SNAPSHOT 을 받는 저장소
+}
+
+dependencies {
+    implementation 'kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT'
+}
+```
+
+Maven:
+
+```xml
+<repositories>
+  <repository>
+    <id>internal</id>
+    <url>사내 Maven 저장소 URL</url>
+    <snapshots><enabled>true</enabled></snapshots>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>kr.co.hectofinancial.common</groupId>
+  <artifactId>aegis</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+</dependency>
+```
+
+알아 둘 점:
+
+- aegis 는 스타터를 끌어오지 않습니다. 의존성은 `spring-boot-autoconfigure`, `spring-webmvc`, `spring-jdbc`, `spring-data-redis`, `lettuce-core`, `micrometer-core`, `jackson-databind`, `slf4j-api` 뿐입니다. 서블릿 API 는 `compileOnly` 입니다.
+- 웹 서버, Actuator, JDBC 드라이버(`ojdbc11` 등)는 **서비스가** 가져옵니다.
+- 버전은 서비스의 Spring Boot 3.5.x BOM 을 따릅니다.
+- Actuator 가 없어도 동작합니다. 이때 메트릭은 내부 레지스트리에 쌓입니다.
+
+### 3.2 테이블 생성 (DDL)
+
+DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/schema-oracle.sql` 또는 jar 안의 `detection/schema-oracle.sql` 입니다.
+
+| 자리표시자 | 바꿀 값 | 대응 설정 |
+|---|---|---|
+| `${PREFIX}` | 테이블 접두어 (예: `TB_DTC_`) | `detection.jdbc.table-prefix` (기본 `DTC_`) |
+| `${SCHEMA}` | 소유 스키마 + `.` (예: `OWNER_NAME.`), 안 쓰면 빈 문자열 | `detection.jdbc.schema` |
+
+1. 템플릿을 꺼냅니다(jar 에서 꺼낼 때):
+
+   ```bash
+   jar xf aegis-1.0.0-SNAPSHOT.jar detection/schema-oracle.sql
+   ```
+
+2. 치환합니다. 아래는 접두어 `TB_DTC_`, 스키마 없음입니다.
+
+   PowerShell:
+
+   ```powershell
+   (Get-Content schema-oracle.sql -Raw) -replace '\$\{SCHEMA\}', '' -replace '\$\{PREFIX\}', 'TB_DTC_' | Set-Content -Encoding ascii aegis-schema.sql
+   ```
+
+   sh:
+
+   ```bash
+   sed -e 's/${SCHEMA}//g' -e 's/${PREFIX}/TB_DTC_/g' schema-oracle.sql > aegis-schema.sql
+   ```
+
+   스키마를 쓰면 `''` 대신 `'OWNER_NAME.'`(PowerShell), `s/${SCHEMA}/OWNER_NAME./g`(sh) 로 바꿉니다.
+
+3. DBA 에게 `aegis-schema.sql` 적용을 요청합니다. 직접 적용한다면:
+
+   ```bash
+   sqlplus <계정>@//dbhost:1521/SERVICE @aegis-schema.sql
+   ```
+
+규칙:
+
+- 접두어·스키마는 `[A-Za-z][A-Za-z0-9_$#]*` 이어야 합니다.
+- 접두어는 최대 19자입니다(가장 긴 `<접두어>ADMIN_AUDIT` 가 Oracle 12.1 한도 30바이트 이내). 스키마는 최대 30자입니다.
+- 어기면 기동이 실패합니다([9.1](#91-기동-실패-메시지)).
+- TIMESTAMP 컬럼에는 **UTC** 시각이 들어갑니다. 화면·리포트에서 KST 로 바꾸세요.
+- 테스트는 H2(Oracle 모드)로만 했습니다. 운영 투입 전 실제 Oracle 에서 "기동 → 이벤트 발생 → `<접두어>EVENT` 확인"과 운영 API 조회를 한 번씩 확인하세요.
+
+테이블이 없으면 서비스는 정상 기동하지만 **aegis 는 꺼집니다**([8.3](#83-테이블이-없을-때-aegis-비활성)).
+
+### 3.3 yml 설정 (전체 예시)
+
+서비스 공통 모듈이 `redisConnectionFactory`(VIP), `redisConnectionFactory1`·`redisConnectionFactory2`(실 IP) 를 이미 만든다고 가정합니다.
+
+```yaml
+spring:
+  application:
+    name: payment-api          # Redis 키 접두어가 det:payment-api: 가 됩니다
+
+detection:
+  # CI·디바이스 ID 해시 키. 파일에 쓰지 말고 환경변수/비밀 저장소로 주입합니다.
+  # 값이 없으면 "detection.hmac-secret must be set" 으로 기동 실패합니다.
+  hmac-secret: ${DETECTION_HMAC_SECRET:}
+  server-id: ${DETECTION_SERVER_ID:}       # 서버마다 다르게 (예: jeus1, jeus2). 비우면 호스트명
+
+  redis:
+    # 실 IP 쓰기 연결 팩토리의 "빈 이름". VIP(redisConnectionFactory)는 적지 않습니다.
+    write-connection-factories: [redisConnectionFactory1, redisConnectionFactory2]
+
+  jdbc:
+    table-prefix: TB_DTC_                  # DDL 치환에 쓴 값과 같아야 합니다
+    schema: OWNER_NAME                     # 선택. 테이블 소유자가 접속 계정과 다를 때
+    data-source: dataSource                # 선택. DataSource 가 여러 개이고 @Primary 가 없을 때만
+
+  identity:
+    trusted-proxies: [10.10.0.0/16]        # WebtoB/L4 대역. 없으면 전 고객이 프록시 IP 로 보입니다
+    device-id-header: X-Device-Id          # 해시로만 저장
+    required-headers: [X-App-Version, X-Device-Os, X-Device-Id]   # 하나라도 없으면 R07 위반
+    evidence-headers: [X-App-Version, X-Device-Os, X-Os-Version]  # 값이 증적에 남는 헤더
+
+  admin:
+    api-key: ${DETECTION_ADMIN_API_KEY:}   # 32자 이상 랜덤. 비면 운영 API 가 전부 401
+    allowed-ips: [10.20.30.0/24]           # 운영자 PC/관리망. 비우면 IP 제한 없음(키만으로 보호)
+
+  evidence:
+    fallback-file: /app/logs/detection/detection-evidence.log     # 절대 경로 권장
+
+  rules:                                   # 룰 테이블에 행이 없을 때만 쓰이는 초기값
+    R04:
+      params:
+        pathPatterns: ["/api/accounts", "/api/accounts/*", "/api/transactions"]
+    R05:
+      params:
+        pathPatterns: ["/api/accounts/{id}"]
+        idVariable: id
+    R07:
+      params:
+        headerExemptPaths: ["/web/**"]     # 웹뷰처럼 앱 헤더가 없는 경로
+
+management:
+  health:
+    redis:
+      enabled: false    # 쓰기 노드 1대 장애로 /actuator/health 가 DOWN 이 되어 L4 가 서버를 빼는 것을 막음
+```
+
+같은 서비스의 서버들은 같은 WAR·같은 `spring.application.name` 이므로 Redis 키가 일치합니다.
+
+### 3.4 Redis 연결
+
+aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 기존 `LettuceConnectionFactory` 빈을 그대로 씁니다(노드 이름 = 빈 이름).
+
+- **실 IP 쓰기 연결만** 지정합니다. VIP 연결, `RedisTemplate`, `cacheManager` 는 쓰지 않습니다.
+- 지정한 빈은 `LettuceConnectionFactory` 여야 합니다. 이름이 틀리거나, 없거나, 중복이면 기동이 실패합니다.
+- 설정이 없거나 빈 목록이면 탐지가 꺼지고 WARN 을 남깁니다(서비스는 정상 기동).
+- 1대만 지정하면 WARN 을 남깁니다(이중 쓰기가 아님).
+- 권장: 쓰기 연결의 Lettuce `ClientOptions.disconnectedBehavior` 를 `REJECT_COMMANDS` 로. 그래야 노드가 죽었을 때 명령이 버퍼에 쌓이지 않고 바로 실패해, 노드당 타임아웃(`detection.redis.node-timeout-ms`, 기본 50ms)과 fail-open 이 의도대로 동작합니다. 아니면 기동 시 빈마다 WARN 을 남깁니다. 공유 연결의 옵션을 바꾸는 일이므로 공통 모듈 담당자와 협의하세요.
+- 서비스가 `DetectionRedisNodes` 빈을 직접 정의하면 그 빈이 이기고, `write-connection-factories` 는 무시됩니다(INFO 로그).
+- Spring Boot Redis 자동 구성: `RedisConnectionFactory` 가 3개이고 `@Primary` 가 없으면 `RedisReactiveAutoConfiguration`·`RedisRepositoriesAutoConfiguration` 이 기동을 실패시킵니다. 공통 모듈이 이미 처리했는지 확인하세요. 데모는 두 자동 구성을 제외합니다(`DemoApplication`).
+
+데모의 `demo-app/src/main/java/kr/co/hectofinancial/demo/config/RedisNodesConfig.java` 가 이 구성을 그대로 재현합니다.
+
+### 3.5 기동 로그로 확인하기
+
+기동 후 아래 로그를 확인하세요. 문구는 코드 그대로입니다.
+
+정상이면 보이지 **않아야** 하는 로그:
+
+| 수준 | 메시지 | 뜻 |
+|---|---|---|
+| WARN | `Redis 노드 미설정으로 탐지 비활성: detection.redis.write-connection-factories 를 지정하거나 DetectionRedisNodes 빈을 정의하세요` | 탐지가 꺼져 있음 |
+| ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (...). 탐지·증적·스케줄 작업이 모두 꺼졌고 서비스는 그대로 동작함. 테이블을 만든 뒤 재기동하면 활성화됨` | 테이블·컬럼 없음 |
+| WARN | `연결 팩토리 '<빈 이름>' 의 Lettuce ClientOptions.disconnectedBehavior 가 REJECT_COMMANDS 가 아니어서 노드 장애 시 명령이 버퍼에 쌓일 수 있음` | 권장 옵션 아님 |
+| WARN | `탐지 쓰기 노드가 1대뿐이라 이중 쓰기 아님: <빈 이름> (노드 장애 시 해당 구간은 탐지 불가)` | 노드 1대 |
+| WARN | `detection.admin.enabled=true but detection.admin.api-key is not set: every request to /internal/detection is refused with 401 ADMIN_KEY_NOT_CONFIGURED` | 운영 API 키 없음 |
+| WARN | `detection.admin.api-key is shorter than 32 characters; use a long random key` | 키가 짧음 |
+| ERROR | `detection.admin.allowed-ips is invalid (...); admin API refuses all clients until fixed` | 허용 IP 오타 |
+| WARN | `aegis 테이블 확인 불가, 탐지는 활성 유지(fail-open)하고 60000 ms 후 다시 확인: ...` | 기동 때 DB 에 못 붙음 |
+
+상황에 따라 보이는 INFO:
+
+| 메시지 | 뜻 |
+|---|---|
+| `detection.identity.required-headers is empty: R07 checks the User-Agent only` | 필수 헤더 미설정. R07 은 User-Agent 만 검사 |
+| `호스트 DetectionRedisNodes 사용` / `호스트 DetectionRedisNodes 사용, detection.redis.write-connection-factories 설정은 무시` | 서비스가 `DetectionRedisNodes` 빈을 직접 정의함 |
+| `aegis 테이블 확인 완료: 필요한 테이블·컬럼이 모두 있음 (재확인 중단)` | 기동 때 못 한 테이블 확인이 나중에 성공 |
+
+### 3.6 JEUS(WAR) 배포 시 확인
+
+- JEUS 의 JVM 이 **Java 21 이상**이어야 합니다.
+- 서버마다 `detection.server-id` 를 다르게 지정합니다(증적·폴백 파일명에 쓰임). JEUS 에서는 JVM `-D` 옵션이나 서버 환경변수로 줍니다.
+- DataSource 가 JNDI 이면 `spring.datasource.jndi-name` 을 씁니다.
+- Oracle `oracle.jdbc.ReadTimeout` 과 커넥션 풀 대기 시간을 꼭 설정하세요. 기동 때 DB 에 못 붙으면 테이블 확인이 **풀의 연결 대기 시간 한 번만큼** 기동을 지연시킵니다(Hikari 기본 30초 → 예: `spring.datasource.hikari.connection-timeout: 5000`).
+- 탐지 필터는 `REQUEST` 디스패치에만 걸립니다. `ERROR` 디스패치로 다시 들어와도 중복 카운트하지 않습니다.
+- `X-Forwarded-For` 에 포트가 붙은 값(`1.2.3.4:5678`)은 IP 로 인정하지 않습니다. 프록시가 IP 만 넣게 설정하세요.
+- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.0.0-SNAPSHOT-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
+
+---
+
+## 4. 설정 레퍼런스
+
+모든 키는 IDE 자동완성(설정 메타데이터)에 설명과 함께 나옵니다. "기동 실패"는 값이 있는데 잘못된 경우에만 납니다.
+
+### 4.1 전체
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.enabled` | `true` | `false` 면 필터·인터셉터·스케줄 작업·운영 API 가 모두 등록되지 않음 (재기동 필요) |
+| `detection.force-monitor` | `false` | 모든 룰을 MONITOR 로 강제. 새 제한·차단만 막고 **이미 걸린 차단은 풀지 않음** |
+| `detection.server-id` | (빈 값 = 호스트명) | 증적의 서버 ID, 폴백 파일 이름에 쓰임 |
+| `detection.hmac-secret` | (없음) | CI·디바이스 ID HMAC 키. 탐지가 켜져 있으면 필수(없으면 기동 실패). 바꾸면 기존 이력과 해시가 이어지지 않음 |
+
+### 4.2 `detection.redis.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.redis.write-connection-factories` | `[]` | 실 IP 쓰기 `LettuceConnectionFactory` 빈 이름 목록. 비면 탐지 꺼짐(WARN). 없는 이름·Lettuce 아님·중복·빈 문자열이면 기동 실패 |
+| `detection.redis.key-prefix` | (없음 = `det:<spring.application.name>:`) | Redis 키 접두어(구분자 포함). 앱 이름의 `[A-Za-z0-9._-]` 밖 문자는 `_` 로 바뀜. 앱 이름이 없으면 `det:` |
+| `detection.redis.node-timeout-ms` | `50` | 노드당 판정 타임아웃(ms). 넘으면 그 노드는 건너뜀 |
+
+### 4.3 `detection.jdbc.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.jdbc.table-prefix` | `DTC_` | 테이블 접두어. `[A-Za-z][A-Za-z0-9_$#]*`, 최대 19자 (위반 시 기동 실패) |
+| `detection.jdbc.schema` | (빈 값) | 테이블 소유 스키마. 빈 값이면 접속 계정 기본 스키마. 최대 30자 |
+| `detection.jdbc.data-source` | (빈 값) | 사용할 `DataSource` 빈 이름. 빈 값이면 유일한 것 또는 `@Primary`. 여러 개인데 `@Primary` 가 없으면 기동 실패 |
+| `detection.jdbc.schema-recheck-ms` | `60000` | 기동 때 테이블 확인을 못 했을 때(DB 접속 실패 등) 다시 확인하는 주기(ms). 1 미만이면 기동 실패 |
+
+### 4.4 `detection.identity.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.identity.encrypted-ci-attribute` | `detection.encryptedCi` | 기본 `EncryptedCiResolver` 가 암호화 CI 를 읽는 요청 attribute 이름 |
+| `detection.identity.device-id-header` | `X-Device-Id` | DEVICE 차원 기준 헤더. 값은 해시로만 저장. 요청에 없으면 DEVICE 차원을 건너뜀 |
+| `detection.identity.required-headers` | `[]` | R07 필수 헤더. 하나라도 없거나 비면 위반(사유 `MISSING_HEADER:<이름>`). 값은 저장하지 않음. 비면 R07 은 User-Agent 만 검사(INFO) |
+| `detection.identity.evidence-headers` | `[]` | 값을 증적 `CLIENT_HEADERS`(JSON)에 남길 헤더. 값은 제어 문자 제거·64바이트로 자름. JSON 전체 1000바이트 초과 시 뒤 항목부터 버리고 `"_truncated":"true"` 추가. `Authorization`·`Cookie`·`Set-Cookie`·`Proxy-Authorization`·`device-id-header` 는 넣을 수 없음(기동 실패) |
+| `detection.identity.trusted-proxies` | `[]` | 신뢰 프록시 CIDR. 이 대역에서 온 요청만 `X-Forwarded-For` 를 오른쪽부터 읽어 신뢰 프록시가 아닌 첫 IP 를 클라이언트 IP 로 씀. 비면 소켓 주소 사용 |
+
+헤더 이름은 HTTP 토큰 문자만 됩니다(공백 불가). 틀리면 기동 실패합니다.
+
+### 4.5 `detection.escalation.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.escalation.throttle-at` | `2` | ENFORCE 위반 누적이 이 값 이상이면 THROTTLE |
+| `detection.escalation.temp-block-at` | `4` | ENFORCE 위반 누적이 이 값 이상이면 TEMP_BLOCK |
+| `detection.escalation.violation-window-seconds` | `3600` | 위반 카운터 유지 시간(초). 첫 위반 때 시작 |
+| `detection.escalation.temp-block-seconds` | `600` | TEMP_BLOCK 유지 시간(초) |
+| `detection.escalation.long-block-after-temps` | `3` | TEMP_BLOCK 이 이 횟수 이상이면 LONG_BLOCK (USER 만) |
+| `detection.escalation.temp-count-window-seconds` | `86400` | TEMP_BLOCK 횟수 카운터 유지 시간(초) |
+| `detection.escalation.long-block-seconds` | `86400` | LONG_BLOCK 유지 시간(초) |
+
+### 4.6 `detection.exclusions.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.exclusions.paths` | `[/actuator/**, /error]` | 탐지 제외 경로. **Spring `PathPattern`** 문법(`**` 는 패턴 끝에만). 목록을 지정하면 기본값을 대체하므로 필요하면 기본값도 함께 적음 |
+| `detection.exclusions.ips` | `[]` | 탐지 제외 IP(표기 무관, 정규화 비교) 또는 CIDR. 형식 오류면 기동 실패 |
+| `detection.exclusions.subject-hashes` | `[]` | 탐지 제외 주체 해시(CI/디바이스 HMAC) |
+
+운영 API 경로(`detection.admin.base-path`)는 자동으로 제외됩니다.
+
+### 4.7 `detection.rules.*` (룰 초기값)
+
+`detection.rules` (키 형식 `detection.rules.<R01~R07>.<항목>`, 기본값은 아래 표) 는 **룰 테이블에 그 룰의 행이 없을 때만** 넣는 초기값입니다. 행이 생긴 뒤에는 DB(운영 API)가 원본이고 yml 을 바꿔도 반영되지 않습니다. 일부 항목만 적으면 나머지는 기본값을 씁니다(파라미터 목록을 빈 목록으로 적어도 기본값 유지).
+
+| 항목 | 설명 |
+|---|---|
+| `enabled` | 사용 여부 (기본 `true`) |
+| `mode` | `MONITOR` / `ENFORCE` (기본 `MONITOR`) |
+| `threshold` | 임계치. **룰마다 의미가 다름** (아래 표) |
+| `window-seconds` | 윈도우(초). **룰마다 의미가 다름** (아래 표) |
+| `params.pathPatterns` | 대상 경로 (`PathPattern`). R04·R05 는 비어 있으면 동작하지 않음 |
+| `params.idVariable` | R05: 경로 변수 이름 |
+| `params.seqThreshold` | R05: ±1 연속 증감 횟수 임계 |
+| `params.samples` | R06: 간격 표본 수 (2 이상) |
+| `params.cvThreshold` | R06: 변동계수 임계 (0 초과) |
+| `params.maxMeanMs` | R06: 평균 간격 상한(ms) |
+| `params.userAgentPatterns` | R07: 차단 User-Agent (대소문자 무시, 포함 여부) |
+| `params.headerExemptPaths` | R07: 필수 헤더 검사 제외 경로 (User-Agent 검사는 계속함) |
+
+룰별 기본값과 의미:
+
+| 룰 | threshold (기본) | window-seconds (기본) | 판정 |
+|---|---|---|---|
+| R01 | 요청 수 (10) | 고정 윈도우 (1) | 윈도우 안 요청 수 > threshold |
+| R02 | 요청 수 (300) | 고정 윈도우 (60) | 위와 같음 |
+| R03 | 요청 수 (600) | 고정 윈도우 (60) | 위와 같음 (IP) |
+| R04 | 요청 수 (2000) | 고정 윈도우 (86400) | `pathPatterns` 에 맞는 요청 수 > threshold (USER) |
+| R05 | **서로 다른 ID 수** (100) | 고정 윈도우 (600) | 서로 다른 ID 수 > threshold, 또는 ±1 연속 ≥ `seqThreshold`(20) |
+| R06 | 쓰지 않음 (0) | **첫 위반 표식 유지 시간** (60) | 최근 `samples`(20)개 간격의 변동계수 < `cvThreshold`(0.1) 이고 평균 < `maxMeanMs`(2000) |
+| R07 | 쓰지 않음 (0) | **첫 위반 표식 유지 시간** (60) | 필수 헤더 누락 또는 `userAgentPatterns` 일치 |
+
+- `threshold` 0 이 "해당 없음"인 것은 R06·R07 뿐입니다. 요청 수 룰(R01~R04)에 0 을 주면 **모든 요청이 위반**입니다.
+- 고정 윈도우는 epoch 기준입니다. R04 의 하루는 UTC 기준이라 **한국 시간 09:00 에 초기화**됩니다.
+- R07 기본 `userAgentPatterns`: `curl`, `python-requests`, `python-urllib`, `Go-http-client`, `Java-http-client`, `Apache-HttpClient`, `HeadlessChrome`, `Selenium`, `Playwright`, `Puppeteer`, `PhantomJS`, `wget`, `Scrapy`.
+
+### 4.8 `detection.evidence.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.evidence.queue-capacity` | `10000` | 증적 메모리 큐 크기. 가득 차면 폴백 파일로 |
+| `detection.evidence.batch-size` | `500` | 배치 INSERT 크기 |
+| `detection.evidence.flush-interval-ms` | `1000` | 큐를 DB 로 비우는 주기(ms) |
+| `detection.evidence.fallback-file` | (빈 값 = `logs/detection-evidence-<serverId>.log`) | 폴백 파일(JSON Lines). 기본값은 JVM 작업 디렉터리 기준 상대 경로이므로 운영에서는 절대 경로 권장 |
+| `detection.evidence.query-timeout-seconds` | `10` | 증적 SQL 쿼리 타임아웃(초) |
+| `detection.evidence.retention-days` | `365` | 증적 보관 일수. 1 미만이면 기동 실패 |
+| `detection.evidence.reimport-ms` | `300000` | 각 서버가 자기 폴백 파일을 DB 로 재적재하는 주기(ms). 0 이하면 자동 재적재 끔 |
+| `detection.evidence.block-queue-capacity` | `1000` | 자동 차단 이력(SYSTEM 행)을 쓰는 전용 큐 크기 |
+
+### 4.9 `detection.schedule.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.schedule.rule-refresh-ms` | `30000` | DB 룰을 다시 읽는 주기(ms). 룰 변경이 모든 서버에 반영되는 시간 |
+| `detection.schedule.block-sync-ms` | `60000` | DB 의 유효 차단을 모든 Redis 노드에 다시 쓰는 주기(ms) |
+| `detection.schedule.purge-cron` | `0 30 3 * * *` | 보관 기간이 지난 증적 삭제(Spring cron 6필드, JVM 기본 시간대). Redis 락으로 한 서버만 실행 |
+
+스케줄은 aegis 전용 스레드로 돌며 `@EnableScheduling` 을 쓰지 않습니다. 서비스의 스케줄러에 영향이 없습니다.
+
+### 4.10 `detection.web.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.web.filter-order` | `Ordered.HIGHEST_PRECEDENCE + 10` (-2147483638) | 탐지 필터 순서. 인증 필터보다 앞이어야 함. 운영 API 접근 필터는 이 값 -1 |
+| `detection.web.interceptor-order` | `Ordered.LOWEST_PRECEDENCE - 100` (2147483547) | 탐지 인터셉터 순서. attribute 방식이면 CI 를 넣는 서비스 인터셉터보다 뒤여야 함 |
+| `detection.web.defer-device-throttle` | `true` | DEVICE 만의 THROTTLE 거절을 인증 후 단계까지 미룸 ([7.6](#76-device-제한-보류-defer-device-throttle)) |
+
+### 4.11 `detection.admin.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.admin.enabled` | `true` | 운영 API 사용 여부. DataSource 가 있어야 등록됨 |
+| `detection.admin.base-path` | `/internal/detection` | 운영 API 경로. `/` 로 시작, `/` 로 끝나지 않음, `/` 자체·`//` 불가 (위반 시 기동 실패) |
+| `detection.admin.api-key` | (없음) | `X-Admin-Api-Key` 헤더 값. 없으면 모든 요청 401 `ADMIN_KEY_NOT_CONFIGURED`. 32자 미만이면 WARN |
+| `detection.admin.allowed-ips` | `[]` | 허용 IP/CIDR. **비면 모든 IP 허용(키만으로 보호)**. 잘못된 항목이 **하나라도** 있으면 ERROR 로그 후 **모든 요청 거절** |
+
+### 4.12 `detection.alert.*`
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `detection.alert.queue-capacity` | `1000` | 서비스 알림 구현 호출 대기열(실행 중 포함). 가득 차면 새 알림을 버리고 건수를 WARN 으로 남김 |
+| `detection.alert.shutdown-wait-ms` | `5000` | 종료 시 남은 알림을 처리하며 기다리는 최대 시간(ms) |
+
+---
+
+## 5. 인증 연동
+
+aegis 는 토큰을 검증하지 않습니다. 서비스의 기존 인증이 검증한 **암호화 CI** 를 받아 USER 차원에 씁니다.
+
+연동 지점은 **토큰 발급 시점이 아니라, 매 API 요청에서 기존 코드가 토큰을 검증하는 지점**입니다. 로그인 요청 자체에는 CI 가 없으므로 IP·DEVICE 차원만 판정되며, 이는 의도된 동작입니다.
+
+두 방법 중 하나를 고릅니다.
+
+| 방법 | 기존 인증 코드 수정 | 순서 조정 |
+|---|---|---|
+| A. `EncryptedCiResolver` 빈 1개 | 없음 | 필요 없음 (Spring Security 기준) |
+| B. 요청 attribute 1줄 | 1줄 추가 | attribute 를 인터셉터에서 넣는다면 필요 |
+
+### 5.1 방법 A — `EncryptedCiResolver` 빈 (권장)
+
+`EncryptedCiResolver` 는 MVC 인터셉터(인증이 끝난 뒤)에서만 호출됩니다. 인증 전 필터에서는 절대 호출되지 않습니다. 그래서 위조된 토큰으로 남의 CI 를 대서 남을 차단시킬 수 없습니다.
+
+- 검증된 출처의 값만 돌려주세요.
+- CI 가 없으면 `null` 을 돌려줍니다.
+- 예외를 던지면 그 요청의 USER 차원만 건너뜁니다(fail-open, WARN 은 클래스 이름만).
+- **빈은 정확히 1개만** 정의하세요. 2개면 어느 것을 쓸지 모호해 기동이 실패합니다.
+
+예 1) Spring Security principal 에서 꺼내기 (`LoginUser` 는 서비스의 principal 클래스 예시):
+
+```java
+import kr.co.hectofinancial.common.detection.identity.EncryptedCiResolver;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+@Configuration
+public class DetectionIntegrationConfig {
+
+    @Bean
+    EncryptedCiResolver encryptedCiResolver() {
+        return request -> {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+                return null;
+            }
+            return auth.getPrincipal() instanceof LoginUser user ? user.getEncryptedCi() : null;
+        };
+    }
+}
+```
+
+예 2) Spring Security 리소스 서버의 JWT claim 에서 꺼내기 (claim 이름 `eci` 는 예시):
+
+```java
+@Bean
+EncryptedCiResolver encryptedCiResolver() {
+    return request -> SecurityContextHolder.getContext().getAuthentication()
+            instanceof JwtAuthenticationToken jwt ? jwt.getToken().getClaimAsString("eci") : null;
+}
+```
+
+Spring Security 필터는 MVC 인터셉터보다 먼저 끝나므로 순서 조정이 필요 없습니다.
+
+### 5.2 방법 B — 요청 attribute
+
+기존 JWT 필터(또는 인증 인터셉터)가 **토큰 검증에 성공한 직후** 한 줄을 넣습니다. 이때는 빈을 만들지 않습니다(기본 구현이 attribute 를 읽음).
+
+```java
+public class JwtAuthFilter extends OncePerRequestFilter {
+    @Override
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
+            throws ServletException, IOException {
+        Claims claims = tokenVerifier.verify(req.getHeader("Authorization"));   // 기존 검증 코드
+        // ... 기존 처리 ...
+        req.setAttribute("detection.encryptedCi", claims.get("eci", String.class)); // 추가하는 한 줄
+        chain.doFilter(req, res);
+    }
+}
+```
+
+- attribute 이름은 `detection.identity.encrypted-ci-attribute`(기본 `detection.encryptedCi`)로 바꿀 수 있습니다.
+- 값은 **문자열**이어야 합니다. 다른 타입이면 없는 것으로 봅니다.
+- **서블릿 필터·Spring Security 필터**에서 넣으면 순서 조정이 필요 없습니다(필터는 인터셉터보다 먼저 실행).
+- **`HandlerInterceptor`** 에서 넣으면 그 인터셉터가 aegis 인터셉터(`detection.web.interceptor-order`, 기본 `Ordered.LOWEST_PRECEDENCE - 100`)보다 **먼저** 실행되어야 합니다. 늦으면 attribute 가 비어 USER 차원이 평가되지 않습니다. 서비스 인터셉터의 order 와 비교해 조정하세요.
+- 데모의 `FakeAuthFilter`(헤더 `X-Test-Encrypted-Ci` → attribute)가 이 방식의 예입니다. 실서비스에는 넣지 마세요.
+
+### 5.3 `ClientIdentityResolver` 를 직접 구현할 때
+
+보통은 필요 없습니다. IP·헤더·CI 해석 전체를 바꾸려고 `ClientIdentityResolver` 빈을 정의한다면 **`resolvePreAuth` 도 반드시 재정의**하세요.
+
+- 기본 `resolvePreAuth` 는 서비스의 `resolve` 를 **인증 전에** 호출하고 USER 해시만 버립니다.
+- 위조 차단은 생기지 않지만, 서비스 코드(CI 조회 등)가 인증 전에 실행됩니다.
+
+---
+
+## 6. 알림 연동
+
+탐지·차단·장애가 생기면 사내 알림 API 를 부르는 등 서비스가 직접 알림을 구현할 수 있습니다. **구현이 없으면 로그만 남깁니다.**
+
+### 6.1 동작 방식
+
+- `DetectionAlertNotifier` 인터페이스의 메서드는 모두 빈 `default` 구현입니다. 필요한 것만 재정의합니다.
+- aegis 는 알림마다 **항상** `detection.alert` 로거에 로그를 남깁니다.
+- 서비스 구현 빈은 **요청 스레드가 아닌** `aegis-alert` 데몬 스레드 1개에서 **비동기로** 호출됩니다.
+- 대기열(`detection.alert.queue-capacity`, 기본 1000)이 가득 차면 새 알림은 버리고 건수를 WARN 으로 남깁니다.
+- 구현이 던진 예외는 잡아서 WARN(알림 종류별 60초에 1회, 예외 클래스 이름만)으로 남깁니다. 탐지·차단에는 영향이 없습니다.
+- 종료 시 남은 알림은 `detection.alert.shutdown-wait-ms`(기본 5초)까지 처리하고 나머지는 버립니다.
+- 구현 빈을 여러 개 두면 모두 호출됩니다.
+
+| 메서드 | 언제 |
+|---|---|
+| `detected(DetectionEvent event)` | 증적 이벤트가 기록될 때마다 (MONITOR 포함, 양이 많을 수 있음) |
+| `blockStarted(Dimension, String subjectHash, Stage, RuleId cause)` | 시스템 차단(TEMP_BLOCK·LONG_BLOCK) 시작 |
+| `manualBlockChanged(BlockRecord record, boolean released, String operator)` | 운영 API 로 수동 차단(`released=false`)·해제(`true`) |
+| `ruleChanged(RuleId, String operator)` | 운영 API 로 룰 변경 |
+| `redisUnavailable(String detail)` | Redis 노드 판정 실패 |
+| `evidenceFallback(int count, String reason)` | 증적이 DB 대신 폴백 파일로 감 |
+| `adminAuditFailed(String detail)` | 운영자 작업 기록 실패 |
+| `detectionInactive(String reason)` | 테이블·컬럼이 없어 aegis 비활성 |
+
+알림에는 해시만 들어 있고 원문 CI·디바이스 ID 는 없습니다.
+
+주의:
+
+- 서비스 코드에서 `DetectionAlertNotifier` 를 **인터페이스 타입으로 주입하지 마세요.** aegis 의 합성 알림 빈도 같은 타입이라 주입이 모호해집니다.
+- 빈 이름을 **`detectionAlertNotifier` 로 짓지 마세요.** aegis 의 빈 이름입니다.
+
+### 6.2 예시 — RestClient 로 사내 알림 API 호출
+
+```java
+import java.time.Duration;
+import java.util.Map;
+import kr.co.hectofinancial.common.detection.block.BlockRecord;
+import kr.co.hectofinancial.common.detection.core.Dimension;
+import kr.co.hectofinancial.common.detection.core.RuleId;
+import kr.co.hectofinancial.common.detection.core.Stage;
+import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+
+@Component  // 빈 이름 alertApiNotifier (detectionAlertNotifier 는 쓰지 말 것)
+public class AlertApiNotifier implements DetectionAlertNotifier {
+
+    private final RestClient client;
+
+    public AlertApiNotifier(@Value("${alert-api.url}") String baseUrl) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(2));   // 연결 타임아웃
+        factory.setReadTimeout(Duration.ofSeconds(3));      // 읽기 타임아웃
+        this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+    }
+
+    @Override
+    public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
+        send("[aegis] 자동 차단", d + " " + stage + " (원인 " + cause + ") " + subjectHash);
+    }
+
+    @Override
+    public void manualBlockChanged(BlockRecord r, boolean released, String operator) {
+        send("[aegis] 수동 " + (released ? "해제" : "차단"), r.dimension() + " block=" + r.blockId() + " by " + operator);
+    }
+
+    @Override
+    public void redisUnavailable(String detail) {
+        send("[aegis] Redis 장애", detail);
+    }
+
+    @Override
+    public void detectionInactive(String reason) {
+        send("[aegis] 비활성화됨", reason);
+    }
+
+    private void send(String title, String message) {
+        client.post().uri("/api/alerts")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("title", title, "message", message))
+                .retrieve()
+                .toBodilessEntity();
+    }
+}
+```
+
+- 타임아웃을 꼭 거세요. 응답이 늦으면 알림 스레드가 밀리고, 대기열이 차면 알림이 버려집니다.
+- 예외 처리는 필요 없습니다. aegis 가 잡아서 로그로 남깁니다.
+- `detected` 는 MONITOR 이벤트까지 모두 오므로, 메신저로 그대로 보내지 말고 필요한 룰·조치만 고르세요.
+
+---
+
+## 7. 운영
+
+### 7.1 MONITOR → ENFORCE 전환
+
+1. 처음에는 모든 룰을 `MONITOR` 로 둡니다(기본값). 차단 없이 이벤트만 남습니다.
+2. 1~2주 동안 이벤트를 봅니다. `WOULD_BE_ACTION` 이 "ENFORCE 였다면 받았을 조치"입니다.
+3. 오탐이면 임계치·경로를 조정합니다(`PUT /rules/{ruleId}`).
+4. 오탐이 없는 룰부터 하나씩 `ENFORCE` 로 바꿉니다.
+5. 변경은 `detection.schedule.rule-refresh-ms`(기본 30초) 안에 모든 서버에 반영되고, `<접두어>RULE_HIST` 에 이력이 남습니다.
+
+```bash
+# 최근 이벤트
+curl -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" "http://<서버>/internal/detection/events?ruleId=R01&size=50"
+# 룰 전환 (사유 필수)
+curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type: application/json" \
+  -d '{"mode":"ENFORCE","reason":"2주 모니터링 결과 오탐 없음"}' http://<서버>/internal/detection/rules/R01
+```
+
+룰 파라미터(`PARAMS_JSON`)는 모르는 필드를 거부합니다. 새 버전이 파라미터 필드를 추가했다면 **모든 서버가 새 버전으로 올라간 뒤에** 그 필드를 쓰세요. 순차 배포 중에 쓰면 구버전 서버는 그 행을 무효로 보고 이전 값을 유지합니다(WARN).
+
+### 7.2 운영 API
+
+경로 `/internal/detection/**` (`detection.admin.base-path`). 헤더 `X-Admin-Api-Key` 와 `X-Operator-Id` 가 필요합니다.
+
+| 기능 | 메서드 · 경로 |
+|---|---|
+| 탐지 이력 조회 (기간·룰·차원·주체·조치, 페이징) | `GET /events` |
+| 유효 차단 목록 / 차단 이력 | `GET /blocks?activeOnly=true` / `GET /blocks` |
+| 수동 차단 | `POST /blocks` |
+| 차단 해제 (사유 필수) | `POST /blocks/{id}/release` |
+| 룰 목록 / 룰 변경 (사유 필수) | `GET /rules` / `PUT /rules/{ruleId}` |
+| 폴백 파일 재적재 (호출받은 서버의 파일만) | `POST /evidence/reimport` |
+
+- 접근 검사 순서: **허용 IP → API 키 → 운영자 ID**. 허용 IP 밖이면 키와 무관하게 403 이 먼저 나갑니다(403 이 401 보다 먼저).
+- 응답 코드: 403 `FORBIDDEN`(IP), 401 `ADMIN_KEY_NOT_CONFIGURED` / `UNAUTHORIZED` / `OPERATOR_REQUIRED`, 400 `INVALID_REQUEST`(운영자 ID 64바이트 초과 등).
+- 모든 호출(거부 포함)은 `<접두어>ADMIN_AUDIT` 에 남습니다.
+- 특정 고객 조회는 암호화 CI 를 **헤더 `X-Encrypted-Ci`** 로 보냅니다. URL 쿼리에 넣으면 400 입니다(접근 로그에 남기 때문). 서버가 해시로 바꿔 조회하고 원문은 저장·응답하지 않습니다.
+- 수동 차단 본문: `{"dimension":"USER","encryptedCi":"...","durationMinutes":60,"reason":"..."}`. USER 는 `encryptedCi` 또는 `subjectHash`, DEVICE 는 `subjectHash`, IP 는 `ip`. `durationMinutes` 를 빼면 해제할 때까지.
+- 해제하면 그 주체의 위반 카운터·단계도 모든 Redis 노드에서 초기화됩니다.
+- 이벤트 조회 제약: 기간 최대 31일, `page * size` 최대 10,000, 한 페이지 최대 200건.
+- 운영 API 는 사내망에만 노출하고, WebtoB 에서 외부 경로를 막으세요. 이 경로는 탐지 대상에서 제외됩니다.
+
+### 7.3 비상 스위치
+
+| 상황 | 조치 | 효과 |
+|---|---|---|
+| 오탐으로 차단이 퍼짐 | `PUT /rules/{ruleId}` 로 해당 룰 `MONITOR` | 30초 안에 반영, 재기동 없음 |
+| 전체를 즉시 기록만 하게 | `detection.force-monitor=true` 후 재기동 | 새 제한·차단만 막음. **이미 걸린 차단은 유지**되므로 `POST /blocks/{id}/release` 로 해제 |
+| aegis 완전히 끄기 | `detection.enabled=false` 후 재기동 | 필터·인터셉터·운영 API 미등록. 다시 켤 때 남은 차단이 살아나지 않도록 먼저 해제 |
+
+### 7.4 증적·보관·메트릭
+
+- 증적은 비동기 배치로 씁니다. 요청 스레드는 큐에 넣기만 합니다. 자동 차단 이력(SYSTEM 행)도 전용 스레드가 씁니다.
+- DB 오류·큐 포화 시 폴백 파일(JSON Lines)에 남기고, 각 서버가 `detection.evidence.reimport-ms`(기본 5분)마다 자기 파일을 재적재합니다. 이벤트 ID 유니크 제약으로 중복은 걸러집니다.
+- 보관: `detection.evidence.retention-days`(기본 365일). 매일 03:30 정리 배치가 Redis 락으로 한 서버에서만 돕니다.
+- 메트릭(Micrometer): `detection.decisions`(tag `action`), `detection.violations`(tag `rule`, `enforce`), `detection.redis.node.errors`(tag `node`), `detection.evaluation.duration`, `detection.evidence.fallback`, `detection.evidence.queue.size`. 태그에 고객·IP·경로는 없습니다.
+
+### 7.5 Redis 메모리
+
+키는 `det:<앱이름>:`(`detection.redis.key-prefix`) 아래에 생기고 모두 TTL 이 있습니다. 판정은 쓰기 노드 전부에서 실행되므로 **각 노드가** 같은 규모를 가집니다. 아래는 코드 기준 계산 추정입니다(실측 아님).
+
+- 활성 고객 1명(USER+DEVICE+IP)당 약 3.6KB (R04 일 카운터 포함).
+- 동시 활성 10만 명, DAU 100만 명 가정 시 노드당 약 0.75GB (정상 키 약 350MB + R04 일 카운터 약 200~400MB + 여유).
+- R05 열거 주체는 HyperLogLog 가 밀집 인코딩(키당 약 12KB)으로 커집니다. 열거 주체 1,000명이면 약 24MB 를 더하세요.
+- 실측: 스테이징에서 `redis-cli --scan --pattern 'det:<앱이름>:*'`, `INFO memory`, `MEMORY USAGE <key>` 로 보정하세요.
+- 공유 Redis 의 `maxmemory-policy` 는 담당자와 협의 없이 바꾸지 마세요. 정리 정책에 따라 `blk:` 차단 키가 지워져 차단이 풀릴 수 있습니다. 메모리가 차서 쓰기가 실패하면 탐지는 fail-open 으로 통과시킵니다.
+
+### 7.6 DEVICE 제한 보류 (`defer-device-throttle`)
+
+| 설정 | 강한 쪽 | 약한 쪽 |
+|---|---|---|
+| `true` (기본) | 한 기기·한 계정 스크래핑이 USER 단계로 TEMP/LONG 차단까지 올라감 | 한 기기에서 계정 토큰을 바꿔 가며 기존 인증을 두드리는 **토큰 스터핑**은 401 로 끝나 DEVICE 제한이 안 걸림 → IP R03 만 남음 |
+| `false` | DEVICE THROTTLE 을 기존 인증 **앞에서** 429 로 끊어 단일 기기 토큰 스터핑을 막음 | 한 기기·한 계정 스크래핑은 USER 가 카운트되지 않아 THROTTLE 이상 안 올라감 |
+
+기존 인증이 계정·기기별 실패 횟수 제한을 이미 하고 있으면 `true`, 없으면 `false` 를 검토하세요. 보류된 거절과 IP 전용 R07 거절은 인증 후 인터셉터에 도달한 요청에만 적용됩니다(기존 인증 401, 매핑 없는 URL, DispatcherServlet 밖 엔드포인트는 제외).
+
+### 7.7 `Retry-After` 주의
+
+`RATE_LIMITED` 의 `Retry-After` 는 위반 룰의 윈도우 길이입니다. R04 로 제한되면 `86400` 이 나갑니다(실제로는 다음 날 09:00 KST 에 풀림). 앱이 이 값을 그대로 대기 시간으로 쓰지 않게 안내하세요.
+
+---
+
+## 8. 장애 시 동작
+
+### 8.1 Redis
+
+| 상황 | 동작 |
+|---|---|
+| 쓰기 노드 1대 장애·타임아웃 | 남은 노드 결과로 판정. 노드별 WARN·메트릭 `detection.redis.node.errors`·알림 `redisUnavailable` |
+| 쓰기 노드 전부 장애 | 요청 통과(fail-open) + 로그·알림 |
+| 노드 재시작으로 차단 키 유실 | 장기·수동 차단은 DB 가 원본이라 차단 동기화(기본 60초)가 다시 씀 |
+
+### 8.2 DB (Oracle)
+
+| 상황 | 동작 |
+|---|---|
+| 운영 중 DB 오류 | 증적은 폴백 파일로, 나중에 자동 재적재. 룰은 마지막으로 읽은 값 유지. 탐지·차단은 계속 |
+| 기동 때 DB 접속 불가 | aegis 는 **활성 유지**(fail-open) + WARN, `detection.jdbc.schema-recheck-ms`(기본 60초)마다 테이블 확인 재시도. 확인 성공 시 재시도 중단, "테이블 없음" 확정 시 그때 비활성 |
+| 기동 지연 | DB 에 못 붙으면 테이블 확인이 커넥션 풀 대기 시간 한 번만큼 기동을 지연시킴. 풀의 연결 타임아웃을 적당히 짧게 |
+
+### 8.3 테이블이 없을 때 (aegis 비활성)
+
+기동 때 5개 테이블에 aegis 가 쓰는 컬럼 전부로 `SELECT ... WHERE 1=0` 을 실행합니다. 서비스의 Flyway·Liquibase·`spring.sql.init` 이 먼저 끝난 뒤 실행되므로, 거기서 만드는 테이블은 없다고 판정되지 않습니다.
+
+테이블·컬럼이 없으면(ORA-00942/ORA-00904 같은 SQL 문법 오류):
+
+- 서비스는 **정상 기동**합니다.
+- aegis 만 꺼집니다: 필터·인터셉터는 판정 없이 통과, Redis·DB 호출 없음, 스케줄 작업 없음, 증적 쓰기 없음.
+- 운영 API 는 접근 검사(IP·키·운영자 ID)를 통과한 호출에만 503 `DETECTION_INACTIVE` 를 줍니다. 통과 못 한 호출은 평소처럼 401/403/400 입니다.
+- ERROR 로그 1회(빠진 테이블·컬럼 이름 포함)와 알림 `detectionInactive` 1회.
+- **재기동으로만** 다시 켜집니다. 테이블을 만든 뒤 재기동하세요.
+
+### 8.4 알림 구현 장애
+
+서비스 알림 구현이 느리거나 예외를 던져도 요청·탐지·차단에는 영향이 없습니다([6.1](#61-동작-방식)).
+
+---
+
+## 9. 문제 해결
+
+### 9.1 기동 실패 메시지
+
+| 메시지 (앞부분) | 원인 | 조치 |
+|---|---|---|
+| `detection.hmac-secret must be set (HMAC key for CI/device hashes); or set detection.enabled=false` | 비밀키 없음 | 환경변수로 `detection.hmac-secret` 주입 |
+| `detection.redis.write-connection-factories names bean '<이름>' but no RedisConnectionFactory bean with that name exists` | 빈 이름 오타·없음 | 공통 모듈의 실제 빈 이름 확인 |
+| `detection.redis.write-connection-factories names bean '<이름>' which must be a LettuceConnectionFactory but is ...` | Jedis 등 | Lettuce 팩토리 지정 |
+| `detection.redis.write-connection-factories lists bean '<이름>' more than once` / `contains a blank bean name` | 중복·빈 문자열 | 목록 수정 |
+| `detection.jdbc.table-prefix '<값>' is not a valid identifier prefix: it must match [A-Za-z][A-Za-z0-9_$#]*` | 접두어 형식 | 영문자로 시작, 허용 문자만 |
+| `detection.jdbc.table-prefix '<값>' is N characters; at most 19 are allowed so that <값>ADMIN_AUDIT stays within 30 bytes` | 접두어가 김 | 19자 이하 |
+| `detection.jdbc.schema '<값>' is not a valid identifier: ...` / `... is longer than 30 characters` | 스키마 형식 | 수정 |
+| `detection.jdbc.data-source=<이름>: no DataSource bean with that name (DataSource beans: [...])` | DataSource 이름 오타 | 괄호 안 목록에서 고름 |
+| `Several DataSource beans [...] and none is @Primary: set detection.jdbc.data-source to the bean name detection must use` | DataSource 여러 개 | `detection.jdbc.data-source` 지정 |
+| `detection.identity.evidence-headers must not contain '<헤더>' (credential or device-id header; its value would be stored in clear)` | 금지 헤더 | 목록에서 제거 |
+| `detection.identity.<...> has an invalid HTTP header name '<값>' ...` | 헤더 이름에 공백 등 | 수정 |
+| `detection.exclusions.ips: ...` | 제외 IP 형식 오류 | IP/CIDR 수정 |
+| `Invalid trusted proxy CIDR: ...` / `Invalid prefix length in CIDR: ...` | `trusted-proxies` 형식 오류 | CIDR 수정 |
+| `detection.evidence.retention-days must be >= 1 but was ...` | 보관 일수 0 이하 | 1 이상 |
+| `detection.admin.base-path '<값>' must ... (or set detection.admin.enabled=false)` | 운영 API 경로 형식 | `/` 로 시작, `/` 로 끝나지 않게 |
+| `detection.jdbc.schema-recheck-ms must be >= 1 but was ...` | 재확인 주기 0 이하 | 1 이상 |
+| `NoUniqueBeanDefinitionException ... EncryptedCiResolver` | `EncryptedCiResolver` 빈이 2개 | 1개만 남김 |
+
+### 9.2 기동·운영 로그 메시지
+
+| 수준 | 메시지 | 원인 | 조치 |
+|---|---|---|---|
+| WARN | `Redis 노드 미설정으로 탐지 비활성: detection.redis.write-connection-factories 를 지정하거나 DetectionRedisNodes 빈을 정의하세요` | 쓰기 연결 미설정 | [3.4](#34-redis-연결) |
+| WARN | `탐지 쓰기 노드가 1대뿐이라 이중 쓰기 아님: <빈 이름> (노드 장애 시 해당 구간은 탐지 불가)` | 1대만 지정 | 2대 모두 지정 |
+| WARN | `연결 팩토리 '<빈 이름>' 의 Lettuce ClientOptions.disconnectedBehavior 가 REJECT_COMMANDS 가 아니어서 노드 장애 시 명령이 버퍼에 쌓일 수 있음` | Lettuce 기본(버퍼링) | 공통 모듈과 협의해 `REJECT_COMMANDS` |
+| ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (table <이름> does not exist). ...` | 테이블 없음 | DDL 적용 후 재기동 |
+| ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (table <이름> lacks columns [...]). ...` | 컬럼 없음(구버전 DDL) | 최신 템플릿으로 재생성 후 재기동 |
+| WARN | `aegis 테이블 확인 불가, 탐지는 활성 유지(fail-open)하고 60000 ms 후 다시 확인: ...` | 기동 때 DB 접속 실패 | DB·DataSource 확인. 자동 재확인됨 |
+| INFO | `detection.identity.required-headers is empty: R07 checks the User-Agent only` | 필수 헤더 미설정 | 의도가 아니면 `required-headers` 지정 |
+| WARN | `detection.admin.enabled=true but detection.admin.api-key is not set: every request to /internal/detection is refused with 401 ADMIN_KEY_NOT_CONFIGURED` | 운영 API 키 없음 | `detection.admin.api-key` 주입 |
+| ERROR | `detection.admin.allowed-ips is invalid (...); admin API refuses all clients until fixed` | 허용 IP 오타 | 수정 후 재기동 |
+| INFO | `detection evidence purge not registered: no RedisJobLock bean (needs a DataSource and detection Redis nodes)` | Redis 또는 DataSource 없음 | 보관 기간 정리가 돌지 않음. 설정 확인 |
+| WARN | `service alert notifiers could not be resolved at startup: ...` | 알림 구현 빈 생성 오류 | 구현 빈 확인 |
+| WARN | `Detection evaluation failed on Redis node '<빈 이름>': ...` | 노드 장애·타임아웃 | Redis 상태 확인 |
+| WARN | `EncryptedCiResolver failed (<예외 클래스>), USER dimension skipped for the request` | 서비스 리졸버 예외 | 리졸버 코드 확인 |
+| WARN | `alert <종류> failed in <클래스>: <예외 클래스>` | 알림 구현 예외 | 알림 코드·대상 API 확인 |
+| WARN | `알림 대기열이 가득 차 버린 알림 N건 (detection.alert.queue-capacity=1000)` | 알림 구현이 느림 | 타임아웃 단축, `detected` 필터링 |
+| ERROR | `Evidence batch insert failed (N events), writing to fallback file` | DB 쓰기 실패 | DB 확인. 폴백 파일은 자동 재적재 |
+| WARN | `rule refresh failed, keeping last known rules: ...` | 룰 테이블 조회 실패 | DB 확인 |
+| WARN | `ignoring invalid <테이블> row <룰> (...), keeping previous value` | 룰 행 값 오류 | 운영 API 로 수정 |
+| WARN | `Rule <룰> skipped: invalid path pattern [...] (...)` | 경로 패턴 문법 오류 | `PathPattern` 문법으로 수정 |
+
+### 9.3 자주 묻는 증상
+
+| 증상 | 확인할 것 |
+|---|---|
+| USER 이벤트가 전혀 없음 | [5](#5-인증-연동) 연동 여부. attribute 방식이면 인터셉터 순서 |
+| 모든 고객이 같은 IP 로 보임 | `detection.identity.trusted-proxies`, `X-Forwarded-For` 에 포트가 붙었는지 |
+| 웹뷰 요청이 R07 로 막힘 | `detection.rules.R07.params.headerExemptPaths` (이미 룰 행이 있으면 운영 API 로) |
+| yml 룰을 바꿨는데 반영 안 됨 | yml 은 행이 없을 때만 쓰임. 운영 API `PUT /rules/{ruleId}` |
+| R04·R05 이벤트가 없음 | `params.pathPatterns` 지정 여부 |
+| 운영 API 가 키를 맞게 줘도 403 | `allowed-ips` (IP 검사가 키보다 먼저) |
+
+---
+
+## 10. 로컬 데모 실행
+
+외부 인프라 없이 실행합니다. `local` 프로파일이 임베디드 Redis 2대(127.0.0.1:16379, 16380)와 인메모리 H2(Oracle 모드)를 띄우고, DDL 템플릿을 `TB_DTC_` 로 치환해 적용합니다. Docker 는 쓰지 않습니다.
 
 ```powershell
-# 이 PC 한정: JDK 17 GA(17+35)가 한글이 든 임시 폴더에서 파이프 생성에 실패하는 문제 우회.
-# 프로젝트 파일에는 넣지 않았습니다. 본인 PC 에서 같은 오류가 날 때만 사용하세요.
-$env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=E:/tmp"
-
 .\gradlew.bat :demo-app:bootRun --args="--spring.profiles.active=local"
 ```
 
-`local` 프로파일은 `LocalInfraConfig` 가 임베디드 Redis 2대(127.0.0.1:16379, 16380)와 인메모리 H2 를 띄우고 `detection/schema-oracle.sql` 템플릿을 `detection.jdbc.*` 설정대로 치환해 적용합니다. 종료는 Ctrl+C 로 하세요(강제 종료하면 Redis 프로세스가 남을 수 있음).
+- 종료는 Ctrl+C 로 하세요(강제 종료하면 Redis 프로세스가 남을 수 있음).
+- 포트가 이미 쓰이고 있으면 바꿔서 띄웁니다: `--server.port=18080 --demo.redis.read.port=26379 --demo.redis.write1.port=26379 --demo.redis.write2.port=26380`.
+- 데모용 비밀값(`demo-only-secret`, 운영 API 키 `demo-admin-key`)은 `local` 프로파일에만 있습니다. 기본 프로파일은 환경변수 `DETECTION_HMAC_SECRET`, `DETECTION_ADMIN_API_KEY` 를 요구합니다.
 
-데모용 비밀값(`demo-only-secret`, 운영 API 키 `demo-admin-key`)은 **`local` 프로파일(`application-local.yml`)에만** 있습니다. 기본 프로파일은 환경변수 `DETECTION_HMAC_SECRET`(없으면 기동 실패: `detection.hmac-secret must be set`)과 `DETECTION_ADMIN_API_KEY`(없으면 운영 API 가 모든 요청에 401 `ADMIN_KEY_NOT_CONFIGURED`)를 요구합니다.
+데모 구성 (실서비스 적용 예):
 
-### 공격 시나리오 실행
+| 파일 | 내용 |
+|---|---|
+| `demo-app/src/main/java/kr/co/hectofinancial/demo/config/RedisNodesConfig.java` | 공통 모듈과 같은 연결 3개: `redisConnectionFactory`(VIP), `redisConnectionFactory1/2`(실 IP, `REJECT_COMMANDS`). `DetectionRedisNodes` 빈 없음 |
+| `demo-app/src/main/resources/application.yml` | `write-connection-factories`, `table-prefix: TB_DTC_`, 헤더 3종, 룰 시드 |
+| `demo-app/src/main/java/kr/co/hectofinancial/demo/auth/FakeAuthFilter.java` | attribute 방식 인증 연동 흉내 (헤더 `X-Test-Encrypted-Ci`, `Authorization: Bearer invalid` → 401) |
+| `demo-app/src/main/java/kr/co/hectofinancial/demo/config/LocalInfraConfig.java` | `local` 프로파일 전용 임베디드 Redis·H2 |
+
+### 10.1 공격 시나리오
 
 앱이 떠 있는 상태에서 다른 터미널에서 실행합니다.
 
@@ -34,16 +867,16 @@ powershell -ExecutionPolicy Bypass -File demo-app\scripts\attack.ps1
 ```
 
 ```bash
-bash demo-app/scripts/attack.sh        # BASE_URL=http://host:8080 으로 대상 변경 가능
+bash demo-app/scripts/attack.sh        # BASE_URL=http://host:8080 으로 대상 변경
 ```
 
 | 시나리오 | 기대 결과 (데모 시드: R01·R03·R07 ENFORCE, 나머지 MONITOR) |
 |---|---|
-| 1. 정상 앱 헤더로 1초 15회 x 4라운드 | 1라운드 전부 200(첫 위반은 경고만), 2라운드부터 11번째 요청부터 429 `RATE_LIMITED` |
+| 1. 정상 앱 헤더로 1초 15회 x 4라운드 | 1라운드 전부 200(첫 위반은 경고만), 2라운드부터 11번째 요청부터 429 |
 | 2. 앱 헤더 없이 curl User-Agent | 403 `BLOCKED` (R07) |
-| 3. `/api/accounts/1..150` 순차 조회 (초당 8회) | 200 이지만 R05(MONITOR) 이벤트가 기록됨 |
+| 3. `/api/accounts/1..150` 순차 조회 (초당 8회) | 200 이지만 R05(MONITOR) 이벤트 기록 |
 
-### 운영 API 로 이력 확인
+이력 확인:
 
 ```powershell
 curl.exe -H "X-Admin-Api-Key: demo-admin-key" -H "X-Operator-Id: tester" "http://localhost:8080/internal/detection/events?size=20"
@@ -51,156 +884,67 @@ curl.exe -H "X-Admin-Api-Key: demo-admin-key" -H "X-Operator-Id: tester" "http:/
 curl.exe -H "X-Admin-Api-Key: demo-admin-key" -H "X-Operator-Id: tester" "http://localhost:8080/internal/detection/rules"
 ```
 
-특정 고객의 이력은 **암호화 CI 를 헤더 `X-Encrypted-Ci` 로** 보냅니다 (URL 쿼리에 넣으면 400. 쿼리스트링이 WebtoB/프록시 접근 로그에 남기 때문). 서버가 HMAC 해시로 바꿔 조회하며 원문은 저장·응답하지 않습니다.
+Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 깨집니다. 한글 사유는 UTF-8 파일로 저장해 `--data-binary "@reason.json"` 으로 보내세요.
+
+### 10.2 테스트
 
 ```powershell
-curl.exe -H "X-Admin-Api-Key: demo-admin-key" -H "X-Operator-Id: tester" -H "X-Encrypted-Ci: <암호화CI>" "http://localhost:8080/internal/detection/events?dimension=USER"
+.\gradlew.bat clean test :demo-app:war :aegis:verifyPublication
 ```
 
-수동 차단/해제/룰 변경 (Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 인코딩이 깨지므로 아래는 ASCII 사유를 썼습니다. 한글 사유는 UTF-8 파일로 저장해 `--data-binary "@reason.json"` 으로 보내세요):
+- 건너뛰는(SKIPPED) 테스트가 없어야 합니다.
+- `aegis` 테스트 픽스처(`RedisTestSupport`, `DbTestSupport`)가 JVM 당 한 번 임베디드 Redis 2대와 H2 를 띄웁니다.
+- `demo-app` 의 E2E 테스트는 실제 HTTP 로 필터-인터셉터-Redis-증적 전 구간을 검증합니다. `vipFactoryUntouched` 는 VIP 연결 키스페이스에 `det:` 키가 하나도 없음을, `tablesArePrefixed` 는 `TB_DTC_*` 테이블만 쓰임을 확인합니다.
+- `:demo-app:war` 는 JEUS 용 `-plain.war` 를 만들고 내용(임베디드 Redis·H2 미포함)을 검사합니다(`plain WAR ok`).
 
-```powershell
-# 수동 차단 (USER 는 encryptedCi 를 본문으로: 서버가 해시하고 원문은 저장하지 않음)
-curl.exe -X POST -H "X-Admin-Api-Key: demo-admin-key" -H "X-Operator-Id: tester" -H "Content-Type: application/json" `
-  -d '{\"dimension\":\"USER\",\"encryptedCi\":\"<암호화CI>\",\"durationMinutes\":60,\"reason\":\"suspicious lookups\"}' `
-  http://localhost:8080/internal/detection/blocks
-# 해제 (사유 필수)
-curl.exe -X POST -H "X-Admin-Api-Key: demo-admin-key" -H "X-Operator-Id: tester" -H "Content-Type: application/json" `
-  -d '{\"reason\":\"false positive\"}' http://localhost:8080/internal/detection/blocks/1/release
-# 룰 모드/임계치 변경 (사유 필수, 변경 이력 DTC_RULE_HIST 기록)
-curl.exe -X PUT -H "X-Admin-Api-Key: demo-admin-key" -H "X-Operator-Id: tester" -H "Content-Type: application/json" `
-  -d '{\"mode\":\"ENFORCE\",\"threshold\":500,\"reason\":\"tuning done\"}' http://localhost:8080/internal/detection/rules/R02
-```
+### 10.3 이 PC 에서의 문제 해결 (필수 아님)
 
-운영 API 제약: 이벤트 조회 기간은 최대 31일, `page * size` 는 최대 10,000(그 이상은 필터를 좁혀 조회), 한 페이지 최대 200건. 모든 호출(거부된 접근 포함)은 `DTC_ADMIN_AUDIT` 에 기록됩니다.
+본인 PC 에서 같은 오류가 날 때만 쓰세요. 프로젝트 파일에는 넣지 않았습니다.
 
-## 2. 테스트
+- JDK 21 GA 에서 사용자 경로에 한글이 있으면 Gradle 테스트 워커가 뜨지 않을 수 있습니다:
 
-```powershell
-.\gradlew.bat test            # 전체 모듈. 건너뛰는(SKIPPED) 테스트는 없어야 합니다.
-.\gradlew.bat :demo-app:test  # 종단 간 테스트만
-```
+  ```powershell
+  .\gradlew.bat "-Dorg.gradle.jvmargs=-Xmx1g -Dfile.encoding=MS949" test
+  ```
 
-- `aegis` 테스트 픽스처(`RedisTestSupport`, `DbTestSupport`)가 JVM 당 1회 임베디드 Redis 2대와 H2 를 띄웁니다.
-- `demo-app` 의 `EndToEndDetectionTest`, `FailedAuthDetectionTest`, `RedisFailoverE2ETest` 는 실제 HTTP(`RANDOM_PORT`)로 필터-인터셉터-Redis-증적 전 구간을 검증합니다. `RedisFailoverE2ETest` 는 자기 전용 Redis 2대를 띄워 한 대를 정지시킵니다.
-- 1초 윈도우 버스트는 다음 초 경계 +50ms 에 맞춰 보냅니다. 테스트에서는 노드 타임아웃을 500ms 로 올립니다(운영 기본값은 50ms).
+- 한글이 든 임시 폴더에서 파이프 생성에 실패하면 ASCII 경로를 지정합니다:
 
-### 차원별 상한과 DEVICE 제한 보류 (R35, R39: `detection.web.defer-device-throttle`)
+  ```powershell
+  $env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=E:/tmp"
+  ```
 
-DEVICE 차원은 `THROTTLE` 까지만 올라갑니다(IP 는 `TEMP_BLOCK`, USER 는 `LONG_BLOCK`). 기본값(`detection.web.defer-device-throttle=true`)에서는 사전 인증 필터의 **DEVICE 차원만의 THROTTLE 거절**을 바로 끊지 않고 보류합니다. 요청을 인증 후 단계까지 보내 USER 차원도 카운트하고, 두 판정 중 엄격한 쪽으로 응답합니다. 그래서 한 기기로 계속 공격하는 고객도 USER 단계가 올라가 4번째 윈도우에서 `TEMPORARILY_BLOCKED`(+ `DTC_BLOCK`) 에 이릅니다(`burst_escalatesAcrossWindows`). 필터에서 즉시 끊는 경우: 차단 키(blk) 적중, IP 차원 거절.
+---
 
-**IP 만 있는 R07 거절(403)은 필터가 아니라 인증 후 인터셉터에서 적용됩니다**(`DetectionEngine.evaluatePostAuth`). 기기 헤더가 있는 R07 위반은 DEVICE(인증 전)와 USER(인증 후, 로그인 시) 모두에 요청당 1회씩 셉니다.
+## 11. 라이브러리 배포
 
-주의: 보류된 거절과 IP 전용 R07 거절은 **인증 후 인터셉터에 도달하는 요청에만** 적용됩니다. 기존 인증이 먼저 401 로 응답한 요청, 매핑되지 않은 URL, **DispatcherServlet 밖의 엔드포인트**(별도 서블릿, 정적 리소스 서블릿 등)는 적용받지 않습니다(데이터 응답이 없으므로 허용). 식별 가능한 CI 가 없는 DEVICE 만의 버스트는 `RATE_LIMITED` 에 머뭅니다(`burst_deviceOnly_staysThrottled`). 비용: 제한 대상 요청도 기존 인증과 Redis 판정 1회를 추가로 거칩니다.
+버전은 `gradle.properties` 의 `version` 입니다(현재 `1.0.0-SNAPSHOT`). 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 구체 버전이 들어가고 BOM 섹션은 없습니다.
 
-**트레이드오프(실서비스에서 선택):**
+1. 로컬 확인 (로컬 Maven 저장소에 설치 후 POM·파일 검사):
 
-| 설정 | 강한 쪽 | 약한 쪽 |
-|---|---|---|
-| `true` (기본) | 한 기기·한 계정 스크래핑이 USER 단계로 TEMP/LONG 차단까지 올라감 | 한 기기에서 계정 토큰을 바꿔 가며 기존 인증을 두드리는 **토큰 스터핑**은 401 로 끝나 DEVICE 제한이 안 걸림 → IP R03(1분 600회)만 남음 |
-| `false` | DEVICE THROTTLE 을 기존 인증 **앞에서** 429 로 끊어 단일 기기 토큰 스터핑을 막음 | 한 기기·한 계정 스크래핑은 USER 가 카운트되지 않아 THROTTLE 이상 올라가지 않음(차단 이력·알림 없음) |
+   ```powershell
+   .\gradlew.bat :aegis:verifyPublication
+   ```
 
-기존 인증이 계정·기기별 실패 횟수 제한을 이미 하고 있으면 `true`, 없으면 `false` 를 검토하세요.
+   다른 프로젝트에서 바로 써 보려면 `.\gradlew.bat :aegis:publishToMavenLocal` 후 그쪽에 `mavenLocal()` 을 추가합니다.
 
-## 3. 빌드 / JEUS 배포 (WAR)
+2. 사내 저장소 배포. 저장소 URL·계정은 레포에 넣지 않습니다. 둘 중 하나로 줍니다.
 
-```powershell
-.\gradlew.bat :demo-app:war      # JEUS 용 일반 WAR: demo-app\build\libs\demo-app-1.0.0-SNAPSHOT-plain.war
-```
+   `~/.gradle/gradle.properties`:
 
-`bootWar`(`demo-app-1.0.0-SNAPSHOT.war`)는 단독 실행형이며 JEUS 에는 `-plain.war` 를 배포합니다.
+   ```properties
+   aegisRepoUrl=<사내 Maven 저장소 URL>
+   aegisRepoUser=<계정>
+   aegisRepoPassword=<비밀번호>
+   ```
 
-- 톰캣 등 내장 서버는 `providedRuntime` 이라 WAR 에 들어가지 않습니다. 임베디드 Redis 와 H2 는 `developmentOnly` 라 WAR 에 포함되지 않습니다(`unzip -l` 로 `embedded-redis`, `h2` 가 없는지 확인). `LocalInfraConfig` 는 `@Profile("local")` 이라 운영에서는 로드되지 않습니다.
-- `ServletInitializer` 가 WAR 부트스트랩 진입점입니다. 이미 JEUS 가 제공하는 서블릿 API/JDBC 드라이버가 있으면 중복 포함을 점검하세요(데모는 `ojdbc11` 을 직접 `runtimeOnly` 로 넣어 WAR 의 `WEB-INF/lib` 에 들어갑니다).
-- **라이브러리 의존성(R40):** `aegis` 는 스타터를 끌어오지 않습니다(`spring-webmvc`, `spring-boot-autoconfigure`, `spring-jdbc`, `spring-data-redis`+`lettuce-core`, `micrometer-core`, `jackson-databind` 만; 서블릿 API 는 compileOnly). 내장 톰캣·Actuator·Bean Validation·JDBC 드라이버는 **호스트가** 가져옵니다(데모의 `build.gradle` 참고). Actuator 가 없어도 동작하며 메트릭은 내부 레지스트리에 쌓입니다.
-- **DataSource:** JNDI 를 쓰려면 `spring.datasource.jndi-name=jdbc/detectionDS` (JEUS 콘솔에서 만든 이름). URL 방식이면 `spring.datasource.url/username/password`.
-- **서버별 식별자:** 서버마다 `detection.server-id` 를 다르게 지정합니다(증적·폴백 파일명에 사용). 비우면 호스트명을 씁니다.
-- **필터 디스패치:** 탐지 필터는 `REQUEST` 디스패치에만 걸립니다. JEUS/Spring 의 `ErrorPageFilter` 로 `ERROR` 디스패치가 다시 들어와도 중복 카운트하지 않습니다.
-- **신뢰 프록시:** `detection.identity.trusted-proxies` 에 WebtoB/L4 의 CIDR 을 지정해야 `X-Forwarded-For` 의 실제 클라이언트 IP 를 씁니다. 지정하지 않으면 소켓 주소(= 프록시 IP)로 판정하므로 전 고객이 한 IP 로 보입니다. **`X-Forwarded-For` 항목에 포트가 붙은 값(`1.2.3.4:5678`)은 IP 로 인정하지 않고 건너뜁니다.** WebtoB/L4 가 포트를 덧붙이면 모든 고객이 프록시 IP 로 판정되므로, 프록시가 포트 없이 IP 만 넣도록 설정하세요.
-- **타임아웃:** Oracle 쪽은 `oracle.jdbc.ReadTimeout`(밀리초)과 커넥션 풀의 대기 시간(pool wait timeout)을 반드시 설정하세요. 요청 스레드는 Oracle 을 건드리지 않습니다: 증적은 비동기 큐(7절), 자동 차단 이력(`DTC_BLOCK` SYSTEM 행)도 전용 단일 스레드가 씁니다(R37, 큐 1,000 `detection.evidence.block-queue-capacity`, 넘치거나 DB 오류면 폴백 파일). 다만 풀 고갈은 룰 갱신·차단 동기화·운영 API 를 멈출 수 있습니다.
-- **폴백 파일 경로:** 기본값 `logs/detection-evidence-<serverId>.log` 는 **JVM 작업 디렉터리(JEUS 서버의 기동 위치) 기준 상대 경로**라 위치가 서버 설정에 따라 달라집니다. 운영에서는 `detection.evidence.fallback-file` 에 서버별 **절대 경로**를 지정하세요(예: `/app/logs/detection/detection-evidence-jeus1.log`).
-- **Oracle 버전:** 스키마는 `GENERATED BY DEFAULT AS IDENTITY`, 조회는 `OFFSET ... FETCH NEXT` 를 쓰므로 **Oracle 12c 이상**이 필요합니다. 테스트는 H2(Oracle 모드)로만 돌았으니 운영 투입 전 실제 Oracle 에서 스키마 적용과 증적 배치 1회(앱 기동 → 이벤트 발생 → `DTC_EVENT` 확인), 운영 API 조회 1회를 반드시 확인하세요.
-- **스키마:** `aegis/src/main/resources/detection/schema-oracle.sql`(jar 안 `detection/schema-oracle.sql`)은 **템플릿**입니다. `${PREFIX}` 는 `detection.jdbc.table-prefix`(기본 `DTC_`), `${SCHEMA}` 는 `detection.jdbc.schema` 값 + `.`(스키마를 안 쓰면 빈 문자열)로 바꾼 뒤 DBA 가 적용합니다. 한 줄 치환 예: `sed -e 's/${SCHEMA}/OWNER_NAME./g' -e 's/${PREFIX}/TB_DTC_/g' schema-oracle.sql > aegis-schema.sql` (스키마 없이 기본 이름: `sed -e 's/${SCHEMA}//g' -e 's/${PREFIX}/DTC_/g' ...`), 이어서 `sqlplus detection/<비밀번호>@//dbhost:1521/SERVICE @aegis-schema.sql`. 접두어·스키마는 `[A-Za-z][A-Za-z0-9_$#]*`, 접두어 최대 19자(가장 긴 `ADMIN_AUDIT` 테이블 이름이 30바이트 이내)이며 어기면 기동 실패합니다. DataSource 가 여러 개이고 `@Primary` 가 없으면 `detection.jdbc.data-source`(빈 이름)를 지정하세요. TIMESTAMP 컬럼에는 **UTC** 시각이 들어갑니다. 화면/리포트에서 KST 로 변환하세요.
-- **테이블이 없으면 aegis 비활성:** 기동 시 5개 테이블에 라이브러리가 쓰는 컬럼 전부로 `SELECT ... WHERE 1=0` 을 실행합니다. 테이블·컬럼이 없으면(ORA-00942/ORA-00904) ERROR 로그(빠진 테이블·컬럼 이름) + 알림 `detectionInactive` 후 **aegis 만 꺼지고 서비스는 정상 기동**합니다: 필터·인터셉터는 그대로 통과, Redis·DB 호출과 스케줄 작업 없음, 운영 API 는 503 `DETECTION_INACTIVE`. 테이블을 만든 뒤 재기동해야 켜집니다. DB 접속 실패 등으로 판단할 수 없으면 활성 상태를 유지하고 `detection.jdbc.schema-recheck-ms`(기본 60초)마다 다시 확인합니다.
-- **Redis 연결(기본 프로파일):** `demo.redis.read|write1|write2.host/port`(데모 설정). 실서비스에서는 아래 이식 체크리스트처럼 공통 모듈의 연결을 사용합니다.
+   또는 환경변수 `AEGIS_REPO_URL`, `AEGIS_REPO_USER`, `AEGIS_REPO_PASSWORD`.
 
-## 4. 실서비스 이식 체크리스트
+3. 배포:
 
-1. **인증 연동:** 기존 인증이 끝난 뒤, 요청 attribute `detection.encryptedCi`(이름은 `detection.identity.encrypted-ci-attribute` 로 변경 가능)에 **암호화 CI 문자열**을 `request.setAttribute` 로 넣습니다. 데모의 `FakeAuthFilter`(헤더 `X-Test-Encrypted-Ci` → attribute, `Authorization: Bearer invalid` → 401)는 **실서버에서 제거**합니다. 탐지 필터는 인증 필터보다 먼저 실행되고(`detection.web.filter-order`, 기본 `HIGHEST_PRECEDENCE+10`), 사용자 차원 판정은 MVC 인터셉터(`detection.web.interceptor-order`, 기본 `LOWEST_PRECEDENCE-100`)에서 attribute 를 읽어 수행합니다. **이 인터셉터는 기존 인증 인터셉터(attribute 를 설정하는 쪽)보다 뒤에 실행되어야 합니다.** 앞서 실행되면 attribute 가 비어 USER 차원이 평가되지 않습니다. 기존 인터셉터의 order 와 비교해 값을 조정하세요. 인증 실패 요청도 IP·디바이스 차원으로는 계속 집계됩니다.
-2. **Redis 3연결:** `DetectionRedisNodes` 빈을 공통 모듈의 3연결(읽기 VIP 1 + 쓰기 2)로 구성합니다. `RedisNodesConfig` 에서 `DetectionRedisNodes` 빈만 남기고 연결 팩토리 3개는 공통 모듈 빈으로 바꾸면 됩니다. 쓰기 노드의 `LettuceConnectionFactory` 가 필요합니다.
-3. **Lettuce 설정(권장):** `ClientOptions.disconnectedBehavior(REJECT_COMMANDS)` + 짧은 연결 타임아웃(1초). 노드가 죽었을 때 명령이 대기열에 쌓이지 않고 즉시 실패해야 노드당 50ms 타임아웃과 fail-open 이 의도대로 동작합니다. 단 공통 모듈의 **공유 팩토리에 이 옵션을 걸면 호스트 앱의 다른 Redis 사용 동작이 바뀌므로**, 같은 서버 주소로 탐지 전용 `LettuceConnectionFactory` 를 따로 만들어 쓰는 것을 권장합니다(데모의 `RedisNodesConfig` 가 그 형태).
-4. **Spring Boot Redis 자동 구성 충돌:** `RedisConnectionFactory` 가 3개이고 `@Primary` 가 없으면 Boot 의 `redisTemplate`/`stringRedisTemplate` 자동 구성이 만들어지지 않고(단일 후보 조건), `RedisReactiveAutoConfiguration`·`RedisRepositoriesAutoConfiguration` 은 단일 후보를 요구해 기동이 실패합니다. 데모처럼 제외하거나 공통 모듈이 이미 처리했는지 확인하세요(공통 모듈이 자체 템플릿을 제공하면 영향 없음). Redis 헬스 인디케이터는 `management.health.redis.enabled=false` 를 권장합니다: 쓰기 노드 한 대만 죽어도 `/actuator/health` 가 DOWN 이 되어 L4 가 멀쩡한 서버를 로테이션에서 빼 버릴 수 있습니다(탐지는 노드 한 대로도 동작).
-5. **신뢰 프록시 CIDR:** `detection.identity.trusted-proxies` (WebtoB/L4 대역).
-6. **헤더:** 서비스마다 헤더 이름이 다르므로 `detection.identity.device-id-header`(기본 `X-Device-Id`, 해시로만 저장), `required-headers`(R07: 하나라도 없거나 비면 위반, 기본 빈 목록 = UA 검사만), `evidence-headers`(증적 `CLIENT_HEADERS` JSON 에 값을 남길 헤더, 기본 빈 목록)를 설정합니다. `evidence-headers` 에는 `Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, `device-id-header` 를 넣을 수 없습니다(기동 실패).
-7. **HMAC 비밀키:** `detection.hmac-secret` — CI·디바이스 ID 해시(HMAC-SHA256)에 쓰는 키입니다. 코드/설정 파일에 두지 말고 환경변수·비밀 저장소에서 주입하고, 바꾸면 기존 이력과 주체 해시가 이어지지 않으므로 변경 계획을 세웁니다. 원문 CI·디바이스 ID 는 Redis·로그·DB 어디에도 남지 않습니다.
-8. **운영 API 노출 위치:** `/internal/detection/**`(변경: `detection.admin.base-path`)는 사내망 전용으로 노출합니다. `detection.admin.api-key`(32자 이상 랜덤 권장; 비면 모든 요청 401), `detection.admin.allowed-ips`(IP/CIDR)로 제한하고, WebtoB 에서 외부 경로를 차단하세요. 이 경로는 탐지 대상에서 제외됩니다.
-9. **룰은 MONITOR 로 시작:** 처음에는 모든 룰을 `MONITOR`(차단 없이 이벤트만, 예상 조치 `WOULD_BE_ACTION` 기록)로 두고 `DTC_EVENT` 로 오탐을 확인·임계치를 튜닝한 뒤 룰별로 `ENFORCE` 로 전환합니다 (운영 API `PUT /rules/{ruleId}`; 30초 안에 모든 서버에 반영). `detection.force-monitor=true` 는 새 위반으로 인한 **새 제한·차단만** 막는 긴급 강등 스위치입니다. **이미 걸린 차단(Redis `blk:` 키: TEMP/LONG/MANUAL)은 풀지 않습니다.** 탐지를 완전히 끄는 진짜 비상 스위치는 `detection.enabled=false`(필터·인터셉터 자체가 등록되지 않음, 재기동 필요)이고, 다시 켰을 때 남은 차단이 살아나지 않도록 운영 API 로 차단을 해제(`POST /blocks/{id}/release`)하세요.
-10. **룰 시드:** yml 의 `detection.rules.*` 는 `DTC_RULE` 이 비어 있을 때만 시드로 쓰입니다. 이후에는 DB(운영 API)가 원본입니다. 데모 시드: R01·R03·R07 `ENFORCE`, 나머지 `MONITOR`; R04 경로 `/api/accounts, /api/accounts/*, /api/transactions`, R05 경로 `/api/accounts/{id}`(`idVariable: id`), R07 헤더 예외 `/web/**`(웹뷰). `PARAMS_JSON` 과 변경 이력 스냅샷은 4,000바이트(UTF-8, 한글 3바이트) 이하여야 하며 넘으면 400 입니다.
-11. **룰 파라미터와 순차 배포:** `PARAMS_JSON` 은 모르는 필드를 거부합니다(`FAIL_ON_UNKNOWN_PROPERTIES`, R22). 새 버전이 파라미터 필드를 추가한 경우 **모든 서버가 새 버전으로 올라간 뒤에** 그 필드를 운영 API 로 쓰세요. 순차 배포 중에 쓰면 구버전 서버는 그 행을 무효로 보고 이전 값을 유지(WARN 로그)하므로 서버마다 룰이 달라집니다.
-12. **제외 대상:** `detection.exclusions.ips` 는 단일 IP(표기 무관, 정규화 비교)와 CIDR(`10.0.0.0/8`)을 받습니다. 잘못된 값은 기동 실패로 알려 줍니다. `exclusions.paths` 는 경로 패턴, `exclusions.subject-hashes` 는 HMAC 해시입니다.
-13. **알림 구현:** 사내 알림 API 등은 `DetectionAlertNotifier` 를 빈으로 구현하고 필요한 메서드만 재정의하세요(전부 `default` 빈 구현). 라이브러리는 항상 `detection.alert` 로거에 기록하고, 구현은 별도 `aegis-alert` 스레드에서 **비동기로** 호출합니다(요청 스레드가 아님). 예외는 잡아 60초에 1회 WARN 으로만 남기고, 대기열(`detection.alert.queue-capacity`, 기본 1000)이 가득 차면 새 알림을 버리고 건수를 로그로 남깁니다. 종료 시 `detection.alert.shutdown-wait-ms`(기본 5000) 동안 남은 알림을 처리합니다.
+   ```powershell
+   .\gradlew.bat :aegis:publish
+   ```
 
-## 5. 룰·단계 요약
-
-| 룰 | 차원 | 기본값 |
-|---|---|---|
-| R01 | USER/DEVICE | 1초 10회 초과 |
-| R02 | USER/DEVICE | 1분 300회 초과 |
-| R03 | IP | 1분 600회 초과 |
-| R04 | USER | 조회 API 1일 2,000회 초과 |
-| R05 | USER/DEVICE | 10분 내 서로 다른 ID 100개 초과 또는 ±1 연속 20회 |
-| R06 | USER/DEVICE | 최근 20회 호출 간격 변동계수 < 0.1 이고 평균 < 2초 |
-| R07 | DEVICE/USER/IP | 필수 헤더 누락 또는 차단 User-Agent(웹뷰 경로 예외) |
-
-단계(차원별 독립): 1시간 내 위반 1회 `WARN`(통과), 2~3회 `THROTTLE`(429 `RATE_LIMITED`), 4회 이상 `TEMP_BLOCK`(10분, 429 `TEMPORARILY_BLOCKED`), 24시간 내 TEMP_BLOCK 3회 `LONG_BLOCK`(24시간). 자동 상승 상한: USER→LONG_BLOCK, IP→TEMP_BLOCK, DEVICE→THROTTLE. 응답: `{"code": "RATE_LIMITED" | "TEMPORARILY_BLOCKED" | "BLOCKED", "message": "...", "retryAfterSeconds": n}` (`BLOCKED` 는 403, 나머지는 429). 여러 차원이 동시에 거절하면 코드 심각도(`BLOCKED` > `TEMPORARILY_BLOCKED` > `RATE_LIMITED`) 순, 같으면 긴 `Retry-After` 를 씁니다.
-
-`RATE_LIMITED` 의 `Retry-After` 는 위반한 룰의 **윈도우 길이**입니다(위반 룰 중 최댓값). R04(조회 1일 2,000회)로 제한되면 `Retry-After: 86400` 이 나갑니다. 실제로는 다음 일 버킷(09:00 KST)에 풀리므로 클라이언트에 "하루 뒤 재시도"로 보입니다. 앱이 이 값을 그대로 대기 시간으로 쓰지 않도록 안내하세요(값 변경은 보류된 과제).
-
-## 6. Redis 메모리 추정
-
-Redis 키는 접두사 `det:` 를 쓰고 모든 키에 TTL 이 있습니다. 판정 Lua 는 **쓰기 노드 2대에 모두 실행**되므로 각 노드가 같은 규모의 키를 보관합니다.
-
-**전제:** 구현된 키 구조(`evaluate.lua`) 기준의 계산 추정이며 실측값이 아닙니다. 키 하나는 키 이름(약 90바이트, 해시 64자 포함) + 엔트리/객체/만료 정보 오버헤드(약 100바이트)로 약 200바이트로 잡았습니다. 정상 사용자 기준이며, 룰 기본값과 Redis 5 기본 설정(`hll-sparse-max-bytes 3000`)을 가정합니다.
-
-활성 고객 1명(USER 1 + DEVICE 1 + IP 1)당:
-
-| 키 종류 | 대상 | 설명 | 대략 바이트 | TTL |
-|---|---|---|---|---|
-| `r:R01:*` | USER, DEVICE | 1초 윈도우 카운터 (활성인 동안 1개) | 200 x 2 = 400 | 2초 |
-| `r:R02:*` | USER, DEVICE | 1분 윈도우 카운터 | 200 x 2 = 400 | 61초 |
-| `r:R03:*` | IP | 1분 윈도우 카운터 (NAT 공유 시 고객당 몫은 더 작음) | 200 | 61초 |
-| `r:R04:*` | USER | 1일 윈도우 카운터 (조회 경로 호출 시). **동시 활성이 아니라 일일 활성(DAU) 기준**으로 24시간+1초 남음 | 200 | 1일+1초 |
-| `e:R05:*` (HLL) | USER, DEVICE | 서로 다른 ID 수(희소 HLL, 100개 이하일 때 수백 바이트) | 500 x 2 = 1,000 | 10분+1초 |
-| `es:*` | USER, DEVICE | ±1 연속 호출 추적(소형) | 250 x 2 = 500 | 10분 |
-| `iv:*` | USER, DEVICE | 최근 20회 호출 시각 리스트 (최대 20개) | 500 x 2 = 1,000 | 10분 고정 |
-| 합계 (정상 사용자, R04 포함) | | | 약 3,700 (약 3.6KB) | |
-
-위반이 있는 고객에게만 추가로 생기는 키: `vc:`(위반 횟수), `mvc:`(MONITOR 위반 횟수), `tc:`(TEMP_BLOCK 횟수), `bh:`(차단 중 요청 수), `blk:`(차단 표식), 이벤트 중복 방지 마커 `*f:` 등 — 키당 약 200바이트, 고객당 최대 약 1.5KB 이며 위반 고객 비율이 낮아 전체에서는 무시할 수준입니다.
-
-동시 활성 고객 10만 명 기준:
-
-| 항목 | 계산 | 노드당 메모리 |
-|---|---|---|
-| 정상 사용자 키 (R04 제외, 3.5KB) | 3.5KB x 100,000 | 약 350MB |
-| R04 일 카운터 (DAU 100만 명 가정) | 200B x 1,000,000 (일 경계에 이전 날 키가 잠시 남아 최대 2배) | 약 200MB (최대 400MB) |
-| 위반 고객 키 (활성 고객의 1% 가정) | 1.5KB x 1,000 | 약 1.5MB |
-| 단편화·할당자 여유(약 30%) | | 약 170MB |
-| **합계** | | **약 0.75GB** (2대 각각, DAU 100만 / 동시 활성 10만 가정) |
-
-민감도와 주의:
-- **R04 는 DAU 에 비례**합니다(위 표). 일 윈도우 버킷은 UTC 기준 `floor(now / 86400s)` 라 **한국 시간 오전 9시에 카운터가 초기화**됩니다. 운영자는 "일 2,000회" 가 KST 자정이 아니라 09:00 KST 기준임을 알아야 합니다.
-- **R05 HLL**: 열거형 호출은 임계치 판정·거절 **이전에** `PFADD` 가 실행되므로, 열거하는 주체(공격자)는 거절된 뒤에도 계속 HLL 에 값이 쌓여 밀집(dense) 인코딩(키당 약 12KB)으로 승격됩니다. 임계치를 올리지 않아도 해당됩니다. 정상 고객은 조회 ID 가 적어 희소 인코딩에 머뭅니다. 열거 주체가 많은 경우 `주체 수 x 12KB x (USER+DEVICE)` 를 별도로 더하세요(예: 열거 주체 1,000 명이면 약 24MB, 최악으로 전 고객 10만 명이면 약 2.4GB).
-- 활성 고객 수가 달라지면 R04 를 제외하고 거의 선형으로 늘어납니다.
-
-**실측 방법(권장):** 운영 투입 전 스테이징에서 `redis-cli --scan --pattern 'det:*' | head` 로 키를 확인하고, `INFO memory` 의 `used_memory` 와 `DBSIZE` 를 부하 전후로 비교하거나 `MEMORY USAGE <key>` 로 키 종류별 크기를 확인해 위 표를 보정하세요. 위 추정으로 공통 모듈 Redis 의 여유 용량을 산정하세요. **공유 Redis 의 `maxmemory-policy` 는 Redis 담당자와 협의 없이 바꾸지 마세요**(전역 설정이라 호스트 키에 영향을 주고, 정리 정책에 따라 `blk:` 차단 키가 제거되어 차단이 풀릴 수 있습니다). `noeviction` 에서 메모리가 가득 차면 Lua 쓰기가 실패하고 탐지는 fail-open 으로 통과시킵니다(설계된 실패 모드이며 `detection.redis.node.errors` 로 보입니다).
-
-## 7. 증적 · 보관 · 메트릭
-
-- **증적(Oracle):** 요청 스레드는 메모리 큐(기본 10,000)에 넣기만 하고, 별도 스레드가 500건 또는 1초마다 배치 INSERT 합니다. 큐 포화·DB 오류 시 `logs/detection-evidence-<serverId>.log`(JSON Lines, `detection.evidence.fallback-file` 로 변경)에 남깁니다. 종료 시 큐를 비우고 내려갑니다.
-- **재적재(R38):** **각 서버가 자기 폴백 파일을 5분마다 자동으로** Oracle 에 되돌립니다(`detection.evidence.reimport-ms`, 0 이하면 자동 재적재 끔; 파일이 서버별이라 락 없음). 운영 API `POST /internal/detection/evidence/reimport` 는 **호출을 받은 서버의 파일만** 재적재하며 응답의 `serverId` 로 어느 서버였는지 보여 줍니다(L4 뒤에서는 원하는 서버를 고를 수 없으니 자동 재적재를 기본으로 보세요). 이벤트 ID(UUID)의 유니크 제약으로 중복은 걸러집니다.
-- **차단 이력 폴백(R37):** 자동 차단의 `DTC_BLOCK` 행을 쓰지 못하면 같은 폴백 파일에 `"type":"BLOCK"` 줄로 남고, 재적재가 같은 주체·유형·시작시각(±5초)의 SYSTEM 행이 없을 때만 넣습니다(응답 `blocksRead`/`blocksInserted`). 차단 자체는 Redis 에 이미 걸려 있습니다. 자동 차단 행은 이번 요청에서 Lua 가 차단 키를 **새로 만든** 경우에만 생깁니다(R36): 한 노드에만 남은 차단은 새 행을 만들지 않습니다.
-- **보관/정리:** 기본 365일(`detection.evidence.retention-days`, 최소 1). 매일 03:30(`detection.schedule.purge-cron`, JVM 기본 시간대) 정리 배치가 도는데, 서버 여러 대가 동시에 실행하지 않도록 Redis 락을 씁니다. 사내 보관 규정이 다르면 설정만 바꿉니다.
-- **주기:** 룰 갱신 30초(`detection.schedule.rule-refresh-ms`), 차단 동기화 60초(`block-sync-ms`; Oracle 의 유효 차단을 양쪽 Redis 에 다시 써서 노드 재시작 후에도 복구).
-- **메트릭(Micrometer, `/actuator/metrics/<이름>`):** `detection.decisions`(tag `action`; 요청당 최종 판정 1회), `detection.violations`(tag `rule`, `enforce`), `detection.redis.node.errors`(tag `node`), `detection.evaluation.duration`(Redis 판정 시간), `detection.evidence.fallback`(폴백 파일로 우회한 이벤트 수), `detection.evidence.queue.size`(증적 큐 길이). 태그 값은 룰ID·조치·노드명뿐이며 고객/IP/경로는 쓰지 않습니다.
-- **알림:** Redis 노드 장애, 증적 폴백, 차단 시작, 룰 변경, 탐지 증적 기록(`detected`), 수동 차단/해제(`manualBlockChanged`), 비활성화(`detectionInactive`)가 `DetectionAlertNotifier` 로 전달됩니다. 라이브러리는 항상 로그를 남기고(장애성 알림은 60초에 1회로 제한), 서비스가 정의한 `DetectionAlertNotifier` 빈은 추가로 비동기 호출됩니다(4절 13). 빈이 없으면 로그만 남습니다.
-- **fail-open:** 탐지 로직의 어떤 예외도 요청을 실패시키지 않습니다. Redis 2대가 모두 실패/타임아웃이면 통과시키고 오류를 기록·알림합니다.
+- URL 이 없으면 원격 저장소가 등록되지 않아 `publish` 는 아무 데도 올리지 않습니다.
+- `http://` URL 도 허용합니다(사내망 전용 저장소).
+- 정식 버전은 `gradle.properties` 의 `version` 에서 `-SNAPSHOT` 을 떼고 배포합니다.
