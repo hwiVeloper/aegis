@@ -31,7 +31,7 @@ class DetectionScriptRunnerSaturationTest {
             executor.execute(blocker); // occupies the only thread
             executor.execute(blocker); // fills the only queue slot
 
-            DetectionScriptRunner runner = new DetectionScriptRunner(new ObjectMapper(), "det:", executor);
+            DetectionScriptRunner runner = new DetectionScriptRunner(new ObjectMapper(), "aegis:", executor);
             NamedNode node = new NamedNode("X", mock(RedisConnectionFactory.class));
             EscalationPolicy policy = EscalationPolicy.from(new DetectionProperties.Escalation());
 

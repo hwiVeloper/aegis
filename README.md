@@ -241,7 +241,7 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 ```yaml
 spring:
   application:
-    name: payment-api          # Redis 키 접두어가 det:payment-api: 가 됩니다
+    name: payment-api          # Redis 키 접두어가 aegis:payment-api: 가 됩니다
 
 aegis:
   # CI·디바이스 ID 해시 키. 파일에 쓰지 말고 환경변수/비밀 저장소로 주입합니다.
@@ -363,7 +363,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 | 키 | 기본값 | 설명 |
 |---|---|---|
 | `aegis.redis.write-connection-factories` | `[]` | 실 IP 쓰기 `LettuceConnectionFactory` 빈 이름 목록. 비면 탐지 꺼짐(WARN). 없는 이름·Lettuce 아님·중복·빈 문자열이면 기동 실패 |
-| `aegis.redis.key-prefix` | (없음 = `det:<spring.application.name>:`) | Redis 키 접두어(구분자 포함). 앱 이름의 `[A-Za-z0-9._-]` 밖 문자는 `_` 로 바뀜. 앱 이름이 없으면 `det:` |
+| `aegis.redis.key-prefix` | (없음 = `aegis:<spring.application.name>:`) | Redis 키 접두어(구분자 포함). 앱 이름의 `[A-Za-z0-9._-]` 밖 문자는 `_` 로 바뀜. 앱 이름이 없으면 `aegis:` |
 | `aegis.redis.node-timeout-ms` | `50` | 노드당 판정 타임아웃(ms). 넘으면 그 노드는 건너뜀 |
 
 ### 4.3 `aegis.jdbc.*`
@@ -751,12 +751,12 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 
 ### 7.5 Redis 메모리
 
-키는 `det:<앱이름>:`(`aegis.redis.key-prefix`) 아래에 생기고 모두 TTL 이 있습니다. 판정은 쓰기 노드 전부에서 실행되므로 **각 노드가** 같은 규모를 가집니다. 아래는 코드 기준 계산 추정입니다(실측 아님).
+키는 `aegis:<앱이름>:`(`aegis.redis.key-prefix`) 아래에 생기고 모두 TTL 이 있습니다. 판정은 쓰기 노드 전부에서 실행되므로 **각 노드가** 같은 규모를 가집니다. 아래는 코드 기준 계산 추정입니다(실측 아님).
 
 - 활성 고객 1명(USER+DEVICE+IP)당 약 3.6KB (R04 일 카운터 포함).
 - 동시 활성 10만 명, DAU 100만 명 가정 시 노드당 약 0.75GB (정상 키 약 350MB + R04 일 카운터 약 200~400MB + 여유).
 - R05 열거 주체는 HyperLogLog 가 밀집 인코딩(키당 약 12KB)으로 커집니다. 열거 주체 1,000명이면 약 24MB 를 더하세요.
-- 실측: 스테이징에서 `redis-cli --scan --pattern 'det:<앱이름>:*'`, `INFO memory`, `MEMORY USAGE <key>` 로 보정하세요.
+- 실측: 스테이징에서 `redis-cli --scan --pattern 'aegis:<앱이름>:*'`, `INFO memory`, `MEMORY USAGE <key>` 로 보정하세요.
 - 공유 Redis 의 `maxmemory-policy` 는 담당자와 협의 없이 바꾸지 마세요. 정리 정책에 따라 `blk:` 차단 키가 지워져 차단이 풀릴 수 있습니다. 메모리가 차서 쓰기가 실패하면 탐지는 fail-open 으로 통과시킵니다.
 
 ### 7.6 DEVICE 제한 보류 (`defer-device-throttle`)
@@ -935,7 +935,7 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 
 - 건너뛰는(SKIPPED) 테스트가 없어야 합니다.
 - `aegis` 테스트 픽스처(`RedisTestSupport`, `DbTestSupport`)가 JVM 당 한 번 임베디드 Redis 2대와 H2 를 띄웁니다.
-- `demo-app` 의 E2E 테스트는 실제 HTTP 로 필터-인터셉터-Redis-증적 전 구간을 검증합니다. `vipFactoryUntouched` 는 VIP 연결 키스페이스에 `det:` 키가 하나도 없음을, `tablesArePrefixed` 는 `TB_DTC_*` 테이블만 쓰임을 확인합니다.
+- `demo-app` 의 E2E 테스트는 실제 HTTP 로 필터-인터셉터-Redis-증적 전 구간을 검증합니다. `vipFactoryUntouched` 는 VIP 연결 키스페이스에 `aegis:` 키가 하나도 없음을, `tablesArePrefixed` 는 `TB_DTC_*` 테이블만 쓰임을 확인합니다.
 - `:demo-app:war` 는 JEUS 용 `-plain.war` 를 만들고 내용(임베디드 Redis·H2 미포함)을 검사합니다(`plain WAR ok`).
 
 ### 10.3 이 PC 에서의 문제 해결 (필수 아님)

@@ -41,7 +41,7 @@ class DetectionScriptRunnerIT {
     @BeforeAll
     static void setUpRunner() {
         executor = DetectionScriptRunner.newDefaultExecutor();
-        runner = new DetectionScriptRunner(new ObjectMapper(), "det:", executor);
+        runner = new DetectionScriptRunner(new ObjectMapper(), "aegis:", executor);
     }
 
     @AfterAll
@@ -94,7 +94,7 @@ class DetectionScriptRunnerIT {
         assertThat(over).filteredOn(Violation::first).hasSize(1);
         assertThat(over.get(0).first()).isTrue();
         assertThat(last.stage()).as("only one counted violation").isEqualTo(Stage.WARN);
-        assertThat(get("det:vc:" + USER)).isEqualTo("1");
+        assertThat(get("aegis:vc:" + USER)).isEqualTo("1");
     }
 
     @Test
@@ -106,9 +106,9 @@ class DetectionScriptRunnerIT {
             assertThat(r.violations()).extracting(Violation::first).containsExactly(true);
             assertThat(r.stage()).as("round %d", round + 1).isEqualTo(expected.get(round));
         }
-        assertThat(get("det:blk:" + USER)).isEqualTo("3");
-        assertThat(pttl("det:blk:" + USER)).isBetween(1L, 600_000L);
-        assertThat(get("det:tc:" + USER)).isEqualTo("1");
+        assertThat(get("aegis:blk:" + USER)).isEqualTo("3");
+        assertThat(pttl("aegis:blk:" + USER)).isBetween(1L, 600_000L);
+        assertThat(get("aegis:tc:" + USER)).isEqualTo("1");
     }
 
     @Test
@@ -126,8 +126,8 @@ class DetectionScriptRunnerIT {
             assertThat(r.prevStage()).isEqualTo(Stage.TEMP_BLOCK);
             assertThat(r.violations()).isEmpty();
         }
-        assertThat(get("det:bh:" + USER)).isEqualTo("3");
-        assertThat(pttl("det:bh:" + USER)).isBetween(1L, 600_000L);
+        assertThat(get("aegis:bh:" + USER)).isEqualTo("3");
+        assertThat(pttl("aegis:bh:" + USER)).isBetween(1L, 600_000L);
         assertThat(rateCounters()).isEqualTo(ratesBefore);
     }
 
@@ -135,17 +135,17 @@ class DetectionScriptRunnerIT {
     void longBlock_afterThreeTemps() {
         SubjectCheck check = user(Stage.LONG_BLOCK, rate(RuleId.R01, 10, 1, true));
         long now = reachTempBlock(T0, check);
-        del("det:blk:" + USER);
+        del("aegis:blk:" + USER);
         now += 1000;
         assertThat(burst(now, check, 11).stage()).isEqualTo(Stage.TEMP_BLOCK);
-        assertThat(get("det:tc:" + USER)).isEqualTo("2");
-        del("det:blk:" + USER);
+        assertThat(get("aegis:tc:" + USER)).isEqualTo("2");
+        del("aegis:blk:" + USER);
         now += 1000;
 
         SubjectResult third = burst(now, check, 11);
         assertThat(third.stage()).isEqualTo(Stage.LONG_BLOCK);
-        assertThat(get("det:blk:" + USER)).isEqualTo("4");
-        assertThat(pttl("det:blk:" + USER)).isBetween(86_400_000L - 5_000, 86_400_000L);
+        assertThat(get("aegis:blk:" + USER)).isEqualTo("4");
+        assertThat(pttl("aegis:blk:" + USER)).isBetween(86_400_000L - 5_000, 86_400_000L);
 
         SubjectResult after = eval(now + 1000, check);
         assertThat(after.blockedStage()).isEqualTo(Stage.LONG_BLOCK);
@@ -181,7 +181,7 @@ class DetectionScriptRunnerIT {
         SubjectCheck check = user(Stage.LONG_BLOCK, rate(RuleId.R01, 10, 1, true));
         long now = reachTempBlock(T0, check);
         for (int temp = 2; temp <= 3; temp++) {
-            del("det:blk:" + USER);
+            del("aegis:blk:" + USER);
             now += 1000;
             SubjectResult r = burst(now, check, 11);
             assertThat(r.createdStage()).isEqualTo(temp == 3 ? Stage.LONG_BLOCK : Stage.TEMP_BLOCK);
@@ -192,9 +192,9 @@ class DetectionScriptRunnerIT {
     void created_manualBlockPresent_freshViolationsNeverCreate() {
         SubjectCheck check = user(Stage.LONG_BLOCK, rate(RuleId.R01, 10, 1, true));
         try (RedisConnection c = node.factory().getConnection()) {
-            c.stringCommands().set(("det:blk:" + USER).getBytes(StandardCharsets.UTF_8),
+            c.stringCommands().set(("aegis:blk:" + USER).getBytes(StandardCharsets.UTF_8),
                     "5".getBytes(StandardCharsets.UTF_8));
-            c.keyCommands().pExpire(("det:blk:" + USER).getBytes(StandardCharsets.UTF_8), 60_000);
+            c.keyCommands().pExpire(("aegis:blk:" + USER).getBytes(StandardCharsets.UTF_8), 60_000);
         }
         SubjectResult r = burst(T0, check, 11);
         assertThat(r.blockedStage()).isEqualTo(Stage.MANUAL_BLOCK);
@@ -212,7 +212,7 @@ class DetectionScriptRunnerIT {
         }
         assertThat(r.stage()).isEqualTo(Stage.THROTTLE);
         assertThat(r.blockedStage()).isEqualTo(Stage.NORMAL);
-        assertThat(exists("det:blk:D:dev")).isFalse();
+        assertThat(exists("aegis:blk:D:dev")).isFalse();
     }
 
     @Test
@@ -222,14 +222,14 @@ class DetectionScriptRunnerIT {
                 List.of(rate(RuleId.R03, 10, 1, true)));
         long now = reachTempBlock(T0, check);
         for (int temp = 2; temp <= 3; temp++) {
-            del("det:blk:" + ip);
+            del("aegis:blk:" + ip);
             now += 1000;
             SubjectResult r = burst(now, check, 11);
             assertThat(r.stage()).isEqualTo(Stage.TEMP_BLOCK);
         }
-        assertThat(get("det:tc:" + ip)).isEqualTo("3");
-        assertThat(get("det:blk:" + ip)).isEqualTo("3");
-        assertThat(pttl("det:blk:" + ip)).isLessThanOrEqualTo(600_000L);
+        assertThat(get("aegis:tc:" + ip)).isEqualTo("3");
+        assertThat(get("aegis:blk:" + ip)).isEqualTo("3");
+        assertThat(pttl("aegis:blk:" + ip)).isLessThanOrEqualTo(600_000L);
     }
 
     @Test
@@ -242,9 +242,9 @@ class DetectionScriptRunnerIT {
         }
         assertThat(r.stage()).isEqualTo(Stage.NORMAL);
         assertThat(r.shadowStage()).isEqualTo(Stage.TEMP_BLOCK);
-        assertThat(exists("det:blk:" + USER)).isFalse();
-        assertThat(exists("det:vc:" + USER)).isFalse();
-        assertThat(get("det:mvc:" + USER)).isEqualTo("4");
+        assertThat(exists("aegis:blk:" + USER)).isFalse();
+        assertThat(exists("aegis:vc:" + USER)).isFalse();
+        assertThat(get("aegis:mvc:" + USER)).isEqualTo("4");
     }
 
     // ---------------------------------------------------------------- ENUM
@@ -288,7 +288,7 @@ class DetectionScriptRunnerIT {
     void enum_nonNumericValue_onlyCountsDistinct() {
         SubjectResult r = eval(T0, user(Stage.LONG_BLOCK, enumCheck("abc")));
         assertThat(r.violations()).isEmpty();
-        assertThat(exists("det:es:" + USER)).isFalse();
+        assertThat(exists("aegis:es:" + USER)).isFalse();
     }
 
     // ---------------------------------------------------------------- INTERVAL
@@ -305,8 +305,8 @@ class DetectionScriptRunnerIT {
 
         SubjectResult next = eval(T0 + 21 * 500L, check);
         assertThat(next.violations()).extracting(Violation::first).containsExactly(false);
-        assertThat(llen("det:iv:" + USER)).isEqualTo(21);
-        assertThat(pttl("det:iv:" + USER)).isBetween(1L, 600_000L);
+        assertThat(llen("aegis:iv:" + USER)).isEqualTo(21);
+        assertThat(pttl("aegis:iv:" + USER)).isBetween(1L, 600_000L);
     }
 
     @Test
@@ -332,7 +332,7 @@ class DetectionScriptRunnerIT {
         SubjectResult second = eval(T0 + 10, check);
         assertThat(second.violations()).containsExactly(new Violation(RuleId.R07, true, false, 1, 0));
         assertThat(second.stage()).isEqualTo(Stage.WARN);
-        assertThat(pttl("det:f:R07:" + USER)).isBetween(1L, 60_000L);
+        assertThat(pttl("aegis:f:R07:" + USER)).isBetween(1L, 60_000L);
     }
 
     // ---------------------------------------------------------------- contract / plumbing
@@ -383,10 +383,10 @@ class DetectionScriptRunnerIT {
 
         Set<String> families = new java.util.TreeSet<>();
         try (RedisConnection c = node.factory().getConnection()) {
-            Set<byte[]> keys = c.keyCommands().keys("det:*".getBytes(StandardCharsets.UTF_8));
+            Set<byte[]> keys = c.keyCommands().keys("aegis:*".getBytes(StandardCharsets.UTF_8));
             for (byte[] k : keys) {
                 String key = new String(k, StandardCharsets.UTF_8);
-                families.add(key.substring(4, key.indexOf(':', 4)));
+                families.add(key.substring("aegis:".length(), key.indexOf(':', "aegis:".length())));
                 assertThat(c.keyCommands().pTtl(k)).as(key).isPositive();
             }
         }
@@ -410,7 +410,7 @@ class DetectionScriptRunnerIT {
         NodeResult b = join(runner.run(RedisTestSupport.nodeB(), T0, List.of(check), policy));
         assertThat(b.nodeName()).isEqualTo("B");
         assertThat(b.subjects().get(0).violations()).extracting(Violation::first).containsExactly(true);
-        assertThat(exists("det:f:R07:" + USER)).as("node A untouched").isFalse();
+        assertThat(exists("aegis:f:R07:" + USER)).as("node A untouched").isFalse();
     }
 
     @Test
@@ -512,7 +512,7 @@ class DetectionScriptRunnerIT {
     private Map<String, String> rateCounters() {
         Map<String, String> out = new HashMap<>();
         try (RedisConnection c = node.factory().getConnection()) {
-            for (byte[] k : c.keyCommands().keys("det:r:*".getBytes(StandardCharsets.UTF_8))) {
+            for (byte[] k : c.keyCommands().keys("aegis:r:*".getBytes(StandardCharsets.UTF_8))) {
                 out.put(new String(k, StandardCharsets.UTF_8),
                         new String(c.stringCommands().get(k), StandardCharsets.UTF_8));
             }

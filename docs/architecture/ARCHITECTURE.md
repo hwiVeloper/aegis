@@ -85,7 +85,7 @@ flowchart TB
 판정과 저장은 이렇게 동작합니다.
 
 - 판정은 서비스가 이름으로 지정한 쓰기 연결 빈(Redis 1·2호기)에서 동시에 실행되고, 두 결과 중 엄격한 쪽을 씁니다. VIP 연결은 쓰지 않습니다.
-- Redis 키는 서비스마다 `det:{spring.application.name}:`로 구분해, 여러 서비스가 같은 Redis를 써도 섞이지 않습니다.
+- Redis 키는 서비스마다 `aegis:{spring.application.name}:`로 구분해, 여러 서비스가 같은 Redis를 써도 섞이지 않습니다.
 - 증적은 요청 처리를 늦추지 않도록 비동기로 Oracle에 쌓습니다.
 - 장기·수동 차단의 원본은 Oracle이며, 60초마다 양쪽 Redis에 다시 씁니다.
 

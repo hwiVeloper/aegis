@@ -295,8 +295,8 @@ public class DetectionProperties implements InitializingBean {
          */
         private List<String> writeConnectionFactories = new ArrayList<>();
         /**
-         * Redis 키 접두어(끝 구분자 포함). 지정하지 않으면 {@code det:<spring.application.name>:}
-         * (애플리케이션 이름이 없으면 {@code det:}).
+         * Redis 키 접두어(끝 구분자 포함). 지정하지 않으면 {@code aegis:<spring.application.name>:}
+         * (애플리케이션 이름이 없으면 {@code aegis:}).
          */
         private String keyPrefix;
 

@@ -3,7 +3,7 @@
 -- LPUSH/LTRIM/LRANGE, PEXPIRE/EXPIRE/PTTL). Time comes from ARGV, never from TIME.
 --
 -- ARGV[1] (JSON):
---   {"now":ms,"prefix":"det:","esc":{throttleAt,tempBlockAt,violationWindowSeconds,tempBlockSeconds,
+--   {"now":ms,"prefix":"aegis:","esc":{throttleAt,tempBlockAt,violationWindowSeconds,tempBlockSeconds,
 --     longBlockAfterTemps,tempCountWindowSeconds,longBlockSeconds},
 --    "subjects":[{"key","cap":level,"checks":[{rule,type,enforce,threshold,window,value,seq,samples,cv,maxMean}]}]}
 -- Returns (JSON):

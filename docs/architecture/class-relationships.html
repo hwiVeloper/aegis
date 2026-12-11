@@ -101,7 +101,7 @@ th{font-weight:700;border-bottom:2px solid var(--ink)}
 <rect class="box" x="820" y="420" width="250" height="64" rx="6"/><text class="t" x="945" y="444" text-anchor="middle">DetectionScheduler</text><text class="s" x="945" y="462" text-anchor="middle">BlockSyncJob · rule refresh</text><text class="s" x="945" y="476" text-anchor="middle">EvidencePurgeJob(RedisJobLock)</text>
 <rect class="box" x="560" y="516" width="510" height="56" rx="6"/><text class="t" x="815" y="540" text-anchor="middle">공통: DetectionMetrics · CompositeAlertNotifier</text><text class="s" x="815" y="558" text-anchor="middle">알림은 로그 + 서비스 구현(aegis-alert 스레드), 비활성이면 판정 없이 통과</text>
 </svg>
-<figcaption>노란 박스와 굵은 선이 요청 처리 중 동기로 실행되는 경로입니다. 그 아래 저장 계층은 큐와 별도 스레드를 거쳐 비동기로 실행됩니다. 엔진이 아는 것은 <code>DetectionEventSink</code>와 <code>BlockRecorder</code> 인터페이스뿐입니다. 점선은 응답 작성과 장애 시 폴백, 운영 경로입니다. Redis 쓰기 노드는 서비스가 <code>aegis.redis.write-connection-factories</code>에 적은 연결 빈이고, 키에는 서비스별 접두어(<code>det:{spring.application.name}:</code>)가 붙습니다.</figcaption>
+<figcaption>노란 박스와 굵은 선이 요청 처리 중 동기로 실행되는 경로입니다. 그 아래 저장 계층은 큐와 별도 스레드를 거쳐 비동기로 실행됩니다. 엔진이 아는 것은 <code>DetectionEventSink</code>와 <code>BlockRecorder</code> 인터페이스뿐입니다. 점선은 응답 작성과 장애 시 폴백, 운영 경로입니다. Redis 쓰기 노드는 서비스가 <code>aegis.redis.write-connection-factories</code>에 적은 연결 빈이고, 키에는 서비스별 접두어(<code>aegis:{spring.application.name}:</code>)가 붙습니다.</figcaption>
 </figure>
 </section>
 

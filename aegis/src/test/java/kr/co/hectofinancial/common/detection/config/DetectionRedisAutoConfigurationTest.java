@@ -229,8 +229,8 @@ class DetectionRedisAutoConfigurationTest {
     @Test
     void keyPrefixFromAppName() {
         runner.withPropertyValues("spring.application.name=pay api").run(ctx ->
-                assertThat(ctx.getBean(DetectionKeyPrefix.class).value()).isEqualTo("det:pay_api:"));
-        runner.run(ctx -> assertThat(ctx.getBean(DetectionKeyPrefix.class).value()).isEqualTo("det:"));
+                assertThat(ctx.getBean(DetectionKeyPrefix.class).value()).isEqualTo("aegis:pay_api:"));
+        runner.run(ctx -> assertThat(ctx.getBean(DetectionKeyPrefix.class).value()).isEqualTo("aegis:"));
         runner.withPropertyValues("spring.application.name=pay", "aegis.redis.key-prefix=x:").run(ctx ->
                 assertThat(ctx.getBean(DetectionKeyPrefix.class).value()).isEqualTo("x:"));
     }

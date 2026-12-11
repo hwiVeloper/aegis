@@ -94,7 +94,7 @@ class PrefixedTablesIT {
     void blocks_manualBlockReleaseAndSyncQueries_usePrefixedTable() {
         Map<String, Long> before = defaultCounts();
         BlockRepository repo = new BlockRepository(ds, tables, Clock.systemUTC());
-        BlockService service = new BlockService(repo, new BlockRedisWriter(BlockTestSupport.bothNodes(), "det:"),
+        BlockService service = new BlockService(repo, new BlockRedisWriter(BlockTestSupport.bothNodes(), "aegis:"),
                 alert, Clock.systemUTC(), 86400);
 
         BlockRecord b = service.manualBlock(Dimension.USER, hex(1), Duration.ofMinutes(10), "fraud", "op-kim");
@@ -141,7 +141,7 @@ class PrefixedTablesIT {
         insertEvent("TB_DTC_EVENT", now.minus(400, ChronoUnit.DAYS));
         insertEvent("TB_DTC_EVENT", now.minus(1, ChronoUnit.DAYS));
         EvidencePurgeJob purge = new EvidencePurgeJob(ds, tables,
-                new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv-p"), audit, Clock.systemUTC(), 365,
+                new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "srv-p"), audit, Clock.systemUTC(), 365,
                 "0 30 3 * * *", null);
         assertThat(purge.purge()).isEqualTo(2);
         assertThat(count("TB_DTC_EVENT")).isEqualTo(1);

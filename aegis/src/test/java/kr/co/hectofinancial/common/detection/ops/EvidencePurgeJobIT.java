@@ -41,7 +41,7 @@ class EvidencePurgeJobIT {
     }
 
     private EvidencePurgeJob job(String serverId) {
-        return new EvidencePurgeJob(ds, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:", serverId), audit,
+        return new EvidencePurgeJob(ds, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", serverId), audit,
                 clock, 365, "0 30 3 * * *", null);
     }
 
@@ -107,7 +107,7 @@ class EvidencePurgeJobIT {
     @Test
     void skipsWhenLockHeld() {
         insertEvents(3, NOW.minus(400, ChronoUnit.DAYS));
-        RedisJobLock other = new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "otherServer");
+        RedisJobLock other = new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "otherServer");
         assertThat(other.tryLock("evidence-purge", Duration.ofHours(1))).isTrue();
 
         assertThat(job("srv1").purge()).isZero();
@@ -145,7 +145,7 @@ class EvidencePurgeJobIT {
                 throw new SQLException("db down");
             }
         };
-        EvidencePurgeJob job = new EvidencePurgeJob(broken, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:",
+        EvidencePurgeJob job = new EvidencePurgeJob(broken, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:",
                 "srv1"), audit, clock, 365, "0 30 3 * * *", null);
 
         assertThat(job.purge()).isZero();
@@ -164,13 +164,13 @@ class EvidencePurgeJobIT {
 
     private EvidencePurgeJob job(DataSource purgeDs, int batch, java.util.function.LongSupplier nano,
             DetectionScheduler scheduler, String cron) {
-        return new EvidencePurgeJob(purgeDs, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv1"), audit,
+        return new EvidencePurgeJob(purgeDs, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "srv1"), audit,
                 clock, 365, cron, scheduler, batch, Duration.ofMinutes(50), nano);
     }
 
     private boolean lockPresent() {
-        return BlockTestSupport.exists(RedisTestSupport.nodeA(), "det:lock:evidence-purge")
-                || BlockTestSupport.exists(RedisTestSupport.nodeB(), "det:lock:evidence-purge");
+        return BlockTestSupport.exists(RedisTestSupport.nodeA(), "aegis:lock:evidence-purge")
+                || BlockTestSupport.exists(RedisTestSupport.nodeB(), "aegis:lock:evidence-purge");
     }
 
     @Test
@@ -194,7 +194,7 @@ class EvidencePurgeJobIT {
         job("srv1").purge();
         assertThat(lockPresent()).isFalse();
         // so another server (or the next run) can take it immediately
-        assertThat(new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "other")
+        assertThat(new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "other")
                 .tryLock("evidence-purge", Duration.ofHours(1))).isTrue();
         RedisTestSupport.flushAll();
 
@@ -322,7 +322,7 @@ class EvidencePurgeJobIT {
                 throw new IllegalStateException("audit down");
             }
         };
-        EvidencePurgeJob job = new EvidencePurgeJob(ds, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:",
+        EvidencePurgeJob job = new EvidencePurgeJob(ds, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:",
                 "srv1"), throwing, clock, 365, "0 30 3 * * *", null);
         try {
             job.purge();
@@ -335,7 +335,7 @@ class EvidencePurgeJobIT {
     @Test
     void retentionBelowOneDay_isRejected() {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> new EvidencePurgeJob(ds, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"), audit,
+                () -> new EvidencePurgeJob(ds, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "s"), audit,
                         clock, 0, "0 30 3 * * *", null));
     }
 }

@@ -141,7 +141,7 @@ sequenceDiagram
 
 - `DetectionScriptRunner.run()`을 쓰기 노드에 동시에 실행합니다. 노드마다 타임아웃은 50ms입니다.
 - 쓰기 노드는 `NamedBeanRedisNodes`가 서비스의 연결 빈(`aegis.redis.write-connection-factories`에 적은 이름)으로 만듭니다. VIP 연결은 쓰지 않습니다.
-- 키에는 서비스별 접두어(`DetectionKeyPrefix`, 기본 `det:{spring.application.name}:`)가 붙습니다.
+- 키에는 서비스별 접두어(`DetectionKeyPrefix`, 기본 `aegis:{spring.application.name}:`)가 붙습니다.
 - 각 노드는 `evaluate.lua` 한 번으로 다음을 원자적으로 끝냅니다.
   1. 차단 키 확인
   2. 카운트 증가

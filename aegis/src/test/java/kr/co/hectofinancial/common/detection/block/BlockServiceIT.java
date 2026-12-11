@@ -49,7 +49,7 @@ class BlockServiceIT {
     private final NamedNode a = RedisTestSupport.nodeA();
     private final NamedNode b = RedisTestSupport.nodeB();
     private final BlockRepository repo = new BlockRepository(ds, DbTestSupport.tables());
-    private final BlockRedisWriter writer = new BlockRedisWriter(BlockTestSupport.bothNodes(), "det:");
+    private final BlockRedisWriter writer = new BlockRedisWriter(BlockTestSupport.bothNodes(), "aegis:");
     private final BlockService service = new BlockService(repo, writer, new NoopAlert(), Clock.systemUTC(),
             LONG_BLOCK_SECONDS);
 
@@ -84,9 +84,9 @@ class BlockServiceIT {
         assertThat(row.get("CAUSE_RULE")).isNull();
         assertThat(((Number) row.get("BLOCK_ID")).longValue()).isEqualTo(r.blockId());
         assertThat(r.expiresAt()).isAfter(r.startedAt());
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
-        assertThat(pttl(a, "det:blk:" + KEY)).isBetween(3_000_000L, 3_600_000L);
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("5");
+        assertThat(pttl(a, "aegis:blk:" + KEY)).isBetween(3_000_000L, 3_600_000L);
     }
 
     @Test
@@ -115,7 +115,7 @@ class BlockServiceIT {
         BlockRecord r = service.manualBlock(Dimension.IP, "10.0.0.1", null, "abuse", "op1");
         assertThat(r.expiresAt()).isNull();
         assertThat(jdbc.queryForObject("SELECT EXPIRES_AT FROM DTC_BLOCK", java.sql.Timestamp.class)).isNull();
-        assertThat(pttl(a, "det:blk:I:10.0.0.1")).isBetween(86_000_000L, 86_400_000L);
+        assertThat(pttl(a, "aegis:blk:I:10.0.0.1")).isBetween(86_000_000L, 86_400_000L);
         assertThat(repo.findActive(Instant.now())).extracting(BlockRecord::blockId).containsExactly(r.blockId());
     }
 
@@ -123,7 +123,7 @@ class BlockServiceIT {
     void manualBlock_thenEngineRequest_isBlocked() throws Exception {
         service.manualBlock(Dimension.USER, HASH, Duration.ofMinutes(10), "reason", "op1");
 
-        DetectionScriptRunner runner = new DetectionScriptRunner(new ObjectMapper(), "det:", EXECUTOR);
+        DetectionScriptRunner runner = new DetectionScriptRunner(new ObjectMapper(), "aegis:", EXECUTOR);
         EscalationPolicy policy = EscalationPolicy.from(new DetectionProperties.Escalation());
         for (NamedNode node : List.of(a, b)) {
             NodeResult res = runner.run(node, System.currentTimeMillis(),
@@ -138,7 +138,7 @@ class BlockServiceIT {
     @Test
     void manualBlock_redisDown_stillRecordedInOracle() {
         BlockService svc = new BlockService(repo,
-                new BlockRedisWriter(BlockTestSupport.nodes(BlockTestSupport.deadNode("X")), "det:"),
+                new BlockRedisWriter(BlockTestSupport.nodes(BlockTestSupport.deadNode("X")), "aegis:"),
                 new NoopAlert(), Clock.systemUTC(), LONG_BLOCK_SECONDS);
         BlockRecord r = svc.manualBlock(Dimension.USER, HASH, null, "r", "op");
         assertThat(repo.findById(r.blockId())).isPresent();
@@ -176,7 +176,7 @@ class BlockServiceIT {
         BlockRecord r = service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "r", "op1");
         for (NamedNode n : List.of(a, b)) {
             for (String f : List.of("bh", "vc", "mvc", "tc")) {
-                BlockTestSupport.set(n, "det:" + f + ":" + KEY, "3");
+                BlockTestSupport.set(n, "aegis:" + f + ":" + KEY, "3");
             }
         }
 
@@ -184,7 +184,7 @@ class BlockServiceIT {
 
         for (NamedNode n : List.of(a, b)) {
             for (String f : List.of("blk", "bh", "vc", "mvc", "tc")) {
-                assertThat(exists(n, "det:" + f + ":" + KEY)).as("%s on %s", f, n.name()).isFalse();
+                assertThat(exists(n, "aegis:" + f + ":" + KEY)).as("%s on %s", f, n.name()).isFalse();
             }
         }
         Map<String, Object> row = jdbc.queryForMap("SELECT * FROM DTC_BLOCK");
@@ -207,7 +207,7 @@ class BlockServiceIT {
         assertThatThrownBy(() -> service.release(r.blockId(), "ok", " "))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(repo.findActive(Instant.now())).hasSize(1);
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("5");
     }
 
     @Test
@@ -232,8 +232,8 @@ class BlockServiceIT {
                 0));
         service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "newer", "op1");
         service.release(id, "cleanup", "op");
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("5");
     }
 
     // ------------------------------------------------------------------ system block
@@ -251,8 +251,8 @@ class BlockServiceIT {
         assertThat(Duration.between(r.startedAt(), r.expiresAt())).isEqualTo(Duration.ofMinutes(10));
         assertThat(r.startedAt()).isAfter(before);
         // nothing written to Redis by the recorder
-        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
-        assertThat(exists(b, "det:blk:" + KEY)).isFalse();
+        assertThat(exists(a, "aegis:blk:" + KEY)).isFalse();
+        assertThat(exists(b, "aegis:blk:" + KEY)).isFalse();
     }
 
     @Test
@@ -311,7 +311,7 @@ class BlockServiceIT {
     // ------------------------------------------------------------------ sync
 
     private BlockSyncJob job(Clock clock) {
-        return new BlockSyncJob(repo, writer, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv1"), clock,
+        return new BlockSyncJob(repo, writer, new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "srv1"), clock,
                 LONG_BLOCK_SECONDS, 60_000, null);
     }
 
@@ -321,13 +321,13 @@ class BlockServiceIT {
         try (var c = b.factory().getConnection()) {
             c.serverCommands().flushAll();
         }
-        assertThat(exists(b, "det:blk:" + KEY)).isFalse();
+        assertThat(exists(b, "aegis:blk:" + KEY)).isFalse();
 
         job(Clock.systemUTC()).sync();
 
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("4");
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("4");
-        assertThat(pttl(b, "det:blk:" + KEY)).isBetween(86_000_000L, 86_400_000L);
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("4");
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("4");
+        assertThat(pttl(b, "aegis:blk:" + KEY)).isBetween(86_000_000L, 86_400_000L);
     }
 
     @Test
@@ -335,9 +335,9 @@ class BlockServiceIT {
         service.manualBlock(Dimension.USER, HASH, Duration.ofMinutes(30), "r", "op");
         RedisTestSupport.flushAll();
         job(Clock.systemUTC()).sync();
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
-        assertThat(pttl(b, "det:blk:" + KEY)).isBetween(1_700_000L, 1_800_000L);
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("5");
+        assertThat(pttl(b, "aegis:blk:" + KEY)).isBetween(1_700_000L, 1_800_000L);
     }
 
     @Test
@@ -353,21 +353,21 @@ class BlockServiceIT {
         job(Clock.systemUTC()).sync();
 
         for (String k : List.of("U:" + hex(201), "U:" + hex(202), "U:" + hex(203))) {
-            assertThat(exists(a, "det:blk:" + k)).as(k).isFalse();
-            assertThat(exists(b, "det:blk:" + k)).as(k).isFalse();
+            assertThat(exists(a, "aegis:blk:" + k)).as(k).isFalse();
+            assertThat(exists(b, "aegis:blk:" + k)).as(k).isFalse();
         }
     }
 
     @Test
     void sync_updatesHitCount() {
         service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
-        BlockTestSupport.set(a, "det:bh:" + KEY, "7");
+        BlockTestSupport.set(a, "aegis:bh:" + KEY, "7");
 
         job(Clock.systemUTC()).sync();
 
         assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
         // a lost counter (node restarted) must not reset the stored value
-        BlockTestSupport.set(a, "det:bh:" + KEY, "3");
+        BlockTestSupport.set(a, "aegis:bh:" + KEY, "3");
         job(Clock.systemUTC()).syncUnlocked();
         assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
     }
@@ -376,18 +376,18 @@ class BlockServiceIT {
     void sync_reappliesReleaseOnNodeThatWasDown() {
         // R25: block lands on both nodes, then the release happens while node B is unreachable
         BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("5");
         BlockService degraded = new BlockService(repo,
-                new BlockRedisWriter(BlockTestSupport.nodes(a, BlockTestSupport.deadNode("B")), "det:"),
+                new BlockRedisWriter(BlockTestSupport.nodes(a, BlockTestSupport.deadNode("B")), "aegis:"),
                 new NoopAlert(), Clock.systemUTC(), LONG_BLOCK_SECONDS);
         degraded.release(r.blockId(), "mistake", "op2");
-        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5"); // still blocked on B
+        assertThat(exists(a, "aegis:blk:" + KEY)).isFalse();
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("5"); // still blocked on B
 
         job(Clock.systemUTC()).sync();
 
-        assertThat(exists(b, "det:blk:" + KEY)).isFalse();
-        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
+        assertThat(exists(b, "aegis:blk:" + KEY)).isFalse();
+        assertThat(exists(a, "aegis:blk:" + KEY)).isFalse();
     }
 
     @Test
@@ -396,28 +396,28 @@ class BlockServiceIT {
         service.release(first.blockId(), "mistake", "op2");
         service.manualBlock(Dimension.USER, HASH, null, "again", "op1");
         job(Clock.systemUTC()).sync();
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("5");
     }
 
     @Test
     void sync_oldReleasesAreIgnored() {
         BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
         service.release(r.blockId(), "x", "op2");
-        BlockTestSupport.set(a, "det:blk:" + KEY, "3"); // unrelated fresh system block
+        BlockTestSupport.set(a, "aegis:blk:" + KEY, "3"); // unrelated fresh system block
         Clock later = Clock.fixed(Instant.now().plusSeconds(LONG_BLOCK_SECONDS + 3600), ZoneOffset.UTC);
         job(later).sync();
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("3");
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("3");
     }
 
     @Test
     void sync_withLockHeldByOtherServer_doesNothing() {
         service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
         RedisTestSupport.flushAll();
-        assertThat(new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "other")
+        assertThat(new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "other")
                 .tryLock("block-sync", Duration.ofSeconds(30))).isTrue();
         job(Clock.systemUTC()).sync();
-        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
+        assertThat(exists(a, "aegis:blk:" + KEY)).isFalse();
     }
 
     @Test
@@ -425,20 +425,20 @@ class BlockServiceIT {
         service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
         RedisTestSupport.flushAll();
         BlockRedisWriter degraded = new BlockRedisWriter(
-                BlockTestSupport.nodes(BlockTestSupport.deadNode("A"), b), "det:");
-        new BlockSyncJob(repo, degraded, new RedisJobLock(BlockTestSupport.nodes(b), "det:", "s"), Clock.systemUTC(),
+                BlockTestSupport.nodes(BlockTestSupport.deadNode("A"), b), "aegis:");
+        new BlockSyncJob(repo, degraded, new RedisJobLock(BlockTestSupport.nodes(b), "aegis:", "s"), Clock.systemUTC(),
                 LONG_BLOCK_SECONDS, 60_000, null).sync();
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("5");
     }
 
     @Test
     void jobLock_secondCallerFails() {
-        RedisJobLock one = new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv1");
-        RedisJobLock two = new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv2");
+        RedisJobLock one = new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "srv1");
+        RedisJobLock two = new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "srv2");
         assertThat(one.tryLock("j", Duration.ofSeconds(30))).isTrue();
         assertThat(two.tryLock("j", Duration.ofSeconds(30))).isFalse();
-        assertThat(get(a, "det:lock:j")).isEqualTo("srv1");
-        assertThat(get(b, "det:lock:j")).isEqualTo("srv1");
+        assertThat(get(a, "aegis:lock:j")).isEqualTo("srv1");
+        assertThat(get(b, "aegis:lock:j")).isEqualTo("srv1");
     }
 
     // ------------------------------------------------------------------ fix round 1
@@ -461,12 +461,12 @@ class BlockServiceIT {
                 return snapshot;
             }
         };
-        new BlockSyncJob(hooked, writer, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+        new BlockSyncJob(hooked, writer, new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "s"),
                 Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
 
         assertThat(fired).isTrue();
-        assertThat(exists(a, "det:blk:" + KEY)).isFalse();
-        assertThat(exists(b, "det:blk:" + KEY)).isFalse();
+        assertThat(exists(a, "aegis:blk:" + KEY)).isFalse();
+        assertThat(exists(b, "aegis:blk:" + KEY)).isFalse();
     }
 
     @Test
@@ -475,9 +475,9 @@ class BlockServiceIT {
         service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
         service.release(activeOfType(Stage.LONG_BLOCK).blockId(), "not a bot", "op2");
 
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("5");
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("5");
-        assertThat(pttl(a, "det:blk:" + KEY)).isBetween(6_000_000L, 7_200_000L);
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("5");
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("5");
+        assertThat(pttl(a, "aegis:blk:" + KEY)).isBetween(6_000_000L, 7_200_000L);
     }
 
     @Test
@@ -486,19 +486,19 @@ class BlockServiceIT {
         BlockRecord manual = service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "r", "op1");
         service.release(manual.blockId(), "oops", "op2");
 
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("3");
-        assertThat(get(b, "det:blk:" + KEY)).isEqualTo("3");
-        assertThat(pttl(b, "det:blk:" + KEY)).isBetween(1L, 600_000L);
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("3");
+        assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("3");
+        assertThat(pttl(b, "aegis:blk:" + KEY)).isBetween(1L, 600_000L);
         // counters of the subject are gone
-        assertThat(exists(a, "det:vc:" + KEY)).isFalse();
+        assertThat(exists(a, "aegis:vc:" + KEY)).isFalse();
     }
 
     @Test
     void manualBlock_doesNotShortenLongerExistingBlock() {
         service.manualBlock(Dimension.USER, HASH, null, "indefinite", "op1");
         service.manualBlock(Dimension.USER, HASH, Duration.ofMinutes(5), "short", "op1");
-        assertThat(pttl(a, "det:blk:" + KEY)).isGreaterThan(80_000_000L);
-        assertThat(pttl(b, "det:blk:" + KEY)).isGreaterThan(80_000_000L);
+        assertThat(pttl(a, "aegis:blk:" + KEY)).isGreaterThan(80_000_000L);
+        assertThat(pttl(b, "aegis:blk:" + KEY)).isGreaterThan(80_000_000L);
     }
 
     @Test
@@ -554,8 +554,8 @@ class BlockServiceIT {
     @Test
     void hitCountIsMaxOverWriteNodes() {
         service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
-        BlockTestSupport.set(a, "det:bh:" + KEY, "3");
-        BlockTestSupport.set(b, "det:bh:" + KEY, "5");
+        BlockTestSupport.set(a, "aegis:bh:" + KEY, "3");
+        BlockTestSupport.set(b, "aegis:bh:" + KEY, "5");
 
         job(Clock.systemUTC()).sync();
 
@@ -565,11 +565,11 @@ class BlockServiceIT {
     @Test
     void hitCountSkipsDownNode() {
         service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
-        BlockTestSupport.set(b, "det:bh:" + KEY, "4");
+        BlockTestSupport.set(b, "aegis:bh:" + KEY, "4");
         BlockRedisWriter oneDown = new BlockRedisWriter(BlockTestSupport.nodes(BlockTestSupport.deadNode("X"), b),
-                "det:");
+                "aegis:");
 
-        new BlockSyncJob(repo, oneDown, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+        new BlockSyncJob(repo, oneDown, new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "s"),
                 Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
 
         assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(4);
@@ -578,14 +578,14 @@ class BlockServiceIT {
     @Test
     void hitCountAllDownKeepsStored() {
         service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
-        BlockTestSupport.set(a, "det:bh:" + KEY, "7");
+        BlockTestSupport.set(a, "aegis:bh:" + KEY, "7");
         job(Clock.systemUTC()).sync();
         assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
 
         BlockRedisWriter allDown = new BlockRedisWriter(
-                BlockTestSupport.nodes(BlockTestSupport.deadNode("X"), BlockTestSupport.deadNode("Y")), "det:");
+                BlockTestSupport.nodes(BlockTestSupport.deadNode("X"), BlockTestSupport.deadNode("Y")), "aegis:");
         assertThatThrownBy(() -> allDown.readHitCount(KEY)).isInstanceOf(RuntimeException.class);
-        new BlockSyncJob(repo, allDown, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+        new BlockSyncJob(repo, allDown, new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "s"),
                 Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
 
         assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK", Long.class)).isEqualTo(7);
@@ -595,9 +595,9 @@ class BlockServiceIT {
     void sync_hitCountFailureOnOneBlock_doesNotSkipOthers() {
         service.recordSystemBlock(Dimension.USER, hex(11), Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
         service.recordSystemBlock(Dimension.USER, hex(12), Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
-        BlockTestSupport.set(a, "det:bh:U:" + hex(11), "5");
-        BlockTestSupport.set(a, "det:bh:U:" + hex(12), "9");
-        BlockRedisWriter flaky = new BlockRedisWriter(BlockTestSupport.bothNodes(), "det:") {
+        BlockTestSupport.set(a, "aegis:bh:U:" + hex(11), "5");
+        BlockTestSupport.set(a, "aegis:bh:U:" + hex(12), "9");
+        BlockRedisWriter flaky = new BlockRedisWriter(BlockTestSupport.bothNodes(), "aegis:") {
             @Override
             public long readHitCount(String subjectKey) {
                 if (subjectKey.endsWith(hex(11))) {
@@ -606,7 +606,7 @@ class BlockServiceIT {
                 return super.readHitCount(subjectKey);
             }
         };
-        new BlockSyncJob(repo, flaky, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+        new BlockSyncJob(repo, flaky, new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "s"),
                 Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
         assertThat(jdbc.queryForObject("SELECT HIT_COUNT FROM DTC_BLOCK WHERE SUBJECT_HASH = ?", Long.class,
                 hex(12))).isEqualTo(9);
@@ -644,7 +644,7 @@ class BlockServiceIT {
         };
         job(stepping).syncUnlocked();
         // snapshot at base (1000s left); the write happens at a later clock reading, so < 700s remain
-        assertThat(pttl(a, "det:blk:" + KEY)).isBetween(1L, 700_000L);
+        assertThat(pttl(a, "aegis:blk:" + KEY)).isBetween(1L, 700_000L);
     }
 
     // ------------------------------------------------------------------ fix round 2
@@ -665,12 +665,12 @@ class BlockServiceIT {
                 return snapshot;
             }
         };
-        new BlockSyncJob(hooked, writer, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"),
+        new BlockSyncJob(hooked, writer, new RedisJobLock(BlockTestSupport.bothNodes(), "aegis:", "s"),
                 Clock.systemUTC(), LONG_BLOCK_SECONDS, 60_000, null).sync();
 
         for (NamedNode n : List.of(a, b)) {
-            assertThat(get(n, "det:blk:" + KEY)).isEqualTo("3");
-            assertThat(pttl(n, "det:blk:" + KEY)).isBetween(1L, 600_000L);
+            assertThat(get(n, "aegis:blk:" + KEY)).isEqualTo("3");
+            assertThat(pttl(n, "aegis:blk:" + KEY)).isBetween(1L, 600_000L);
         }
     }
 
@@ -681,20 +681,20 @@ class BlockServiceIT {
                 0));
         for (NamedNode n : List.of(a, b)) {
             for (String f : List.of("vc", "mvc", "tc", "bh")) {
-                BlockTestSupport.set(n, "det:" + f + ":" + KEY, "2");
+                BlockTestSupport.set(n, "aegis:" + f + ":" + KEY, "2");
             }
         }
-        BlockTestSupport.set(a, "det:blk:" + KEY, "3"); // set by Lua, row not recorded yet
+        BlockTestSupport.set(a, "aegis:blk:" + KEY, "3"); // set by Lua, row not recorded yet
 
         service.release(id, "cleanup", "op");
 
         assertThat(repo.findById(id).orElseThrow().releasedBy()).isEqualTo("op");
         for (NamedNode n : List.of(a, b)) {
             for (String f : List.of("vc", "mvc", "tc", "bh")) {
-                assertThat(get(n, "det:" + f + ":" + KEY)).as("%s on %s", f, n.name()).isEqualTo("2");
+                assertThat(get(n, "aegis:" + f + ":" + KEY)).as("%s on %s", f, n.name()).isEqualTo("2");
             }
         }
-        assertThat(get(a, "det:blk:" + KEY)).isEqualTo("3");
+        assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("3");
     }
 
     @Test
@@ -714,7 +714,7 @@ class BlockServiceIT {
                 new DetectionProperties.Identity()).resolve(req);
         String engineKey = id.subjectKey(Dimension.IP).orElseThrow();
 
-        DetectionScriptRunner runner = new DetectionScriptRunner(new ObjectMapper(), "det:", EXECUTOR);
+        DetectionScriptRunner runner = new DetectionScriptRunner(new ObjectMapper(), "aegis:", EXECUTOR);
         EscalationPolicy policy = EscalationPolicy.from(new DetectionProperties.Escalation());
         SubjectResult s = runner.run(a, System.currentTimeMillis(),
                 List.of(new SubjectCheck(engineKey, Dimension.IP, Stage.TEMP_BLOCK, List.of())), policy)

@@ -44,7 +44,7 @@ class DualNodeEvaluatorThrottleIT {
     @BeforeAll
     static void setUp() {
         executor = DetectionScriptRunner.newDefaultExecutor();
-        runner = new DetectionScriptRunner(new ObjectMapper(), "det:", executor);
+        runner = new DetectionScriptRunner(new ObjectMapper(), "aegis:", executor);
     }
 
     @AfterAll

@@ -45,7 +45,7 @@ class DualNodeEvaluatorIT {
     @BeforeAll
     static void setUp() {
         executor = DetectionScriptRunner.newDefaultExecutor();
-        runner = new DetectionScriptRunner(new ObjectMapper(), "det:", executor);
+        runner = new DetectionScriptRunner(new ObjectMapper(), "aegis:", executor);
     }
 
     @AfterAll
@@ -180,7 +180,7 @@ class DualNodeEvaluatorIT {
 
     private static int keys(NamedNode node) {
         try (RedisConnection c = node.factory().getConnection()) {
-            return c.keyCommands().keys("det:r:*".getBytes(StandardCharsets.UTF_8)).size();
+            return c.keyCommands().keys("aegis:r:*".getBytes(StandardCharsets.UTF_8)).size();
         }
     }
 }

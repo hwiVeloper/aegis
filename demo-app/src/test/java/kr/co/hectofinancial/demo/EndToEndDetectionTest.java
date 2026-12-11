@@ -192,9 +192,9 @@ class EndToEndDetectionTest extends AbstractE2E {
         RedisConnectionFactory vip = context.getBean("redisConnectionFactory", RedisConnectionFactory.class);
         RedisConnectionFactory write1 = context.getBean("redisConnectionFactory1", RedisConnectionFactory.class);
         RedisConnectionFactory write2 = context.getBean("redisConnectionFactory2", RedisConnectionFactory.class);
-        assertThat(detectionKeys(write1)).as("det: keys on write node 1").isNotEmpty();
-        assertThat(detectionKeys(write2)).as("det: keys on write node 2").isNotEmpty();
-        assertThat(detectionKeys(vip)).as("det: keys in the VIP keyspace").isEmpty();
+        assertThat(detectionKeys(write1)).as("aegis: keys on write node 1").isNotEmpty();
+        assertThat(detectionKeys(write2)).as("aegis: keys on write node 2").isNotEmpty();
+        assertThat(detectionKeys(vip)).as("aegis: keys in the VIP keyspace").isEmpty();
         // let the asynchronous evidence of this test land before the next test truncates the tables
         awaitEvents("USER", "R01", 2);
         awaitEvents("DEVICE", "R01", 2);
@@ -230,7 +230,7 @@ class EndToEndDetectionTest extends AbstractE2E {
 
     private static Set<byte[]> detectionKeys(RedisConnectionFactory f) {
         try (RedisConnection c = f.getConnection()) {
-            return c.keyCommands().keys("det:*".getBytes(StandardCharsets.UTF_8));
+            return c.keyCommands().keys("aegis:*".getBytes(StandardCharsets.UTF_8));
         }
     }
 }

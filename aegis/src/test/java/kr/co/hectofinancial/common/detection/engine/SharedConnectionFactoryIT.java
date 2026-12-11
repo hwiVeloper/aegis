@@ -49,7 +49,7 @@ class SharedConnectionFactoryIT {
     @BeforeAll
     static void setUp() {
         scriptExecutor = DetectionScriptRunner.newDefaultExecutor();
-        runner = new DetectionScriptRunner(new ObjectMapper(), "det:", scriptExecutor);
+        runner = new DetectionScriptRunner(new ObjectMapper(), "aegis:", scriptExecutor);
         fa = shared(RedisTestSupport.portA());
         fb = shared(RedisTestSupport.portB());
         control = shared(RedisTestSupport.portB());
@@ -144,11 +144,11 @@ class SharedConnectionFactoryIT {
 
     @Test
     void jobLockOnSharedFactories() {
-        RedisJobLock lock = new RedisJobLock(nodes(), "det:", "srv1");
+        RedisJobLock lock = new RedisJobLock(nodes(), "aegis:", "srv1");
         assertThat(lock.tryLock("job", Duration.ofSeconds(30))).isTrue();
-        assertThat(new RedisJobLock(nodes(), "det:", "srv2").tryLock("job", Duration.ofSeconds(30))).isFalse();
+        assertThat(new RedisJobLock(nodes(), "aegis:", "srv2").tryLock("job", Duration.ofSeconds(30))).isFalse();
         lock.release("job");
-        assertThat(new RedisJobLock(nodes(), "det:", "srv2").tryLock("job", Duration.ofSeconds(30))).isTrue();
+        assertThat(new RedisJobLock(nodes(), "aegis:", "srv2").tryLock("job", Duration.ofSeconds(30))).isTrue();
         new StringRedisTemplate(fa).opsForValue().set("host:after-lock", "ok");
         assertThat(new StringRedisTemplate(fa).opsForValue().get("host:after-lock")).isEqualTo("ok");
     }

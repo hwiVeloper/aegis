@@ -20,19 +20,19 @@ class RedisJobLockIT {
     }
 
     private RedisJobLock both(String serverId) {
-        return new RedisJobLock(nodes(RedisTestSupport.nodeA(), RedisTestSupport.nodeB()), "det:", serverId);
+        return new RedisJobLock(nodes(RedisTestSupport.nodeA(), RedisTestSupport.nodeB()), "aegis:", serverId);
     }
 
     @Test
     void oneNodeDown_lockAcquiredWithTheOther() {
-        RedisJobLock lock = new RedisJobLock(nodes(deadNode("A"), RedisTestSupport.nodeB()), "det:", "srv1");
+        RedisJobLock lock = new RedisJobLock(nodes(deadNode("A"), RedisTestSupport.nodeB()), "aegis:", "srv1");
         assertThat(lock.tryLock("j", Duration.ofSeconds(30))).isTrue();
-        assertThat(get(RedisTestSupport.nodeB(), "det:lock:j")).isEqualTo("srv1");
+        assertThat(get(RedisTestSupport.nodeB(), "aegis:lock:j")).isEqualTo("srv1");
     }
 
     @Test
     void bothNodesDown_notAcquired() {
-        RedisJobLock lock = new RedisJobLock(nodes(deadNode("A"), deadNode("B")), "det:", "srv1");
+        RedisJobLock lock = new RedisJobLock(nodes(deadNode("A"), deadNode("B")), "aegis:", "srv1");
         assertThat(lock.tryLock("j", Duration.ofSeconds(30))).isFalse();
     }
 
@@ -40,17 +40,17 @@ class RedisJobLockIT {
     void secondCaller_failsWhenFirstHoldsBothNodes() {
         assertThat(both("srv1").tryLock("j", Duration.ofSeconds(30))).isTrue();
         assertThat(both("srv2").tryLock("j", Duration.ofSeconds(30))).isFalse();
-        assertThat(get(RedisTestSupport.nodeA(), "det:lock:j")).isEqualTo("srv1");
-        assertThat(get(RedisTestSupport.nodeB(), "det:lock:j")).isEqualTo("srv1");
+        assertThat(get(RedisTestSupport.nodeA(), "aegis:lock:j")).isEqualTo("srv1");
+        assertThat(get(RedisTestSupport.nodeB(), "aegis:lock:j")).isEqualTo("srv1");
     }
 
     @Test
     void oneNodeLockedByOtherServer_failsAndOurKeyIsRemoved() {
         // another server holds the lock on B only (it could not reach A)
-        set(RedisTestSupport.nodeB(), "det:lock:j", "other");
+        set(RedisTestSupport.nodeB(), "aegis:lock:j", "other");
         assertThat(both("srv1").tryLock("j", Duration.ofSeconds(30))).isFalse();
-        assertThat(exists(RedisTestSupport.nodeA(), "det:lock:j")).isFalse();
-        assertThat(get(RedisTestSupport.nodeB(), "det:lock:j")).isEqualTo("other");
+        assertThat(exists(RedisTestSupport.nodeA(), "aegis:lock:j")).isFalse();
+        assertThat(get(RedisTestSupport.nodeB(), "aegis:lock:j")).isEqualTo("other");
     }
 
     @Test
@@ -69,12 +69,12 @@ class RedisJobLockIT {
             throw new IllegalStateException("black hole");
         });
         RedisJobLock lock = new RedisJobLock(
-                nodes(new kr.co.hectofinancial.common.detection.engine.NamedNode("slow", slow), RedisTestSupport.nodeB()), "det:",
+                nodes(new kr.co.hectofinancial.common.detection.engine.NamedNode("slow", slow), RedisTestSupport.nodeB()), "aegis:",
                 "srv1", 200);
         long start = System.nanoTime();
         assertThat(lock.tryLock("j", Duration.ofSeconds(30))).isTrue();
         assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(1500);
-        assertThat(get(RedisTestSupport.nodeB(), "det:lock:j")).isEqualTo("srv1");
+        assertThat(get(RedisTestSupport.nodeB(), "aegis:lock:j")).isEqualTo("srv1");
     }
 
     @Test
@@ -82,11 +82,11 @@ class RedisJobLockIT {
         RedisJobLock mine = both("srv1");
         assertThat(mine.tryLock("j", Duration.ofSeconds(30))).isTrue();
         mine.release("j");
-        assertThat(exists(RedisTestSupport.nodeA(), "det:lock:j")).isFalse();
-        assertThat(exists(RedisTestSupport.nodeB(), "det:lock:j")).isFalse();
+        assertThat(exists(RedisTestSupport.nodeA(), "aegis:lock:j")).isFalse();
+        assertThat(exists(RedisTestSupport.nodeB(), "aegis:lock:j")).isFalse();
 
         assertThat(both("srv2").tryLock("j", Duration.ofSeconds(30))).isTrue();
         mine.release("j"); // not ours any more
-        assertThat(get(RedisTestSupport.nodeA(), "det:lock:j")).isEqualTo("srv2");
+        assertThat(get(RedisTestSupport.nodeA(), "aegis:lock:j")).isEqualTo("srv2");
     }
 }

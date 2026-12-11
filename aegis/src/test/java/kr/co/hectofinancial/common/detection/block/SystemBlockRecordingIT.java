@@ -61,7 +61,7 @@ class SystemBlockRecordingIT {
     private final JdbcTemplate jdbc = new JdbcTemplate(real);
     private final CountDownLatch entered = new CountDownLatch(1);
     private final CountDownLatch release = new CountDownLatch(1);
-    private final BlockRedisWriter redis = new BlockRedisWriter(BlockTestSupport.bothNodes(), "det:");
+    private final BlockRedisWriter redis = new BlockRedisWriter(BlockTestSupport.bothNodes(), "aegis:");
     private EvidenceFallbackLog fallbackLog;
     private SystemBlockWriter writer;
 

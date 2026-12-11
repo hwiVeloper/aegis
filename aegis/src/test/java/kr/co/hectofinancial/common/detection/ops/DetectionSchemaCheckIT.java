@@ -169,7 +169,7 @@ class DetectionSchemaCheckIT {
         long n = 0;
         for (NamedNode node : List.of(RedisTestSupport.nodeA(), RedisTestSupport.nodeB())) {
             try (RedisConnection c = node.factory().getConnection()) {
-                n += c.keyCommands().keys("det:*".getBytes(StandardCharsets.UTF_8)).size();
+                n += c.keyCommands().keys("aegis:*".getBytes(StandardCharsets.UTF_8)).size();
             }
         }
         return n;
