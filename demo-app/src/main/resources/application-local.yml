@@ -1,5 +1,5 @@
 # Embedded Redis x2 + in-memory H2 (TB_DTC_* tables) are started by LocalInfraConfig. Everything else
-# (detection.redis.write-connection-factories, detection.jdbc.table-prefix, header lists, rule seeds) comes from
+# (aegis.redis.write-connection-factories, aegis.jdbc.table-prefix, header lists, rule seeds) comes from
 # application.yml.
 demo:
   redis:
@@ -14,7 +14,7 @@ demo:
       port: 16380
 
 # Demo-only secrets for the local profile (never use these anywhere else).
-detection:
-  hmac-secret: ${DETECTION_HMAC_SECRET:demo-only-secret}
+aegis:
+  hmac-secret: ${AEGIS_HMAC_SECRET:demo-only-secret}
   admin:
-    api-key: ${DETECTION_ADMIN_API_KEY:demo-admin-key}
+    api-key: ${AEGIS_ADMIN_API_KEY:demo-admin-key}

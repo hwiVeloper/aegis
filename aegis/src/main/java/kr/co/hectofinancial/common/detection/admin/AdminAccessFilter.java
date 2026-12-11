@@ -56,7 +56,7 @@ public class AdminAccessFilter extends OncePerRequestFilter {
         this.ipResolver = ipResolver;
         this.audit = audit;
         if (apiKey != null && !apiKey.isBlank() && apiKey.length() < MIN_KEY_LENGTH) {
-            LOG.warn("detection.admin.api-key is shorter than {} characters; use a long random key", MIN_KEY_LENGTH);
+            LOG.warn("aegis.admin.api-key is shorter than {} characters; use a long random key", MIN_KEY_LENGTH);
         }
         List<String> entries = allowedIps == null ? List.of()
                 : allowedIps.stream().filter(s -> s != null && !s.isBlank()).toList();
@@ -67,7 +67,7 @@ public class AdminAccessFilter extends OncePerRequestFilter {
                 matcher = ClientIpResolver.matcher(entries);
             } catch (IllegalArgumentException e) {
                 // dropping the bad entry could widen access (or empty the list = allow all): refuse everything
-                LOG.error("detection.admin.allowed-ips is invalid ({}); admin API refuses all clients until fixed",
+                LOG.error("aegis.admin.allowed-ips is invalid ({}); admin API refuses all clients until fixed",
                         e.getMessage());
                 deny = true;
             }

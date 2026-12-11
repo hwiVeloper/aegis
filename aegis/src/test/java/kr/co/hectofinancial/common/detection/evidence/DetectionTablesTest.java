@@ -37,14 +37,14 @@ class DetectionTablesTest {
     void invalidPrefix_failsWithPropertyName(String prefix) {
         assertThatThrownBy(() -> DetectionTables.of("", prefix))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("detection.jdbc.table-prefix");
+                .hasMessageContaining("aegis.jdbc.table-prefix");
     }
 
     @Test
     void nullPrefix_fails() {
         assertThatThrownBy(() -> DetectionTables.of("", null))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("detection.jdbc.table-prefix");
+                .hasMessageContaining("aegis.jdbc.table-prefix");
     }
 
     @Test
@@ -55,7 +55,7 @@ class DetectionTablesTest {
         assertThat(t.adminAudit()).hasSize(30);
         assertThatThrownBy(() -> DetectionTables.of("", p19 + "X"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("detection.jdbc.table-prefix")
+                .hasMessageContaining("aegis.jdbc.table-prefix")
                 .hasMessageContaining("19");
     }
 
@@ -64,7 +64,7 @@ class DetectionTablesTest {
     void invalidSchema_failsWithPropertyName(String schema) {
         assertThatThrownBy(() -> DetectionTables.of(schema, "DTC_"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("detection.jdbc.schema");
+                .hasMessageContaining("aegis.jdbc.schema");
     }
 
     @Test

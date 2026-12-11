@@ -1,6 +1,6 @@
 -- aegis tables (Oracle). TEMPLATE: replace the placeholders before running.
---   ${SCHEMA}  owner followed by a dot (e.g. OWNER_NAME.), or nothing    = detection.jdbc.schema
---   ${PREFIX}  table prefix (e.g. DTC_ or TB_DTC_)                        = detection.jdbc.table-prefix
+--   ${SCHEMA}  owner followed by a dot (e.g. OWNER_NAME.), or nothing    = aegis.jdbc.schema
+--   ${PREFIX}  table prefix (e.g. DTC_ or TB_DTC_)                        = aegis.jdbc.table-prefix
 -- Example: sed -e 's/${SCHEMA}/OWNER_NAME./g' -e 's/${PREFIX}/TB_DTC_/g' schema-oracle.sql > aegis-schema.sql
 -- Constraint and index names are ${PREFIX} + at most 6 characters, so with the longest allowed prefix (19 characters)
 -- every identifier stays within 30 bytes (Oracle 12.1).
@@ -93,7 +93,7 @@ CREATE TABLE ${SCHEMA}${PREFIX}ADMIN_AUDIT (
 );
 
 -- Privileges (run as the owner or a DBA). Needed when the application connects with another account than the table
--- owner (detection.jdbc.schema set). Without SELECT, Oracle answers ORA-00942 as for a missing table and aegis switches
+-- owner (aegis.jdbc.schema set). Without SELECT, Oracle answers ORA-00942 as for a missing table and aegis switches
 -- itself off at startup; without INSERT/UPDATE/DELETE evidence goes to the fallback file and rule seeding, block
 -- release and the evidence purge fail. Replace <APP_ACCOUNT> and uncomment:
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON ${SCHEMA}${PREFIX}EVENT TO <APP_ACCOUNT>;

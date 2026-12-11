@@ -51,8 +51,8 @@ class DetectionPurgeAutoConfigurationTest {
                         DetectionEvidenceAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
                         DetectionBlockAutoConfiguration.class, DetectionFallbackAutoConfiguration.class,
                         DetectionPurgeAutoConfiguration.class))
-                .withPropertyValues("detection.hmac-secret=s3cret",
-                        "detection.evidence.fallback-file=build/tmp/purge-autoconfig-fallback.log");
+                .withPropertyValues("aegis.hmac-secret=s3cret",
+                        "aegis.evidence.fallback-file=build/tmp/purge-autoconfig-fallback.log");
     }
 
     @Test
@@ -82,13 +82,13 @@ class DetectionPurgeAutoConfigurationTest {
 
     @Test
     void invalidRetentionFailsStartup() {
-        runner().withUserConfiguration(Ds.class, Nodes.class).withPropertyValues("detection.evidence.retention-days=0")
+        runner().withUserConfiguration(Ds.class, Nodes.class).withPropertyValues("aegis.evidence.retention-days=0")
                 .run(ctx -> assertThat(ctx).hasFailed());
     }
 
     @Test
     void invalidCronFailsStartup() {
-        runner().withUserConfiguration(Ds.class, Nodes.class).withPropertyValues("detection.schedule.purge-cron=nope")
+        runner().withUserConfiguration(Ds.class, Nodes.class).withPropertyValues("aegis.schedule.purge-cron=nope")
                 .run(ctx -> assertThat(ctx).hasFailed());
     }
 

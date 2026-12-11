@@ -28,17 +28,17 @@ class DemoSecretsConfigTest {
     @Test
     void defaultProfile_noFallbackSecrets_failsFastWithClearMessage() throws Exception {
         StandardEnvironment env = envWith("application.yml");
-        String secret = env.getProperty("detection.hmac-secret");
+        String secret = env.getProperty("aegis.hmac-secret");
         assertThat(secret).isEmpty();
-        assertThat(env.getProperty("detection.admin.api-key")).isEmpty();
+        assertThat(env.getProperty("aegis.admin.api-key")).isEmpty();
         assertThatThrownBy(() -> new SubjectHasher(secret)).isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("detection.hmac-secret must be set");
+                .hasMessageContaining("aegis.hmac-secret must be set");
     }
 
     @Test
     void localProfile_hasDemoValues() throws Exception {
         StandardEnvironment env = envWith("application.yml", "application-local.yml");
-        assertThat(env.getProperty("detection.hmac-secret")).isEqualTo("demo-only-secret");
-        assertThat(env.getProperty("detection.admin.api-key")).isEqualTo("demo-admin-key");
+        assertThat(env.getProperty("aegis.hmac-secret")).isEqualTo("demo-only-secret");
+        assertThat(env.getProperty("aegis.admin.api-key")).isEqualTo("demo-admin-key");
     }
 }

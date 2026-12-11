@@ -12,7 +12,7 @@ import java.util.TreeMap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/** The annotation processor output is what IDEs show as help text; every detection.* key must be documented. */
+/** The annotation processor output is what IDEs show as help text; every aegis.* key must be documented. */
 class ConfigurationMetadataTest {
 
     private static final Map<String, String> DESCRIPTIONS = new TreeMap<>();
@@ -25,7 +25,7 @@ class ConfigurationMetadataTest {
             JsonNode root = new ObjectMapper().readTree(in);
             for (JsonNode p : root.get("properties")) {
                 String name = p.get("name").asText();
-                if (name.startsWith("detection.")) {
+                if (name.startsWith("aegis.")) {
                     DESCRIPTIONS.put(name, p.has("description") ? p.get("description").asText() : "");
                 }
             }
@@ -35,12 +35,12 @@ class ConfigurationMetadataTest {
     @Test
     void keyPropertiesAreDocumented() {
         List<String> keys = List.of(
-                "detection.redis.write-connection-factories", "detection.redis.key-prefix",
-                "detection.jdbc.table-prefix", "detection.jdbc.schema", "detection.jdbc.data-source",
-                "detection.jdbc.schema-recheck-ms",
-                "detection.identity.device-id-header", "detection.identity.required-headers",
-                "detection.identity.evidence-headers", "detection.identity.encrypted-ci-attribute",
-                "detection.web.defer-device-throttle");
+                "aegis.redis.write-connection-factories", "aegis.redis.key-prefix",
+                "aegis.jdbc.table-prefix", "aegis.jdbc.schema", "aegis.jdbc.data-source",
+                "aegis.jdbc.schema-recheck-ms",
+                "aegis.identity.device-id-header", "aegis.identity.required-headers",
+                "aegis.identity.evidence-headers", "aegis.identity.encrypted-ci-attribute",
+                "aegis.web.defer-device-throttle");
         for (String k : keys) {
             assertThat(DESCRIPTIONS).as(k).containsKey(k);
             assertThat(DESCRIPTIONS.get(k)).as("description of " + k).isNotBlank();
@@ -56,6 +56,6 @@ class ConfigurationMetadataTest {
             }
         });
         assertThat(DESCRIPTIONS).isNotEmpty();
-        assertThat(missing).as("detection.* properties without description").isEmpty();
+        assertThat(missing).as("aegis.* properties without description").isEmpty();
     }
 }

@@ -13,7 +13,7 @@ import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.core.Ordered;
 
-@ConfigurationProperties("detection")
+@ConfigurationProperties("aegis")
 public class DetectionProperties implements InitializingBean {
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(DetectionProperties.class);
@@ -91,24 +91,24 @@ public class DetectionProperties implements InitializingBean {
      */
     private void validateHeaders() {
         String device = identity.getDeviceIdHeader();
-        checkToken("detection.identity.device-id-header", device);
+        checkToken("aegis.identity.device-id-header", device);
         for (String h : nullSafe(identity.getRequiredHeaders())) {
-            checkToken("detection.identity.required-headers", h);
+            checkToken("aegis.identity.required-headers", h);
         }
         for (String h : nullSafe(identity.getEvidenceHeaders())) {
-            checkToken("detection.identity.evidence-headers", h);
+            checkToken("aegis.identity.evidence-headers", h);
             String lower = h.toLowerCase(java.util.Locale.ROOT);
             if (SENSITIVE_HEADERS.contains(lower) || lower.equals(device.toLowerCase(java.util.Locale.ROOT))) {
-                throw new IllegalStateException("detection.identity.evidence-headers must not contain '" + h
+                throw new IllegalStateException("aegis.identity.evidence-headers must not contain '" + h
                         + "' (credential or device-id header; its value would be stored in clear)");
             }
             if (lower.equals(ClientHeaders.TRUNCATED_KEY)) {
-                throw new IllegalStateException("detection.identity.evidence-headers must not contain '" + h
+                throw new IllegalStateException("aegis.identity.evidence-headers must not contain '" + h
                         + "' (reserved: marks a CLIENT_HEADERS value that was cut to fit)");
             }
         }
         if (nullSafe(identity.getRequiredHeaders()).isEmpty()) {
-            LOG.info("detection.identity.required-headers is empty: R07 checks the User-Agent only");
+            LOG.info("aegis.identity.required-headers is empty: R07 checks the User-Agent only");
         }
     }
 
@@ -128,14 +128,14 @@ public class DetectionProperties implements InitializingBean {
         try {
             ClientIpResolver.matcher(exclusions.getIps() == null ? List.of() : exclusions.getIps());
         } catch (RuntimeException e) {
-            throw new IllegalStateException("detection.exclusions.ips: " + e.getMessage());
+            throw new IllegalStateException("aegis.exclusions.ips: " + e.getMessage());
         }
     }
 
     /** A retention below one day would let the purge job delete current evidence. */
     private void validateRetention() {
         if (evidence.getRetentionDays() < 1) {
-            throw new IllegalStateException("detection.evidence.retention-days must be >= 1 but was "
+            throw new IllegalStateException("aegis.evidence.retention-days must be >= 1 but was "
                     + evidence.getRetentionDays());
         }
     }
@@ -163,8 +163,8 @@ public class DetectionProperties implements InitializingBean {
             problem = "must not end with '/' or contain '//'";
         }
         if (problem != null) {
-            throw new IllegalStateException("detection.admin.base-path '" + p + "' " + problem
-                    + " (or set detection.admin.enabled=false)");
+            throw new IllegalStateException("aegis.admin.base-path '" + p + "' " + problem
+                    + " (or set aegis.admin.enabled=false)");
         }
     }
 
@@ -204,7 +204,7 @@ public class DetectionProperties implements InitializingBean {
     public Alert getAlert() { return alert; }
     public void setAlert(Alert alert) { this.alert = alert; }
 
-    /** 서비스가 구현한 {@code DetectionAlertNotifier} 를 호출하는 비동기 알림 처리({@code detection.alert.*}). */
+    /** 서비스가 구현한 {@code DetectionAlertNotifier} 를 호출하는 비동기 알림 처리({@code aegis.alert.*}). */
     public static class Alert {
         /** 서비스 알림 대기열 용량(실행 중 포함). 가득 차면 새 알림은 버리고 건수만 로그로 남긴다. */
         private int queueCapacity = 1000;
@@ -217,7 +217,7 @@ public class DetectionProperties implements InitializingBean {
         public void setShutdownWaitMs(long v) { this.shutdownWaitMs = v; }
     }
 
-    /** 증적 DB 선택과 테이블 이름({@code detection.jdbc.*}). */
+    /** 증적 DB 선택과 테이블 이름({@code aegis.jdbc.*}). */
     public static class Jdbc {
         /** Default of {@code table-prefix}; the only place the library spells the default table names. */
         public static final String DEFAULT_TABLE_PREFIX = "DTC_";

@@ -13,7 +13,7 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 /**
  * Startup check of the evidence database wiring, run once every singleton exists. When no {@link DetectionDatabase}
  * was created, detection still runs but keeps evidence only in the log (no block history, rule table, admin API or
- * retention purge): that is reported with one WARN. A {@code detection.jdbc.data-source} that could not be used is a
+ * retention purge): that is reported with one WARN. A {@code aegis.jdbc.data-source} that could not be used is a
  * present-but-wrong setting and fails startup, both when no bean has that name and when the bean was registered too
  * late (by an auto-configuration ordered after {@link DetectionJdbcAutoConfiguration}) to be seen by it.
  */

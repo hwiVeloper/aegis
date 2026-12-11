@@ -151,7 +151,7 @@ class AlertWiringTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
                     DetectionFallbackAutoConfiguration.class))
-            .withPropertyValues("detection.hmac-secret=s3cret")
+            .withPropertyValues("aegis.hmac-secret=s3cret")
             .withUserConfiguration(NodesConfig.class);
 
     private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -284,7 +284,7 @@ class AlertWiringTest {
             assertThat(cfg.getQueueCapacity()).isEqualTo(1000);
             assertThat(cfg.getShutdownWaitMs()).isEqualTo(5000);
         });
-        runner.withPropertyValues("detection.alert.queue-capacity=7", "detection.alert.shutdown-wait-ms=11")
+        runner.withPropertyValues("aegis.alert.queue-capacity=7", "aegis.alert.shutdown-wait-ms=11")
                 .run(ctx -> {
                     var cfg = ctx.getBean(kr.co.hectofinancial.common.detection.config.DetectionProperties.class)
                             .getAlert();

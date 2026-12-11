@@ -103,7 +103,7 @@ public class AsyncAlertDispatcher implements DisposableBean {
         if (dropped.get() > 0 && throttle.tryAcquire("dropped") >= 0) {
             long n = dropped.getAndSet(0);
             if (n > 0) {
-                LOG.warn("알림 대기열이 가득 차 버린 알림 {}건 (detection.alert.queue-capacity={})", n, capacity);
+                LOG.warn("알림 대기열이 가득 차 버린 알림 {}건 (aegis.alert.queue-capacity={})", n, capacity);
             }
         }
     }

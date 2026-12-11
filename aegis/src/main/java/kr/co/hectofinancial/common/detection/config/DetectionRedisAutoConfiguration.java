@@ -27,7 +27,7 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 
 /**
  * Builds {@link DetectionRedisNodes} from the host's existing Lettuce connection factory beans, selected by name in
- * {@code detection.redis.write-connection-factories}. Only the named write nodes are used, never the VIP/read
+ * {@code aegis.redis.write-connection-factories}. Only the named write nodes are used, never the VIP/read
  * factory. A host-defined {@link DetectionRedisNodes} bean takes precedence. Without either, no nodes exist and the
  * detection engine is not created (fail-open).
  */
@@ -35,7 +35,7 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 @AutoConfiguration(after = RedisAutoConfiguration.class, before = {DetectionAutoConfiguration.class,
         DetectionBlockAutoConfiguration.class, DetectionPurgeAutoConfiguration.class})
 @EnableConfigurationProperties(DetectionProperties.class)
-@ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "aegis", name = "enabled", matchIfMissing = true)
 public class DetectionRedisAutoConfiguration {
 
     @Bean

@@ -14,7 +14,7 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
  * Reproduces the common module's Redis connections as a real service has them: {@code redisConnectionFactory} (the
  * VIP, used by the service's own code) and {@code redisConnectionFactory1} / {@code redisConnectionFactory2} (the real
  * IPs of the two unsynchronised Redis servers). The demo defines no {@code DetectionRedisNodes} bean: aegis picks the
- * two write factories by bean name ({@code detection.redis.write-connection-factories} in application.yml) and never
+ * two write factories by bean name ({@code aegis.redis.write-connection-factories} in application.yml) and never
  * touches the VIP factory. In a real service these three beans already exist in the common module; only the yml line
  * is added.
  */

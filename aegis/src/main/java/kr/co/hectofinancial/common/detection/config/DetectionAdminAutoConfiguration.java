@@ -43,7 +43,7 @@ import org.springframework.context.annotation.Bean;
         DetectionBlockAutoConfiguration.class,
         DetectionEvidenceAutoConfiguration.class, DetectionFallbackAutoConfiguration.class})
 @EnableConfigurationProperties(DetectionProperties.class)
-@ConditionalOnProperty(name = {"detection.enabled", "detection.admin.enabled"}, matchIfMissing = true)
+@ConditionalOnProperty(name = {"aegis.enabled", "aegis.admin.enabled"}, matchIfMissing = true)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnBean(DetectionDatabase.class)
 public class DetectionAdminAutoConfiguration {
@@ -79,7 +79,7 @@ public class DetectionAdminAutoConfiguration {
             ClientIpResolver ipResolver, AdminAuditRepository audit, DetectionActivation activation) {
         DetectionProperties.Admin admin = props.getAdmin();
         if (admin.getApiKey() == null || admin.getApiKey().isBlank()) {
-            LOG.warn("detection.admin.enabled=true but detection.admin.api-key is not set: every request to {} is "
+            LOG.warn("aegis.admin.enabled=true but aegis.admin.api-key is not set: every request to {} is "
                     + "refused with 401 ADMIN_KEY_NOT_CONFIGURED", admin.getBasePath());
         }
         String base = AdminAccessFilter.normalize(admin.getBasePath());

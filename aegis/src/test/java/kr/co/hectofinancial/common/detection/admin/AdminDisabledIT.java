@@ -12,8 +12,8 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(classes = AdminTestApp.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
-        "detection.hmac-secret=it-hmac-secret-0123456789", "detection.admin.enabled=false",
-        "detection.admin.api-key=" + AdminItSupport.KEY})
+        "aegis.hmac-secret=it-hmac-secret-0123456789", "aegis.admin.enabled=false",
+        "aegis.admin.api-key=" + AdminItSupport.KEY})
 @AutoConfigureMockMvc
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class AdminDisabledIT {

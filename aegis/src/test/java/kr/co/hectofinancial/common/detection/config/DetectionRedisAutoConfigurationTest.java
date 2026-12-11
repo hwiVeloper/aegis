@@ -28,7 +28,7 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 @ExtendWith(OutputCaptureExtension.class)
 class DetectionRedisAutoConfigurationTest {
 
-    private static final String KEY = "detection.redis.write-connection-factories";
+    private static final String KEY = "aegis.redis.write-connection-factories";
 
     private static final LettuceConnectionFactory VIP = factory(RedisTestSupport.portA(), true);
     private static final LettuceConnectionFactory WRITE1 = factory(RedisTestSupport.portA(), true);
@@ -96,7 +96,7 @@ class DetectionRedisAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(DetectionRedisAutoConfiguration.class,
                     DetectionAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
             .withUserConfiguration(ThreeFactories.class)
-            .withPropertyValues("detection.hmac-secret=s3cret");
+            .withPropertyValues("aegis.hmac-secret=s3cret");
 
     private static Throwable rootMessage(AssertableApplicationContext ctx) {
         return ctx.getStartupFailure();
@@ -231,7 +231,7 @@ class DetectionRedisAutoConfigurationTest {
         runner.withPropertyValues("spring.application.name=pay api").run(ctx ->
                 assertThat(ctx.getBean(DetectionKeyPrefix.class).value()).isEqualTo("det:pay_api:"));
         runner.run(ctx -> assertThat(ctx.getBean(DetectionKeyPrefix.class).value()).isEqualTo("det:"));
-        runner.withPropertyValues("spring.application.name=pay", "detection.redis.key-prefix=x:").run(ctx ->
+        runner.withPropertyValues("spring.application.name=pay", "aegis.redis.key-prefix=x:").run(ctx ->
                 assertThat(ctx.getBean(DetectionKeyPrefix.class).value()).isEqualTo("x:"));
     }
 }

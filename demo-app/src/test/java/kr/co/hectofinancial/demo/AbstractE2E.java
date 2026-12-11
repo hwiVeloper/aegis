@@ -27,7 +27,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 abstract class AbstractE2E {
 
     static final String APP_UA = "DemoApp/1.0 okhttp/4.12";
-    /** {@code detection.jdbc.table-prefix} of the demo's application.yml. */
+    /** {@code aegis.jdbc.table-prefix} of the demo's application.yml. */
     static final String TABLE_PREFIX = "TB_DTC_";
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -51,11 +51,11 @@ abstract class AbstractE2E {
         r.add("spring.datasource.password", () -> "");
         r.add("spring.datasource.driver-class-name", () -> "org.h2.Driver");
         // the default profile has no fallback secrets (M14)
-        r.add("detection.hmac-secret", () -> "e2e-test-hmac-secret");
-        r.add("detection.admin.api-key", () -> "demo-admin-key");
-        r.add("detection.evidence.flush-interval-ms", () -> "100");
+        r.add("aegis.hmac-secret", () -> "e2e-test-hmac-secret");
+        r.add("aegis.admin.api-key", () -> "demo-admin-key");
+        r.add("aegis.evidence.flush-interval-ms", () -> "100");
         // 50ms is the production default; a cold test JVM would turn JIT pauses into fail-open noise.
-        r.add("detection.redis.node-timeout-ms", () -> "500");
+        r.add("aegis.redis.node-timeout-ms", () -> "500");
     }
 
     /**

@@ -23,8 +23,8 @@ import redis.embedded.RedisServer;
 
 /**
  * Local run without external infrastructure: two embedded Redis servers and an in-memory H2 (Oracle mode) with the
- * DDL template {@code detection/schema-oracle.sql} of aegis rendered for {@code detection.jdbc.schema} /
- * {@code detection.jdbc.table-prefix} (the demo's application.yml sets {@code TB_DTC_}, so the tables are
+ * DDL template {@code detection/schema-oracle.sql} of aegis rendered for {@code aegis.jdbc.schema} /
+ * {@code aegis.jdbc.table-prefix} (the demo's application.yml sets {@code TB_DTC_}, so the tables are
  * {@code TB_DTC_EVENT} ...) and applied, as a DBA would apply the rendered file to Oracle. Active only with
  * {@code --spring.profiles.active=local}; the two libraries are {@code developmentOnly}, so this class is inert (and
  * never loaded) in the WAR.
@@ -44,8 +44,8 @@ public class LocalInfraConfig {
     DataSource dataSource(Environment env) throws Exception {
         DriverManagerDataSource ds = new DriverManagerDataSource(
                 "jdbc:h2:mem:detection;MODE=Oracle;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=TRUE", "sa", "");
-        String schema = env.getProperty("detection.jdbc.schema", "");
-        String prefix = env.getProperty("detection.jdbc.table-prefix", DetectionProperties.Jdbc.DEFAULT_TABLE_PREFIX);
+        String schema = env.getProperty("aegis.jdbc.schema", "");
+        String prefix = env.getProperty("aegis.jdbc.table-prefix", DetectionProperties.Jdbc.DEFAULT_TABLE_PREFIX);
         String template = new ClassPathResource("detection/schema-oracle.sql").getContentAsString(StandardCharsets.UTF_8);
         String ddl = DetectionTables.renderDdl(template, schema, prefix); // also validates both values
         try (var c = ds.getConnection()) {

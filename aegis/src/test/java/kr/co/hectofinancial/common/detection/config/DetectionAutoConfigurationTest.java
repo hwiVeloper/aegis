@@ -43,11 +43,11 @@ class DetectionAutoConfigurationTest {
 
     private final ApplicationContextRunner base = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
-            .withPropertyValues("detection.hmac-secret=s3cret");
+            .withPropertyValues("aegis.hmac-secret=s3cret");
 
     private final WebApplicationContextRunner web = new WebApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
-            .withPropertyValues("detection.hmac-secret=s3cret");
+            .withPropertyValues("aegis.hmac-secret=s3cret");
 
     @Test
     void withNodes_createsEngine() {
@@ -76,7 +76,7 @@ class DetectionAutoConfigurationTest {
 
     @Test
     void filterOrder_isConfigurable() {
-        web.withUserConfiguration(NodesConfig.class).withPropertyValues("detection.web.filter-order=-5")
+        web.withUserConfiguration(NodesConfig.class).withPropertyValues("aegis.web.filter-order=-5")
                 .run(ctx -> assertThat(ctx.getBean("detectionPreAuthFilter", FilterRegistrationBean.class)
                         .getOrder()).isEqualTo(-5));
     }
@@ -93,7 +93,7 @@ class DetectionAutoConfigurationTest {
 
     @Test
     void disabled_createsNothing() {
-        web.withUserConfiguration(NodesConfig.class).withPropertyValues("detection.enabled=false").run(ctx -> {
+        web.withUserConfiguration(NodesConfig.class).withPropertyValues("aegis.enabled=false").run(ctx -> {
             assertThat(ctx).hasNotFailed();
             assertThat(ctx).doesNotHaveBean(DetectionEngine.class);
             assertThat(ctx).doesNotHaveBean("detectionPreAuthFilter");
@@ -146,7 +146,7 @@ class DetectionAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
                         DetectionFallbackAutoConfiguration.class, RealSinkAutoConfig.class))
                 .withUserConfiguration(NodesConfig.class)
-                .withPropertyValues("detection.hmac-secret=s3cret")
+                .withPropertyValues("aegis.hmac-secret=s3cret")
                 .run(ctx -> {
                     assertThat(ctx).hasSingleBean(DetectionEventSink.class);
                     assertThat(ctx.getBean(DetectionEventSink.class)).isSameAs(RealSinkAutoConfig.SINK);
@@ -171,8 +171,8 @@ class DetectionAutoConfigurationTest {
                         DetectionPurgeAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
                 .withUserConfiguration(NodesConfig.class)
                 .withBean(javax.sql.DataSource.class, kr.co.hectofinancial.common.detection.support.DbTestSupport::dataSource)
-                .withPropertyValues("detection.hmac-secret=s3cret", "detection.admin.api-key=k",
-                        "detection.evidence.fallback-file=build/tmp/r40/f.log", "detection.evidence.reimport-ms=0")
+                .withPropertyValues("aegis.hmac-secret=s3cret", "aegis.admin.api-key=k",
+                        "aegis.evidence.fallback-file=build/tmp/r40/f.log", "aegis.evidence.reimport-ms=0")
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx).hasSingleBean(DetectionEngine.class);

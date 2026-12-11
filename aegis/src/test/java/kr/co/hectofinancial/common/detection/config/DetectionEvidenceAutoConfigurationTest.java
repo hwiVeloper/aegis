@@ -33,8 +33,8 @@ class DetectionEvidenceAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
                         DetectionJdbcAutoConfiguration.class,
                         DetectionEvidenceAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
-                .withPropertyValues("detection.hmac-secret=s3cret",
-                        "detection.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'));
+                .withPropertyValues("aegis.hmac-secret=s3cret",
+                        "aegis.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'));
     }
 
     @Test
@@ -62,7 +62,7 @@ class DetectionEvidenceAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
                         DetectionJdbcAutoConfiguration.class,
                         DetectionEvidenceAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
-                .withPropertyValues("detection.hmac-secret=s3cret", "detection.server-id=jeus 1")
+                .withPropertyValues("aegis.hmac-secret=s3cret", "aegis.server-id=jeus 1")
                 .withUserConfiguration(Ds.class).run(ctx -> {
                     var log = ctx.getBean(kr.co.hectofinancial.common.detection.evidence.EvidenceFallbackLog.class);
                     assertThat(log.file().toString().replace('\\', '/')).isEqualTo("logs/detection-evidence-jeus_1.log");
@@ -111,7 +111,7 @@ class DetectionEvidenceAutoConfigurationTest {
                         java.time.Instant.now(), null, null, null, null, null, null, null, null, null,
                         null, null, null, null, null, null, null, null, null, null)));
         runner().withUserConfiguration(Ds.class)
-                .withPropertyValues("detection.evidence.reimport-ms=100", "detection.server-id=srv-r38")
+                .withPropertyValues("aegis.evidence.reimport-ms=100", "aegis.server-id=srv-r38")
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     var jdbc = new org.springframework.jdbc.core.JdbcTemplate(DbTestSupport.dataSource());

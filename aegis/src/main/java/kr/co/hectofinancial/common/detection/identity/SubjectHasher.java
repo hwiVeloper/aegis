@@ -13,8 +13,8 @@ public final class SubjectHasher {
     /** @throws IllegalStateException for a missing/blank secret, so startup fails fast with a clear message */
     public SubjectHasher(String secret) {
         if (secret == null || secret.isBlank()) {
-            throw new IllegalStateException("detection.hmac-secret must be set (HMAC key for CI/device hashes); "
-                    + "or set detection.enabled=false");
+            throw new IllegalStateException("aegis.hmac-secret must be set (HMAC key for CI/device hashes); "
+                    + "or set aegis.enabled=false");
         }
         this.key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), ALGORITHM);
     }

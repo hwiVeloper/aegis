@@ -103,8 +103,8 @@ class DetectionJdbcAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
                         DetectionJdbcAutoConfiguration.class, DetectionEvidenceAutoConfiguration.class,
                         DetectionRuleAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
-                .withPropertyValues("detection.hmac-secret=s3cret",
-                        "detection.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'));
+                .withPropertyValues("aegis.hmac-secret=s3cret",
+                        "aegis.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'));
     }
 
     @Test
@@ -130,7 +130,7 @@ class DetectionJdbcAutoConfigurationTest {
     void twoDataSources_withoutPrimary_failsStartupNamingTheProperty() {
         runner().withUserConfiguration(TwoWithoutPrimary.class).run(ctx -> {
             assertThat(ctx).hasFailed();
-            assertThat(ctx.getStartupFailure()).rootCause().hasMessageContaining("detection.jdbc.data-source")
+            assertThat(ctx.getStartupFailure()).rootCause().hasMessageContaining("aegis.jdbc.data-source")
                     .hasMessageContaining("first").hasMessageContaining("second");
         });
     }
@@ -138,7 +138,7 @@ class DetectionJdbcAutoConfigurationTest {
     @Test
     void namedDataSource_isUsedEvenWithoutPrimary() {
         runner().withUserConfiguration(TwoWithoutPrimary.class)
-                .withPropertyValues("detection.jdbc.data-source=second").run(ctx -> {
+                .withPropertyValues("aegis.jdbc.data-source=second").run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx.getBean(DetectionDatabase.class).dataSource()).isSameAs(ctx.getBean("second"));
                 });
@@ -147,7 +147,7 @@ class DetectionJdbcAutoConfigurationTest {
     @Test
     void namedDataSource_overridesPrimary() {
         runner().withUserConfiguration(TwoWithPrimary.class)
-                .withPropertyValues("detection.jdbc.data-source=first").run(ctx -> {
+                .withPropertyValues("aegis.jdbc.data-source=first").run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx.getBean(DetectionDatabase.class).dataSource()).isSameAs(ctx.getBean("first"));
                 });
@@ -156,20 +156,20 @@ class DetectionJdbcAutoConfigurationTest {
     @Test
     void unknownDataSourceName_failsStartupNamingPropertyAndBean() {
         runner().withUserConfiguration(TwoWithPrimary.class)
-                .withPropertyValues("detection.jdbc.data-source=nope").run(ctx -> {
+                .withPropertyValues("aegis.jdbc.data-source=nope").run(ctx -> {
                     assertThat(ctx).hasFailed();
-                    assertThat(ctx.getStartupFailure()).rootCause().hasMessageContaining("detection.jdbc.data-source")
+                    assertThat(ctx.getStartupFailure()).rootCause().hasMessageContaining("aegis.jdbc.data-source")
                             .hasMessageContaining("nope");
                 });
     }
 
     @Test
     void invalidPrefix_failsStartup() {
-        runner().withUserConfiguration(One.class).withPropertyValues("detection.jdbc.table-prefix=A;DROP")
+        runner().withUserConfiguration(One.class).withPropertyValues("aegis.jdbc.table-prefix=A;DROP")
                 .run(ctx -> {
                     assertThat(ctx).hasFailed();
                     assertThat(ctx.getStartupFailure()).rootCause()
-                            .hasMessageContaining("detection.jdbc.table-prefix");
+                            .hasMessageContaining("aegis.jdbc.table-prefix");
                 });
     }
 
@@ -177,7 +177,7 @@ class DetectionJdbcAutoConfigurationTest {
     void prefixAndSchema_areApplied() {
         DbTestSupport.dataSource("AEGIS_CFG", "CF_");
         runner().withUserConfiguration(One.class)
-                .withPropertyValues("detection.jdbc.table-prefix=CF_", "detection.jdbc.schema=AEGIS_CFG")
+                .withPropertyValues("aegis.jdbc.table-prefix=CF_", "aegis.jdbc.schema=AEGIS_CFG")
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx.getBean(DetectionDatabase.class).tables())
@@ -219,9 +219,9 @@ class DetectionJdbcAutoConfigurationTest {
 
     @Test
     void namedDataSource_withoutAnyDataSource_failsStartup() {
-        runner().withPropertyValues("detection.jdbc.data-source=mainDs").run(ctx -> {
+        runner().withPropertyValues("aegis.jdbc.data-source=mainDs").run(ctx -> {
             assertThat(ctx).hasFailed();
-            assertThat(ctx.getStartupFailure()).hasMessageContaining("detection.jdbc.data-source=mainDs")
+            assertThat(ctx.getStartupFailure()).hasMessageContaining("aegis.jdbc.data-source=mainDs")
                     .hasMessageContaining("no DataSource bean with that name");
         });
     }
@@ -233,8 +233,8 @@ class DetectionJdbcAutoConfigurationTest {
                         DetectionJdbcAutoConfiguration.class, DetectionEvidenceAutoConfiguration.class,
                         DetectionRuleAutoConfiguration.class, DetectionFallbackAutoConfiguration.class,
                         OtherModuleDataSourceAutoConfiguration.class))
-                .withPropertyValues("detection.hmac-secret=s3cret",
-                        "detection.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'))
+                .withPropertyValues("aegis.hmac-secret=s3cret",
+                        "aegis.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'))
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx).hasSingleBean(DetectionDatabase.class);
@@ -251,7 +251,7 @@ class DetectionJdbcAutoConfigurationTest {
                         DetectionJdbcAutoConfiguration.class, DetectionEvidenceAutoConfiguration.class,
                         DetectionRuleAutoConfiguration.class, DetectionFallbackAutoConfiguration.class,
                         LastDataSourceAutoConfiguration.class))
-                .withPropertyValues("detection.hmac-secret=s3cret")
+                .withPropertyValues("aegis.hmac-secret=s3cret")
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx).doesNotHaveBean(DetectionDatabase.class);
@@ -266,18 +266,18 @@ class DetectionJdbcAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
                         DetectionJdbcAutoConfiguration.class, DetectionFallbackAutoConfiguration.class,
                         LastDataSourceAutoConfiguration.class))
-                .withPropertyValues("detection.hmac-secret=s3cret", "detection.jdbc.data-source=lastDataSource")
+                .withPropertyValues("aegis.hmac-secret=s3cret", "aegis.jdbc.data-source=lastDataSource")
                 .run(ctx -> {
                     assertThat(ctx).hasFailed();
                     assertThat(ctx.getStartupFailure())
-                            .hasMessageContaining("detection.jdbc.data-source=lastDataSource")
+                            .hasMessageContaining("aegis.jdbc.data-source=lastDataSource")
                             .hasMessageContaining("DetectionJdbcAutoConfiguration");
                 });
     }
 
     @Test
     void detectionDisabled_noDatabaseWarning(CapturedOutput output) {
-        runner().withPropertyValues("detection.enabled=false", "detection.jdbc.data-source=x")
+        runner().withPropertyValues("aegis.enabled=false", "aegis.jdbc.data-source=x")
                 .run(ctx -> assertThat(ctx).hasNotFailed());
         assertThat(output.getAll()).doesNotContain("증적 DB 미설정");
     }

@@ -11,11 +11,11 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 
 /**
  * Write nodes taken from the host's existing {@link LettuceConnectionFactory} beans, selected by bean name
- * ({@code detection.redis.write-connection-factories}); the node name is the bean name.
+ * ({@code aegis.redis.write-connection-factories}); the node name is the bean name.
  */
 public final class NamedBeanRedisNodes implements DetectionRedisNodes {
 
-    public static final String PROPERTY = "detection.redis.write-connection-factories";
+    public static final String PROPERTY = "aegis.redis.write-connection-factories";
 
     private final List<NamedNode> nodes;
 

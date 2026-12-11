@@ -48,7 +48,7 @@ import org.springframework.web.bind.annotation.RestController;
  * encryptedCi=***}). Backing beans are looked up lazily so a missing one only disables its own endpoints (503).
  */
 @RestController
-@RequestMapping("${detection.admin.base-path:/internal/detection}")
+@RequestMapping("${aegis.admin.base-path:/internal/detection}")
 public class DetectionAdminController {
 
     static final String ATTR_AUDITED = "detection.adminAudited";

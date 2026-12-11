@@ -50,7 +50,7 @@ class DetectionBlockAutoConfigurationTest {
                         DetectionJdbcAutoConfiguration.class,
                         DetectionRuleAutoConfiguration.class, DetectionBlockAutoConfiguration.class,
                         DetectionFallbackAutoConfiguration.class))
-                .withPropertyValues("detection.hmac-secret=s3cret");
+                .withPropertyValues("aegis.hmac-secret=s3cret");
     }
 
     @Test
@@ -98,7 +98,7 @@ class DetectionBlockAutoConfigurationTest {
 
     @Test
     void disabled_noBlockBeans() {
-        runner().withUserConfiguration(Ds.class, Nodes.class).withPropertyValues("detection.enabled=false")
+        runner().withUserConfiguration(Ds.class, Nodes.class).withPropertyValues("aegis.enabled=false")
                 .run(ctx -> assertThat(ctx).doesNotHaveBean(BlockService.class));
     }
 }

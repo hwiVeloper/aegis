@@ -47,7 +47,7 @@ public class EvidenceReimporter {
     }
 
     /**
-     * Imports this server's fallback file. Runs on the library scheduler every {@code detection.evidence.reimport-ms}
+     * Imports this server's fallback file. Runs on the library scheduler every {@code aegis.evidence.reimport-ms}
      * (R38) and on demand through the admin API; synchronized, so the two never overlap.
      */
     public synchronized Result reimport() {

@@ -9,7 +9,7 @@
   - Redis는 `DualNodeEvaluator`를 거쳐 접근합니다.
   - 저장은 `DetectionEventSink`와 `BlockRecorder` 인터페이스를 거칩니다.
 - 그래서 계층마다 따로 테스트할 수 있고, 저장소에 장애가 나도 요청 처리는 영향을 받지 않습니다.
-- 서비스가 바꾸는 지점은 설정(`detection.*`)과 두 인터페이스(`EncryptedCiResolver`, `DetectionAlertNotifier`)뿐입니다.
+- 서비스가 바꾸는 지점은 설정(`aegis.*`)과 두 인터페이스(`EncryptedCiResolver`, `DetectionAlertNotifier`)뿐입니다.
 
 ## 클래스 관계도
 
@@ -125,7 +125,7 @@ sequenceDiagram
 
 - `DetectionActivation`이 꺼져 있으면(탐지 테이블 없음) 아무것도 하지 않고 통과시킵니다.
 - 헬스체크 같은 제외 경로나 제외 IP이면 `detection.skip` 속성을 표시하고 바로 통과시킵니다.
-- 그 밖의 요청은 `ClientIdentityResolver.resolvePreAuth()`로 클라이언트 IP, 디바이스 해시, 서비스가 지정한 헤더(`detection.identity.required-headers`, `evidence-headers`)를 뽑습니다.
+- 그 밖의 요청은 `ClientIdentityResolver.resolvePreAuth()`로 클라이언트 IP, 디바이스 해시, 서비스가 지정한 헤더(`aegis.identity.required-headers`, `evidence-headers`)를 뽑습니다.
 - 이 단계에서는 `EncryptedCiResolver`를 부르지 않습니다. 인증 전에 읽은 CI는 검증되지 않은 값이기 때문입니다.
 
 ### 2. DetectionEngine.evaluatePreAuth
@@ -140,7 +140,7 @@ sequenceDiagram
 ### 3. DualNodeEvaluator
 
 - `DetectionScriptRunner.run()`을 쓰기 노드에 동시에 실행합니다. 노드마다 타임아웃은 50ms입니다.
-- 쓰기 노드는 `NamedBeanRedisNodes`가 서비스의 연결 빈(`detection.redis.write-connection-factories`에 적은 이름)으로 만듭니다. VIP 연결은 쓰지 않습니다.
+- 쓰기 노드는 `NamedBeanRedisNodes`가 서비스의 연결 빈(`aegis.redis.write-connection-factories`에 적은 이름)으로 만듭니다. VIP 연결은 쓰지 않습니다.
 - 키에는 서비스별 접두어(`DetectionKeyPrefix`, 기본 `det:{spring.application.name}:`)가 붙습니다.
 - 각 노드는 `evaluate.lua` 한 번으로 다음을 원자적으로 끝냅니다.
   1. 차단 키 확인
@@ -164,7 +164,7 @@ sequenceDiagram
 ### 6. 서비스 인증 로직
 
 - 토큰을 검증한 뒤 암호화 CI를 넘깁니다. 방법은 둘 중 하나입니다.
-  - 요청 속성 `detection.encryptedCi`(이름은 `detection.identity.encrypted-ci-attribute`로 변경 가능)에 넣습니다.
+  - 요청 속성 `detection.encryptedCi`(이름은 `aegis.identity.encrypted-ci-attribute`로 변경 가능)에 넣습니다.
   - 서비스가 `EncryptedCiResolver` 빈을 하나 만들어, Spring Security 인증 정보 등에서 꺼내 줍니다.
 - 여기서 401로 끊긴 요청도 1단계의 IP 카운트에는 이미 반영되어 있습니다.
 
@@ -209,7 +209,7 @@ flowchart LR
 | 쓰기 연결 빈 이름 미설정 | 탐지를 끄고 WARN |
 | 설정한 쓰기 연결 빈 이름이 없음 | 기동 실패 |
 | DataSource 없음 | 판정은 하고 증적은 로그로만 남김, WARN |
-| `detection.jdbc.data-source`에 적은 빈이 없음 | 기동 실패 |
+| `aegis.jdbc.data-source`에 적은 빈이 없음 | 기동 실패 |
 | 증적 헤더에 인증·쿠키 헤더 지정 | 기동 실패 |
 
 ## 알림

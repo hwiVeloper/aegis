@@ -75,7 +75,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
         "org.springframework.boot.actuate.autoconfigure.metrics.MetricsAutoConfiguration",
         "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration"})
 @EnableConfigurationProperties(DetectionProperties.class)
-@ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "aegis", name = "enabled", matchIfMissing = true)
 public class DetectionAutoConfiguration {
 
     /** {@code @AutoConfigureOrder} of every aegis auto-configuration: after the default-order ones (0). */

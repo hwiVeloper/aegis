@@ -62,7 +62,7 @@ class SecurityContextCiIT {
 
         /**
          * The RULE table is shared with other ITs of the JVM and only seeded when empty: clear it so this context's
-         * {@code detection.rules.*} seed applies, and again on close so it leaves nothing behind for later contexts.
+         * {@code aegis.rules.*} seed applies, and again on close so it leaves nothing behind for later contexts.
          */
         @Bean
         DataSource dataSource() {
@@ -142,9 +142,9 @@ class SecurityContextCiIT {
 
     @Nested
     @SpringBootTest(classes = SecurityResolverApp.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK,
-            properties = {"spring.autoconfigure.exclude=", "detection.hmac-secret=" + SECRET, "detection.rules.R02.threshold=3",
-                    "detection.rules.R02.window-seconds=60",
-                    "detection.evidence.fallback-file=build/tmp/sec-ctx/a.log"})
+            properties = {"spring.autoconfigure.exclude=", "aegis.hmac-secret=" + SECRET, "aegis.rules.R02.threshold=3",
+                    "aegis.rules.R02.window-seconds=60",
+                    "aegis.evidence.fallback-file=build/tmp/sec-ctx/a.log"})
     @AutoConfigureMockMvc
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class AuthenticatedRequests {
@@ -189,9 +189,9 @@ class SecurityContextCiIT {
 
     @Nested
     @SpringBootTest(classes = MaliciousApp.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK,
-            properties = {"spring.autoconfigure.exclude=", "detection.hmac-secret=" + SECRET, "detection.rules.R02.threshold=3",
-                    "detection.rules.R02.window-seconds=60",
-                    "detection.evidence.fallback-file=build/tmp/sec-ctx/b.log"})
+            properties = {"spring.autoconfigure.exclude=", "aegis.hmac-secret=" + SECRET, "aegis.rules.R02.threshold=3",
+                    "aegis.rules.R02.window-seconds=60",
+                    "aegis.evidence.fallback-file=build/tmp/sec-ctx/b.log"})
     @AutoConfigureMockMvc
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class ForgedTokenBeforeAuthentication {

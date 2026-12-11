@@ -34,7 +34,7 @@ public record DetectionEvent(
         String traceId,
         String detail) {
 
-    /** Header values captured per {@code detection.identity.evidence-headers}, in that order; null when none. */
+    /** Header values captured per {@code aegis.identity.evidence-headers}, in that order; null when none. */
     public DetectionEvent {
         clientHeaders = clientHeaders == null || clientHeaders.isEmpty() ? null
                 : Collections.unmodifiableMap(new LinkedHashMap<>(clientHeaders));

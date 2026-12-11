@@ -25,7 +25,7 @@ class DetectionPropertiesTest {
 
     @Test
     void bindsDefaults() {
-        runner().withPropertyValues("detection.hmac-secret=s").run(ctx -> {
+        runner().withPropertyValues("aegis.hmac-secret=s").run(ctx -> {
             DetectionProperties p = ctx.getBean(DetectionProperties.class);
             assertThat(p.getRedis().getNodeTimeoutMs()).isEqualTo(50);
             assertThat(p.getEscalation().getTempBlockAt()).isEqualTo(4);
@@ -41,7 +41,7 @@ class DetectionPropertiesTest {
 
     @Test
     void overridesRuleThreshold() {
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.rules.R02.threshold=500").run(ctx -> {
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.rules.R02.threshold=500").run(ctx -> {
             DetectionProperties.RuleSeed r02 = ctx.getBean(DetectionProperties.class).getRules().get(RuleId.R02);
             assertThat(r02.getThreshold()).isEqualTo(500);
             assertThat(r02.getWindowSeconds()).isEqualTo(60);
@@ -51,7 +51,7 @@ class DetectionPropertiesTest {
 
     @Test
     void overridesRuleParam() {
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.rules.R05.params.seq-threshold=7").run(ctx -> {
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.rules.R05.params.seq-threshold=7").run(ctx -> {
             DetectionProperties.RuleSeed r05 = ctx.getBean(DetectionProperties.class).getRules().get(RuleId.R05);
             assertThat(r05.getParams().seqThreshold()).isEqualTo(7);
             assertThat(r05.getThreshold()).isEqualTo(100);
@@ -62,19 +62,19 @@ class DetectionPropertiesTest {
     /** R40: checked without Bean Validation, so it holds even when the host has no validator on the classpath. */
     @Test
     void failsWithoutHmacSecret() {
-        for (String[] props : new String[][] {{}, {"detection.hmac-secret= "}}) {
+        for (String[] props : new String[][] {{}, {"aegis.hmac-secret= "}}) {
             autoConfigured().withPropertyValues(props).run(ctx -> {
                 assertThat(ctx).hasFailed();
                 Throwable root = NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure());
                 assertThat(root).isInstanceOf(IllegalStateException.class);
-                assertThat(root.getMessage()).contains("detection.hmac-secret");
+                assertThat(root.getMessage()).contains("aegis.hmac-secret");
             });
         }
     }
 
     @Test
     void hmacSecretNotNeededWhenDisabled() {
-        autoConfigured().withPropertyValues("detection.enabled=false").run(ctx -> assertThat(ctx).hasNotFailed());
+        autoConfigured().withPropertyValues("aegis.enabled=false").run(ctx -> assertThat(ctx).hasNotFailed());
     }
 
     private ApplicationContextRunner autoConfigured() {
@@ -86,13 +86,13 @@ class DetectionPropertiesTest {
     /** M5: exclusion IPs are parsed at startup (canonical IPs and CIDRs); a typo fails fast. */
     @Test
     void invalidExclusionIp_failsStartup() {
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.exclusions.ips=10.0.0.0/8,not-an-ip")
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.exclusions.ips=10.0.0.0/8,not-an-ip")
                 .run(ctx -> {
                     assertThat(ctx).hasFailed();
                     assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
-                            .contains("detection.exclusions.ips").contains("not-an-ip");
+                            .contains("aegis.exclusions.ips").contains("not-an-ip");
                 });
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.exclusions.ips=10.0.0.0/8,2001:db8::1")
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.exclusions.ips=10.0.0.0/8,2001:db8::1")
                 .run(ctx -> assertThat(ctx).hasNotFailed());
     }
 
@@ -107,10 +107,10 @@ class DetectionPropertiesTest {
 
     @Test
     void overridesEnabledModeAndZeroThreshold() {
-        runner().withPropertyValues("detection.hmac-secret=s",
-                "detection.rules.R01.enabled=false",
-                "detection.rules.R01.mode=ENFORCE",
-                "detection.rules.R01.threshold=0").run(ctx -> {
+        runner().withPropertyValues("aegis.hmac-secret=s",
+                "aegis.rules.R01.enabled=false",
+                "aegis.rules.R01.mode=ENFORCE",
+                "aegis.rules.R01.threshold=0").run(ctx -> {
             DetectionProperties.RuleSeed r01 = ctx.getBean(DetectionProperties.class).getRules().get(RuleId.R01);
             assertThat(r01.isEnabled()).isFalse();
             assertThat(r01.getMode()).isEqualTo(RuleMode.ENFORCE);
@@ -121,7 +121,7 @@ class DetectionPropertiesTest {
 
     @Test
     void unsetEnabledAndModeKeepDefaults() {
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.rules.R03.threshold=5").run(ctx -> {
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.rules.R03.threshold=5").run(ctx -> {
             DetectionProperties.RuleSeed r03 = ctx.getBean(DetectionProperties.class).getRules().get(RuleId.R03);
             assertThat(r03.isEnabled()).isTrue();
             assertThat(r03.getMode()).isEqualTo(RuleMode.MONITOR);
@@ -130,8 +130,8 @@ class DetectionPropertiesTest {
 
     @Test
     void overridesUserAgentPatterns() {
-        runner().withPropertyValues("detection.hmac-secret=s",
-                "detection.rules.R07.params.user-agent-patterns=foo,bar").run(ctx -> {
+        runner().withPropertyValues("aegis.hmac-secret=s",
+                "aegis.rules.R07.params.user-agent-patterns=foo,bar").run(ctx -> {
             RuleParams p = ctx.getBean(DetectionProperties.class).getRules().get(RuleId.R07).getParams();
             assertThat(p.userAgentPatterns()).containsExactly("foo", "bar");
             assertThat(p.headerExemptPaths()).isEmpty();
@@ -141,21 +141,21 @@ class DetectionPropertiesTest {
     @Test
     void adminBasePath_invalidValuesFailStartup_whenAdminEnabled() {
         for (String bad : new String[] {"/", "internal", "/x/", "//x", ""}) {
-            runner().withPropertyValues("detection.hmac-secret=s", "detection.admin.base-path=" + bad).run(ctx -> {
+            runner().withPropertyValues("aegis.hmac-secret=s", "aegis.admin.base-path=" + bad).run(ctx -> {
                 assertThat(ctx).as("base-path '" + bad + "'").hasFailed();
                 assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
-                        .contains("detection.admin.base-path");
+                        .contains("aegis.admin.base-path");
             });
         }
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.admin.base-path=/ops/detection")
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.admin.base-path=/ops/detection")
                 .run(ctx -> assertThat(ctx).hasNotFailed());
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.admin.enabled=false",
-                "detection.admin.base-path=/").run(ctx -> assertThat(ctx).hasNotFailed());
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.admin.enabled=false",
+                "aegis.admin.base-path=/").run(ctx -> assertThat(ctx).hasNotFailed());
     }
 
     @Test
     void headerDefaults() {
-        runner().withPropertyValues("detection.hmac-secret=s").run(ctx -> {
+        runner().withPropertyValues("aegis.hmac-secret=s").run(ctx -> {
             DetectionProperties.Identity i = ctx.getBean(DetectionProperties.class).getIdentity();
             assertThat(i.getDeviceIdHeader()).isEqualTo("X-Device-Id");
             assertThat(i.getRequiredHeaders()).isEmpty();
@@ -165,9 +165,9 @@ class DetectionPropertiesTest {
 
     @Test
     void bindsRequiredAndEvidenceHeaders_inOrder() {
-        runner().withPropertyValues("detection.hmac-secret=s",
-                "detection.identity.required-headers=X-App-Version,X-Device-Id",
-                "detection.identity.evidence-headers=X-Os-Version,X-App-Version").run(ctx -> {
+        runner().withPropertyValues("aegis.hmac-secret=s",
+                "aegis.identity.required-headers=X-App-Version,X-Device-Id",
+                "aegis.identity.evidence-headers=X-Os-Version,X-App-Version").run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     DetectionProperties.Identity i = ctx.getBean(DetectionProperties.class).getIdentity();
                     assertThat(i.getRequiredHeaders()).containsExactly("X-App-Version", "X-Device-Id");
@@ -179,7 +179,7 @@ class DetectionPropertiesTest {
     @org.junit.jupiter.params.provider.ValueSource(strings = {"authorization", "Cookie", "SET-COOKIE",
             "Proxy-Authorization", "x-device-id"})
     void evidenceHeaders_forbiddenName_failsStartupNamingIt(String forbidden) {
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.evidence-headers=X-A," + forbidden)
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.identity.evidence-headers=X-A," + forbidden)
                 .run(ctx -> {
                     assertThat(ctx).hasFailed();
                     assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
@@ -189,8 +189,8 @@ class DetectionPropertiesTest {
 
     @Test
     void evidenceHeaders_forbiddenIsComparedAgainstConfiguredDeviceHeader() {
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.device-id-header=X-Dev",
-                "detection.identity.evidence-headers=x-dev").run(ctx -> {
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.identity.device-id-header=X-Dev",
+                "aegis.identity.evidence-headers=x-dev").run(ctx -> {
                     assertThat(ctx).hasFailed();
                     assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
                             .contains("x-dev");
@@ -200,7 +200,7 @@ class DetectionPropertiesTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"_truncated", "_TRUNCATED"})
     void evidenceHeaders_reservedTruncatedKey_failsStartup(String reserved) {
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.evidence-headers=X-A," + reserved)
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.identity.evidence-headers=X-A," + reserved)
                 .run(ctx -> {
                     assertThat(ctx).hasFailed();
                     assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
@@ -210,19 +210,19 @@ class DetectionPropertiesTest {
 
     @Test
     void headerNameWithSpace_failsStartup() {
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.required-headers[0]=X App")
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.identity.required-headers[0]=X App")
                 .run(ctx -> {
                     assertThat(ctx).hasFailed();
                     assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
                             .contains("X App").contains("required-headers");
                 });
-        runner().withPropertyValues("detection.hmac-secret=s", "detection.identity.evidence-headers[0]=X App")
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.identity.evidence-headers[0]=X App")
                 .run(ctx -> assertThat(ctx).hasFailed());
     }
 
     @Test
     void requiredHeaders_mayContainTheDeviceHeaderAndSensitiveNames() {
-        runner().withPropertyValues("detection.hmac-secret=s",
-                "detection.identity.required-headers=X-Device-Id,Authorization").run(ctx -> assertThat(ctx).hasNotFailed());
+        runner().withPropertyValues("aegis.hmac-secret=s",
+                "aegis.identity.required-headers=X-Device-Id,Authorization").run(ctx -> assertThat(ctx).hasNotFailed());
     }
 }

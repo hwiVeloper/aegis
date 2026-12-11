@@ -13,7 +13,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 /** R30b: enabled admin API without a configured key must fail closed, and the application must still start. */
 @SpringBootTest(classes = AdminTestApp.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
-        "detection.hmac-secret=it-hmac-secret-0123456789", "detection.admin.api-key=   "})
+        "aegis.hmac-secret=it-hmac-secret-0123456789", "aegis.admin.api-key=   "})
 @AutoConfigureMockMvc
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class AdminKeyNotConfiguredIT {

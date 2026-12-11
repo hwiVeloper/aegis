@@ -11,7 +11,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 
-@TestPropertySource(properties = {"detection.rules.R03.threshold=20", "detection.escalation.throttle-at=1"})
+@TestPropertySource(properties = {"aegis.rules.R03.threshold=20", "aegis.escalation.throttle-at=1"})
 class FailedAuthDetectionTest extends AbstractE2E {
 
     @DynamicPropertySource

@@ -179,7 +179,7 @@ class EndToEndDetectionTest extends AbstractE2E {
 
     /**
      * The common-module pattern: the library writes only through the factories named in
-     * {@code detection.redis.write-connection-factories}, never through the VIP factory {@code redisConnectionFactory}.
+     * {@code aegis.redis.write-connection-factories}, never through the VIP factory {@code redisConnectionFactory}.
      * In this test the VIP shares node A with {@code redisConnectionFactory1} but uses database 1, so any write through
      * it would show up in its own keyspace.
      */
@@ -200,7 +200,7 @@ class EndToEndDetectionTest extends AbstractE2E {
         awaitEvents("DEVICE", "R01", 2);
     }
 
-    /** {@code detection.identity.evidence-headers} values are stored and returned as {@code clientHeaders}. */
+    /** {@code aegis.identity.evidence-headers} values are stored and returned as {@code clientHeaders}. */
     @Test
     void eventsUseClientHeaders() {
         burst(11, appHeaders(unique("dev"))); // anonymous: one DEVICE R01 event
@@ -214,7 +214,7 @@ class EndToEndDetectionTest extends AbstractE2E {
         assertThat(headers.has("X-Device-Id")).as("the device id is stored as a hash only").isFalse();
     }
 
-    /** {@code detection.jdbc.table-prefix: TB_DTC_}: evidence and rules live in TB_DTC_*, no DTC_* table exists. */
+    /** {@code aegis.jdbc.table-prefix: TB_DTC_}: evidence and rules live in TB_DTC_*, no DTC_* table exists. */
     @Test
     void tablesArePrefixed() {
         burst(11, appHeaders(unique("dev"))); // one DEVICE R01 event

@@ -22,13 +22,13 @@ demo:
       host: ${DEMO_REDIS_WRITE2_HOST:localhost}
       port: ${DEMO_REDIS_WRITE2_PORT:6380}
 
-detection:
-  # M14: no fallback secrets outside the local profile. A missing DETECTION_HMAC_SECRET fails startup with
-  # "detection.hmac-secret must be set"; a missing DETECTION_ADMIN_API_KEY keeps the admin API closed (401
+aegis:
+  # M14: no fallback secrets outside the local profile. A missing AEGIS_HMAC_SECRET fails startup with
+  # "aegis.hmac-secret must be set"; a missing AEGIS_ADMIN_API_KEY keeps the admin API closed (401
   # ADMIN_KEY_NOT_CONFIGURED). Set both per environment (JEUS: JVM -D options or environment of the server).
-  hmac-secret: ${DETECTION_HMAC_SECRET:}
+  hmac-secret: ${AEGIS_HMAC_SECRET:}
   admin:
-    api-key: ${DETECTION_ADMIN_API_KEY:}
+    api-key: ${AEGIS_ADMIN_API_KEY:}
   redis:
     # Bean names of the real-IP write factories; the VIP factory (redisConnectionFactory) is never used by aegis.
     write-connection-factories: [redisConnectionFactory1, redisConnectionFactory2]

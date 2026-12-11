@@ -21,7 +21,7 @@ import org.springframework.context.annotation.Bean;
  */
 @AutoConfigureOrder(DetectionAutoConfiguration.ORDER)
 @AutoConfiguration(after = DetectionAutoConfiguration.class)
-@ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "aegis", name = "enabled", matchIfMissing = true)
 public class DetectionFallbackAutoConfiguration {
 
     private static final Logger LOG = LoggerFactory.getLogger(DetectionFallbackAutoConfiguration.class);

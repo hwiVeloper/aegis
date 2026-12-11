@@ -27,7 +27,7 @@ import org.springframework.context.annotation.Configuration;
         DetectionAutoConfiguration.class, DetectionJdbcAutoConfiguration.class},
         before = DetectionFallbackAutoConfiguration.class)
 @EnableConfigurationProperties(DetectionProperties.class)
-@ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "aegis", name = "enabled", matchIfMissing = true)
 @ConditionalOnBean(DetectionDatabase.class)
 public class DetectionRuleAutoConfiguration {
 

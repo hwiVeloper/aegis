@@ -42,7 +42,7 @@ abstract class AdminAdviceOrderBase {
 }
 
 @SpringBootTest(classes = AdminHostAdviceApp.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK,
-        properties = {"detection.hmac-secret=it-hmac-secret-0123456789", "detection.admin.api-key=" + AdminItSupport.KEY})
+        properties = {"aegis.hmac-secret=it-hmac-secret-0123456789", "aegis.admin.api-key=" + AdminItSupport.KEY})
 @AutoConfigureMockMvc
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class AdminHostAdviceIT extends AdminAdviceOrderBase {

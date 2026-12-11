@@ -221,8 +221,8 @@ class DetectionSchemaCheckIT {
 
     @Nested
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
-            "it.prefix=SCA_", "detection.jdbc.table-prefix=SCA_", "detection.hmac-secret=sc-hmac",
-            "detection.admin.api-key=" + KEY, "detection.evidence.fallback-file=build/tmp/schema-check/a.log"})
+            "it.prefix=SCA_", "aegis.jdbc.table-prefix=SCA_", "aegis.hmac-secret=sc-hmac",
+            "aegis.admin.api-key=" + KEY, "aegis.evidence.fallback-file=build/tmp/schema-check/a.log"})
     @AutoConfigureMockMvc
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class CompleteSchema {
@@ -244,9 +244,9 @@ class DetectionSchemaCheckIT {
 
     @Nested
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
-            "it.prefix=SCB_", "it.defect=drop-event", "detection.jdbc.table-prefix=SCB_",
-            "detection.hmac-secret=sc-hmac", "detection.admin.api-key=" + KEY,
-            "detection.admin.allowed-ips=127.0.0.1", "detection.evidence.fallback-file=build/tmp/schema-check/b.log"})
+            "it.prefix=SCB_", "it.defect=drop-event", "aegis.jdbc.table-prefix=SCB_",
+            "aegis.hmac-secret=sc-hmac", "aegis.admin.api-key=" + KEY,
+            "aegis.admin.allowed-ips=127.0.0.1", "aegis.evidence.fallback-file=build/tmp/schema-check/b.log"})
     @AutoConfigureMockMvc
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class MissingEventTable {
@@ -265,9 +265,9 @@ class DetectionSchemaCheckIT {
 
     @Nested
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
-            "it.prefix=SCC_", "it.defect=drop-column", "detection.jdbc.table-prefix=SCC_",
-            "detection.hmac-secret=sc-hmac", "detection.admin.api-key=" + KEY,
-            "detection.admin.allowed-ips=127.0.0.1", "detection.evidence.fallback-file=build/tmp/schema-check/c.log"})
+            "it.prefix=SCC_", "it.defect=drop-column", "aegis.jdbc.table-prefix=SCC_",
+            "aegis.hmac-secret=sc-hmac", "aegis.admin.api-key=" + KEY,
+            "aegis.admin.allowed-ips=127.0.0.1", "aegis.evidence.fallback-file=build/tmp/schema-check/c.log"})
     @AutoConfigureMockMvc
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class MissingEventColumn {
@@ -288,9 +288,9 @@ class DetectionSchemaCheckIT {
 
     @Nested
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
-            "it.prefix=SCD_", "it.defect=drop-event", "it.flaky=true", "detection.jdbc.table-prefix=SCD_",
-            "detection.jdbc.schema-recheck-ms=100", "detection.hmac-secret=sc-hmac", "detection.admin.allowed-ips=127.0.0.1",
-            "detection.admin.api-key=" + KEY, "detection.evidence.fallback-file=build/tmp/schema-check/d.log"})
+            "it.prefix=SCD_", "it.defect=drop-event", "it.flaky=true", "aegis.jdbc.table-prefix=SCD_",
+            "aegis.jdbc.schema-recheck-ms=100", "aegis.hmac-secret=sc-hmac", "aegis.admin.allowed-ips=127.0.0.1",
+            "aegis.admin.api-key=" + KEY, "aegis.evidence.fallback-file=build/tmp/schema-check/d.log"})
     @AutoConfigureMockMvc
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class UndecidedThenMissing {
@@ -323,9 +323,9 @@ class DetectionSchemaCheckIT {
 
     @Nested
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
-            "it.prefix=SCE_", "it.flaky=true", "detection.jdbc.table-prefix=SCE_",
-            "detection.jdbc.schema-recheck-ms=100", "detection.hmac-secret=sc-hmac",
-            "detection.admin.api-key=" + KEY, "detection.evidence.fallback-file=build/tmp/schema-check/e.log"})
+            "it.prefix=SCE_", "it.flaky=true", "aegis.jdbc.table-prefix=SCE_",
+            "aegis.jdbc.schema-recheck-ms=100", "aegis.hmac-secret=sc-hmac",
+            "aegis.admin.api-key=" + KEY, "aegis.evidence.fallback-file=build/tmp/schema-check/e.log"})
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class UndecidedThenPresent {
         @Autowired DetectionActivation activation;
@@ -369,8 +369,8 @@ class DetectionSchemaCheckIT {
 
     @Nested
     @SpringBootTest(classes = SqlInitApp.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-            properties = {"detection.jdbc.table-prefix=SQI_", "detection.hmac-secret=sc-hmac",
-                    "detection.admin.api-key=" + KEY, "detection.evidence.fallback-file=build/tmp/schema-check/f.log",
+            properties = {"aegis.jdbc.table-prefix=SQI_", "aegis.hmac-secret=sc-hmac",
+                    "aegis.admin.api-key=" + KEY, "aegis.evidence.fallback-file=build/tmp/schema-check/f.log",
                     "spring.datasource.url=jdbc:h2:mem:aegis-sqlinit;MODE=Oracle;DB_CLOSE_DELAY=-1;"
                             + "DATABASE_TO_UPPER=TRUE",
                     "spring.datasource.username=sa", "spring.datasource.password=", "spring.sql.init.mode=always"})

@@ -33,7 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * {@code detectionInactive} is raised once. Startup itself succeeds; only a restart (with the tables in place)
  * switches aegis on again.</li>
  * <li>Any other failure (database unreachable, timeout, ...) cannot decide: aegis stays active (fail-open, evidence
- * goes to the fallback file), a WARN is logged and the check repeats every {@code detection.jdbc.schema-recheck-ms}
+ * goes to the fallback file), a WARN is logged and the check repeats every {@code aegis.jdbc.schema-recheck-ms}
  * on the {@link DetectionScheduler} until it is definite either way.</li>
  * <li>All present: nothing to do (and a pending re-check is cancelled).</li>
  * </ul>
@@ -58,7 +58,7 @@ public class DetectionSchemaCheck {
     public DetectionSchemaCheck(DetectionDatabase db, DetectionActivation activation, DetectionAlertNotifier alert,
             DetectionScheduler scheduler, long recheckMs) {
         if (recheckMs < 1) {
-            throw new IllegalArgumentException("detection.jdbc.schema-recheck-ms must be >= 1 but was " + recheckMs);
+            throw new IllegalArgumentException("aegis.jdbc.schema-recheck-ms must be >= 1 but was " + recheckMs);
         }
         this.db = db;
         this.activation = activation;

@@ -13,8 +13,8 @@ import java.util.regex.Pattern;
  */
 public record DetectionTables(String event, String block, String rule, String ruleHist, String adminAudit) {
 
-    public static final String PREFIX_PROPERTY = "detection.jdbc.table-prefix";
-    public static final String SCHEMA_PROPERTY = "detection.jdbc.schema";
+    public static final String PREFIX_PROPERTY = "aegis.jdbc.table-prefix";
+    public static final String SCHEMA_PROPERTY = "aegis.jdbc.schema";
     /** Oracle 12.1 identifier limit in bytes (the validated characters are ASCII, so bytes = characters). */
     static final int MAX_IDENTIFIER_BYTES = 30;
     private static final String LONGEST_SUFFIX = "ADMIN_AUDIT";
@@ -33,7 +33,7 @@ public record DetectionTables(String event, String block, String rule, String ru
 
     /**
      * @param schema owner of the tables; null or blank for none (the connection's default schema)
-     * @param prefix table name prefix (see {@code detection.jdbc.table-prefix})
+     * @param prefix table name prefix (see {@code aegis.jdbc.table-prefix})
      * @throws IllegalArgumentException when either value is not a safe identifier or too long; the message names the
      *         property
      */

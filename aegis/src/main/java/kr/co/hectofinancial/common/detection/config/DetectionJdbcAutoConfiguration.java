@@ -26,11 +26,11 @@ import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitializat
 import org.springframework.context.annotation.Bean;
 
 /**
- * Selects the {@link DataSource} of the library ({@code detection.jdbc.data-source}, else the only or the
- * {@code @Primary} one) and resolves the table names ({@code detection.jdbc.table-prefix},
- * {@code detection.jdbc.schema}) into the {@link DetectionDatabase} bean that every JDBC component is built from.
+ * Selects the {@link DataSource} of the library ({@code aegis.jdbc.data-source}, else the only or the
+ * {@code @Primary} one) and resolves the table names ({@code aegis.jdbc.table-prefix},
+ * {@code aegis.jdbc.schema}) into the {@link DetectionDatabase} bean that every JDBC component is built from.
  * Without any DataSource nothing is registered and the log-only fallbacks stay in place; that, and a
- * {@code detection.jdbc.data-source} that could not be used, is reported at startup by
+ * {@code aegis.jdbc.data-source} that could not be used, is reported at startup by
  * {@link DetectionDatabaseStartupReport}. Like every aegis auto-configuration it is ordered late
  * ({@link DetectionAutoConfiguration#ORDER}), so the class-level {@code @ConditionalOnBean} also sees a DataSource
  * registered by another default-order auto-configuration.
@@ -47,11 +47,11 @@ import org.springframework.context.annotation.Bean;
                 DetectionBlockAutoConfiguration.class, DetectionPurgeAutoConfiguration.class,
                 DetectionAdminAutoConfiguration.class, DetectionFallbackAutoConfiguration.class})
 @EnableConfigurationProperties(DetectionProperties.class)
-@ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "aegis", name = "enabled", matchIfMissing = true)
 @ConditionalOnBean(DataSource.class)
 public class DetectionJdbcAutoConfiguration {
 
-    static final String DATA_SOURCE_PROPERTY = "detection.jdbc.data-source";
+    static final String DATA_SOURCE_PROPERTY = "aegis.jdbc.data-source";
 
     @Bean
     @ConditionalOnMissingBean

@@ -49,11 +49,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 @SpringBootTest(classes = AdminTestApp.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
-        "detection.hmac-secret=it-hmac-secret-0123456789",
-        "detection.admin.api-key=" + KEY,
-        "detection.admin.allowed-ips=127.0.0.1,10.20.0.0/16",
-        "detection.evidence.fallback-file=build/tmp/admin-it/fallback.log",
-        "detection.server-id=admin-it-srv"})
+        "aegis.hmac-secret=it-hmac-secret-0123456789",
+        "aegis.admin.api-key=" + KEY,
+        "aegis.admin.allowed-ips=127.0.0.1,10.20.0.0/16",
+        "aegis.evidence.fallback-file=build/tmp/admin-it/fallback.log",
+        "aegis.server-id=admin-it-srv"})
 @AutoConfigureMockMvc
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class DetectionAdminControllerIT {

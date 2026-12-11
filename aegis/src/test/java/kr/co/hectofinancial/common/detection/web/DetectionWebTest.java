@@ -377,7 +377,7 @@ class DetectionWebTest {
         verify(engine, never()).evaluatePostAuth(any(), any(), any());
     }
 
-    // ---- R39: detection.web.defer-device-throttle=false cuts DEVICE throttles before host auth ----------------
+    // ---- R39: aegis.web.defer-device-throttle=false cuts DEVICE throttles before host auth ----------------
 
     private MockMvc mvcNoDefer(jakarta.servlet.Filter... extra) {
         PreAuthDetectionFilter noDefer = new PreAuthDetectionFilter(engine, resolver, new RequestPathMatcher(),
