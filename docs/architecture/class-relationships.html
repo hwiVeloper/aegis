@@ -123,7 +123,7 @@ th{font-weight:700;border-bottom:2px solid var(--ink)}
   <ul>
   <li><code>DetectionScriptRunner.run()</code>을 쓰기 노드(<code>NamedBeanRedisNodes</code>)에 동시에 걸고, 노드마다 50ms 타임아웃을 둡니다. VIP 연결은 쓰지 않습니다.</li>
   <li>각 노드는 <code>evaluate.lua</code> 한 번으로 차단 키 확인, 카운트 증가, 임계치 비교, 단계 상승, 차단 키 설정까지 원자적으로 끝냅니다.</li>
-  <li><code>VerdictMerger</code>가 성공한 노드들의 결과를 합치며 더 엄격한 값을 고릅니다. 모든 노드가 실패하면 <code>MergedResult.failed()</code>가 되고 요청은 통과합니다.</li>
+  <li><code>VerdictMerger</code>가 성공한 노드들의 결과를 합치며 더 엄격한 값을 고릅니다. 증적을 남길 첫 위반(<code>Violation.recorded</code>)만은 응답한 첫 쓰기 노드의 판단을 따라, 룰 창마다 1건이 됩니다. 모든 노드가 실패하면 <code>MergedResult.failed()</code>가 되고 요청은 통과합니다.</li>
   </ul></li>
 <li><b><code>DecisionPolicy</code></b>
   <ul>
@@ -161,6 +161,7 @@ th{font-weight:700;border-bottom:2px solid var(--ink)}
 <thead><tr><th>패키지</th><th>핵심 클래스</th><th>하는 일</th></tr></thead>
 <tbody>
 <tr><td>web</td><td>PreAuthDetectionFilter, PostAuthDetectionInterceptor</td><td>2단계 훅. 예외는 잡아서 통과(fail-open)</td></tr>
+<tr><td>core</td><td>SafeText, Stage, RuleId, ResponseCode</td><td>공통 타입. SafeText는 로그·증적에 남길 클라이언트 값에서 제어·줄바꿈·서식 문자를 지우고 바이트 길이로 자름</td></tr>
 <tr><td>identity</td><td>DefaultClientIdentityResolver, EncryptedCiResolver, ClientHeaders, SubjectHasher, ClientIpResolver</td><td>CI·디바이스 HMAC 해시, 서비스별 헤더 처리, 신뢰 프록시 기준 IP 추출</td></tr>
 <tr><td>rule</td><td>JdbcRuleProvider, RuleAdminService, ClientAnomalyRule</td><td>DTC_RULE 시드·갱신·변경 이력, R07 판정</td></tr>
 <tr><td>engine</td><td>DetectionEngine, CheckPlanner, DualNodeEvaluator, DetectionScriptRunner, NamedBeanRedisNodes, DetectionKeyPrefix, DecisionPolicy</td><td>판정 요청 구성, 쓰기 노드 병렬 Lua, 결과 병합, 조치 결정</td></tr>

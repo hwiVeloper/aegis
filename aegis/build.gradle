@@ -89,6 +89,18 @@ publishing {
     }
 }
 
+// Releases only: the version is MAJOR.MINOR.PATCH (no -SNAPSHOT or other qualifier), locally and on the remote
+// repository. A release repository usually refuses to overwrite a version, so raise it for every new upload.
+def releaseVersion = { String v -> v ==~ /\d+\.\d+\.\d+/ }
+tasks.withType(PublishToMavenRepository).configureEach {
+    def ver = project.version.toString()
+    doFirst {
+        if (!releaseVersion(ver)) {
+            throw new GradleException("aegis version '${ver}' must be MAJOR.MINOR.PATCH such as 1.0.0 (gradle.properties)")
+        }
+    }
+}
+
 tasks.register('verifyPublication') {
     group = 'verification'
     description = 'Publishes to the local Maven repository and checks the generated POM and artifacts. Run it before publish; not part of check.'
@@ -106,6 +118,7 @@ tasks.register('verifyPublication') {
         if (pom.groupId.text() != 'kr.co.hectofinancial.common') errors << "groupId is '${pom.groupId.text()}'"
         if (pom.artifactId.text() != 'aegis') errors << "artifactId is '${pom.artifactId.text()}'"
         if (pom.version.text() != ver) errors << "version is '${pom.version.text()}'"
+        if (!releaseVersion(ver)) errors << "version '${ver}' is not MAJOR.MINOR.PATCH (gradle.properties)"
         def deps = pom.dependencies.dependency
         if (deps.size() == 0) errors << 'POM has no dependencies'
         deps.each { d ->

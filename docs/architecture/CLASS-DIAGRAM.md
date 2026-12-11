@@ -250,6 +250,7 @@ flowchart LR
 | 패키지 | 핵심 클래스 | 하는 일 |
 |---|---|---|
 | `web` | `PreAuthDetectionFilter`, `PostAuthDetectionInterceptor` | 2단계 훅. 예외는 잡아서 요청을 통과시킴(fail-open) |
+| `core` | `SafeText`, `Stage`, `RuleId`, `ResponseCode` | 공통 타입. `SafeText`는 로그·증적에 남길 클라이언트 값에서 제어·줄바꿈·서식 문자를 지우고 바이트 길이로 자름 |
 | `identity` | `DefaultClientIdentityResolver`, `EncryptedCiResolver`, `ClientHeaders`, `SubjectHasher`, `ClientIpResolver` | CI·디바이스 ID의 HMAC 해시, 서비스별 헤더 처리, 신뢰 프록시 기준 IP 추출 |
 | `rule` | `JdbcRuleProvider`, `RuleAdminService`, `ClientAnomalyRule` | `DTC_RULE` 초기 데이터 적재·갱신·변경 이력, R07 판정 |
 | `engine` | `DetectionEngine`, `CheckPlanner`, `DualNodeEvaluator`, `DetectionScriptRunner`, `NamedBeanRedisNodes`, `DetectionKeyPrefix`, `DecisionPolicy` | 판정 요청 구성, 쓰기 노드 병렬 Lua 실행, 결과 병합, 조치 결정 |

@@ -3,7 +3,7 @@
 aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이브러리**입니다.
 이 문서만 보고 서비스에 적용할 수 있도록 썼습니다. 처음이라면 [2. 빠른 시작](#2-빠른-시작)부터 따라 하세요.
 
-- 의존성: `kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT`
+- 의존성: `kr.co.hectofinancial.common:aegis:1.0.0`
 - 패키지: `kr.co.hectofinancial.common.detection`
 - 설정 접두어: `aegis.*` (yml 최상위 키는 `aegis:`). 로거(`aegis.alert`)·메트릭(`aegis.*`)·요청 attribute(`aegis.encryptedCi`) 이름도 `aegis` 로 시작합니다.
 - 요구 사항: **Java 21 이상**(라이브러리가 Java 21 바이트코드), Spring Boot 3.5.x, 서블릿 Spring MVC, Oracle 12c 이상, Lettuce Redis
@@ -109,7 +109,7 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 
 다섯 단계입니다. 각 단계의 자세한 설명은 링크를 따라가세요.
 
-1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT` ([3.1](#31-의존성))
+1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.0.0` ([3.1](#31-의존성))
 2. **테이블 생성·권한 부여** — DDL 템플릿을 테이블 접두어로 치환해 DBA 에게 적용을 요청하고, 소유 스키마가 접속 계정과 다르면 접속 계정에 GRANT ([3.2](#32-테이블-생성-ddl))
 3. **yml 설정** — Redis 쓰기 연결 빈 이름, 테이블 접두어, HMAC 비밀키, 헤더, 신뢰 프록시, 운영 API 키 ([3.3](#33-yml-설정-전체-예시))
 4. **인증 연동** — `EncryptedCiResolver` 빈 1개, 또는 기존 인증 코드에서 요청 attribute 1줄 ([5](#5-인증-연동))
@@ -135,11 +135,11 @@ Gradle:
 ```groovy
 repositories {
     mavenCentral()
-    maven { url = '<사내 Maven 저장소 URL>' }   // SNAPSHOT 을 받는 저장소
+    maven { url = '<사내 Nexus 저장소 URL>' }   // aegis 를 올린 releases 저장소 또는 public 그룹
 }
 
 dependencies {
-    implementation 'kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT'
+    implementation 'kr.co.hectofinancial.common:aegis:1.0.0'
 }
 ```
 
@@ -149,8 +149,7 @@ Maven:
 <repositories>
   <repository>
     <id>internal</id>
-    <url>사내 Maven 저장소 URL</url>
-    <snapshots><enabled>true</enabled></snapshots>
+    <url>사내 Nexus 저장소 URL</url>
   </repository>
 </repositories>
 
@@ -158,7 +157,7 @@ Maven:
   <dependency>
     <groupId>kr.co.hectofinancial.common</groupId>
     <artifactId>aegis</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>1.0.0</version>
   </dependency>
 </dependencies>
 ```
@@ -184,7 +183,7 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 1. 템플릿을 꺼냅니다(jar 에서 꺼낼 때):
 
    ```bash
-   jar xf aegis-1.0.0-SNAPSHOT.jar detection/schema-oracle.sql
+   jar xf aegis-1.0.0.jar detection/schema-oracle.sql
    ```
 
 2. 치환합니다. 아래는 접두어 `TB_DTC_`, 스키마 없음입니다.
@@ -341,7 +340,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 - Oracle `oracle.jdbc.ReadTimeout` 과 커넥션 풀 대기 시간을 꼭 설정하세요. 기동 때 DB 에 못 붙으면 테이블 확인·룰 초기값 넣기·룰 읽기가 차례로 연결을 기다려 **풀의 연결 대기 시간의 약 3배**만큼 기동이 늦어집니다(Hikari 기본 30초면 약 90초 → 예: `spring.datasource.hikari.connection-timeout: 5000` 이면 약 15초).
 - 탐지 필터는 `REQUEST` 디스패치에만 걸립니다. `ERROR` 디스패치로 다시 들어와도 중복 카운트하지 않습니다.
 - `X-Forwarded-For` 에 포트가 붙은 값(`1.2.3.4:5678`)은 IP 로 인정하지 않습니다. 프록시가 IP 만 넣게 설정하세요.
-- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.0.0-SNAPSHOT-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
+- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.0.0-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
 
 ---
 
@@ -961,7 +960,7 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 
 ## 11. 라이브러리 배포
 
-버전은 `gradle.properties` 의 `version` 입니다(현재 `1.0.0-SNAPSHOT`). 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
+버전은 `gradle.properties` 의 `version` 입니다(현재 `1.0.0`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
 
 1. 로컬 확인 (로컬 Maven 저장소에 설치 후 POM·파일 검사). `check`·`test` 에는 들어 있지 않으므로 **`publish` 전에 반드시 따로 실행**합니다:
 
@@ -976,7 +975,7 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
    `~/.gradle/gradle.properties`:
 
    ```properties
-   aegisRepoUrl=<사내 Maven 저장소 URL>
+   aegisRepoUrl=<사내 Nexus releases 저장소 URL>
    aegisRepoUser=<계정>
    aegisRepoPassword=<비밀번호>
    ```
@@ -991,4 +990,5 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 
 - URL 이 없으면 원격 저장소가 등록되지 않아 `publish` 는 아무 데도 올리지 않습니다.
 - `http://` URL 도 허용합니다(사내망 전용 저장소).
-- 정식 버전은 `gradle.properties` 의 `version` 에서 `-SNAPSHOT` 을 떼고 배포합니다.
+- Nexus 에는 **releases 저장소**(hosted, Version policy `Release`) URL 을 줍니다. snapshots 저장소는 `1.0.0` 같은 버전을 받지 않습니다.
+- releases 저장소는 보통 같은 버전을 다시 올리지 못하게 막습니다(Deployment policy `Disable redeploy`). 고친 것을 다시 올릴 때는 `version` 을 `1.0.1` 처럼 올립니다. 서비스 쪽도 이미 받은 릴리스 버전은 캐시에서 다시 받지 않으므로, 같은 번호로 덮어쓰면 서비스마다 다른 jar 를 쓰게 됩니다.
