@@ -152,7 +152,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
             if (isAdminPath(path) || matcher.matches(exclusions.getPaths(), path)) {
                 req.setAttribute(ATTR_SKIP, Boolean.TRUE);
             } else {
-                ClientIdentity id = resolver.resolve(req);
+                ClientIdentity id = resolver.resolvePreAuth(req);
                 if (isExcludedIp(id.clientIp())) {
                     req.setAttribute(ATTR_SKIP, Boolean.TRUE);
                 } else {

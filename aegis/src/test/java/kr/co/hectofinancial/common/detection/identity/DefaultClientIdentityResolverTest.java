@@ -83,4 +83,77 @@ class DefaultClientIdentityResolverTest {
         var m = resolver.resolve(r).clientHeaders();
         org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class, () -> m.put("k", "v"));
     }
+
+    // --- Task 5: EncryptedCiResolver extension point, never consulted before authentication ---
+
+    private static final class CountingCi implements EncryptedCiResolver {
+        final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        private final java.util.function.Function<jakarta.servlet.http.HttpServletRequest, String> answer;
+
+        CountingCi(java.util.function.Function<jakarta.servlet.http.HttpServletRequest, String> answer) {
+            this.answer = answer;
+        }
+
+        @Override
+        public String resolve(jakarta.servlet.http.HttpServletRequest request) {
+            calls.incrementAndGet();
+            return answer.apply(request);
+        }
+    }
+
+    private DefaultClientIdentityResolver with(EncryptedCiResolver ci) {
+        return new DefaultClientIdentityResolver(hasher, new ClientIpResolver(java.util.List.of()), props, ci);
+    }
+
+    @Test void preAuth_neverCallsTheEncryptedCiResolver_postAuthCallsItOnce() {
+        var ci = new CountingCi(r -> "ci-1");
+        var resolver = with(ci);
+        var r = base();
+        r.addHeader("X-Device-Id", "dev1");
+        var pre = resolver.resolvePreAuth(r);
+        assertThat(ci.calls).hasValue(0);
+        assertThat(pre.userHash()).isNull();
+        assertThat(pre.deviceHash()).isEqualTo(hasher.hash("dev1"));
+        assertThat(pre.clientIp()).isEqualTo("203.0.113.9");
+        resolver.resolve(r);
+        assertThat(ci.calls).hasValue(1);
+    }
+
+    @Test void resolverException_skipsUserDimension_noPropagation_noValueInLog() {
+        var resolver = with(new CountingCi(r -> {
+            throw new IllegalStateException("token ci-secret-value is broken");
+        }));
+        var id = resolver.resolve(base());
+        assertThat(id.userHash()).isNull();
+        assertThat(id.clientIp()).isEqualTo("203.0.113.9");
+    }
+
+    @Test void resolverValue_isHashed() {
+        var id = with(new CountingCi(r -> "ci-1")).resolve(base());
+        assertThat(id.userHash()).isEqualTo(hasher.hash("ci-1"));
+    }
+
+    @Test void resolverNullOrBlank_userHashNull() {
+        assertThat(with(new CountingCi(r -> null)).resolve(base()).userHash()).isNull();
+        assertThat(with(new CountingCi(r -> "  ")).resolve(base()).userHash()).isNull();
+    }
+
+    @Test void attributeResolver_readsConfiguredAttribute_onlyStrings() {
+        var attr = new AttributeEncryptedCiResolver("my.ci");
+        var r = base();
+        assertThat(attr.resolve(r)).isNull();
+        r.setAttribute("my.ci", 42);
+        assertThat(attr.resolve(r)).isNull();
+        r.setAttribute("my.ci", "enc");
+        assertThat(attr.resolve(r)).isEqualTo("enc");
+    }
+
+    @Test void defaultInterfaceResolvePreAuth_clearsUserHashOfAHostOverride() {
+        ClientIdentityResolver host = req -> new ClientIdentity("1.2.3.4", "u-hash", "d-hash",
+                java.util.Map.of(), java.util.List.of(), "ua");
+        var pre = host.resolvePreAuth(base());
+        assertThat(pre.userHash()).isNull();
+        assertThat(pre.deviceHash()).isEqualTo("d-hash");
+        assertThat(pre.clientIp()).isEqualTo("1.2.3.4");
+    }
 }

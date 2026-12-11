@@ -8,7 +8,9 @@ import kr.co.hectofinancial.common.detection.engine.DetectionRedisNodes;
 import kr.co.hectofinancial.common.detection.engine.DetectionScriptRunner;
 import kr.co.hectofinancial.common.detection.engine.DualNodeEvaluator;
 import kr.co.hectofinancial.common.detection.engine.EscalationPolicy;
+import kr.co.hectofinancial.common.detection.identity.AttributeEncryptedCiResolver;
 import kr.co.hectofinancial.common.detection.identity.ClientIdentityResolver;
+import kr.co.hectofinancial.common.detection.identity.EncryptedCiResolver;
 import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
 import kr.co.hectofinancial.common.detection.identity.DefaultClientIdentityResolver;
 import kr.co.hectofinancial.common.detection.identity.SubjectHasher;
@@ -99,10 +101,16 @@ public class DetectionAutoConfiguration {
         }
 
         @Bean
+        @ConditionalOnMissingBean(EncryptedCiResolver.class)
+        EncryptedCiResolver detectionEncryptedCiResolver(DetectionProperties props) {
+            return new AttributeEncryptedCiResolver(props.getIdentity().getEncryptedCiAttribute());
+        }
+
+        @Bean
         @ConditionalOnMissingBean(ClientIdentityResolver.class)
         ClientIdentityResolver detectionClientIdentityResolver(SubjectHasher hasher, ClientIpResolver ipResolver,
-                DetectionProperties props) {
-            return new DefaultClientIdentityResolver(hasher, ipResolver, props.getIdentity());
+                DetectionProperties props, EncryptedCiResolver ciResolver) {
+            return new DefaultClientIdentityResolver(hasher, ipResolver, props.getIdentity(), ciResolver);
         }
 
         @Bean
