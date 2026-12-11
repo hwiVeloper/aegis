@@ -148,7 +148,7 @@ sequenceDiagram
   3. 임계치 비교
   4. 단계 상승
   5. 차단 키 설정
-- `VerdictMerger`가 성공한 노드들의 결과를 합치면서 더 엄격한 값을 고릅니다. 모든 노드가 실패하면 결과는 `MergedResult.failed()`이고, 요청은 통과합니다.
+- `VerdictMerger`가 성공한 노드들의 결과를 합치면서 더 엄격한 값을 고릅니다. 다만 증적을 남길 첫 위반(`Violation.recorded`)은 응답한 첫 쓰기 노드의 판단만 따라, 동시 요청이 노드마다 다른 순서로 세어져도 창마다 1건이 됩니다. 모든 노드가 실패하면 결과는 `MergedResult.failed()`이고, 요청은 통과합니다.
 
 ### 4. DecisionPolicy
 

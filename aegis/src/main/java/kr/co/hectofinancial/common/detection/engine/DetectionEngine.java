@@ -204,7 +204,8 @@ public class DetectionEngine {
             String r07Reason) {
         String hash = hashOf(dim, r.subjectKey());
         for (Violation v : r.violations()) {
-            if (!v.first()) {
+            // one event per rule window even with two write nodes: see VerdictMerger
+            if (!v.recorded()) {
                 continue;
             }
             countViolation(v);

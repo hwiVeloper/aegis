@@ -258,6 +258,15 @@ class DetectionEngineTest {
         verify(recorder, never()).recordSystemBlock(any(), any(), any(), any(), anyLong());
     }
 
+    @Test void firstExcessOnlyOnAnotherNode_noEventNoAlert_butDecisionUnchanged() {
+        evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.THROTTLE, Stage.THROTTLE,
+                List.of(new Violation(RuleId.R01, true, true, 12, 10, false))));
+        Decision d = engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
+        assertThat(d.action()).isEqualTo(Action.THROTTLE);
+        assertThat(events).isEmpty();
+        verify(alert, never()).detected(any());
+    }
+
     @Test void monitorFirstCrossing_raisesDetectedOnce_withHashedEvent_noRawDeviceId() {
         ruleList = rules(RuleMode.MONITOR, RuleMode.MONITOR);
         SubjectResult crossing = new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL,

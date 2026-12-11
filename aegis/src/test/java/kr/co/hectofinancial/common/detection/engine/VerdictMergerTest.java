@@ -50,8 +50,8 @@ class VerdictMergerTest {
 
         List<Violation> v = VerdictMerger.merge(List.of(a, b)).get(0).violations();
         assertThat(v).containsExactlyInAnyOrder(
-                new Violation(RuleId.R01, true, true, 12, 10),
-                new Violation(RuleId.R02, true, true, 301, 300));
+                new Violation(RuleId.R01, true, true, 12, 10, false),
+                new Violation(RuleId.R02, true, true, 301, 300, false));
     }
 
     @Test
@@ -65,6 +65,56 @@ class VerdictMergerTest {
         List<Violation> v = VerdictMerger.merge(List.of(a, b)).get(0).violations();
         assertThat(v).hasSize(2);
         assertThat(v).contains(streak, new Violation(RuleId.R05, true, true, 102, 100));
+    }
+
+    /*
+     * Concurrent requests X and Y reach the two unsynchronised nodes in a different order, so A counts X as its
+     * 11th request and B counts Y. The decision still treats either as a first excess, but the evidence comes only
+     * from the first node that answered: one event per window instead of two.
+     */
+    @Test
+    void firstExcessOnDifferentRequests_onlyTheFirstNodeRecordsEvidence() {
+        NodeResult xOnA = node("A", subject(Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                new Violation(RuleId.R01, true, true, 11, 10)));
+        NodeResult xOnB = node("B", subject(Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                new Violation(RuleId.R01, true, false, 12, 10)));
+        NodeResult yOnA = node("A", subject(Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                new Violation(RuleId.R01, true, false, 12, 10)));
+        NodeResult yOnB = node("B", subject(Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                new Violation(RuleId.R01, true, true, 11, 10)));
+
+        Violation x = VerdictMerger.merge(List.of(xOnA, xOnB)).get(0).violations().get(0);
+        Violation y = VerdictMerger.merge(List.of(yOnA, yOnB)).get(0).violations().get(0);
+        assertThat(x.first()).isTrue();
+        assertThat(x.recorded()).isTrue();
+        assertThat(y.first()).as("still a first excess for the decision").isTrue();
+        assertThat(y.recorded()).as("B's first excess is not evidence while A answers").isFalse();
+    }
+
+    @Test
+    void firstNodeBelowThreshold_secondNodeExcessIsNotRecorded() {
+        NodeResult a = node("A", subject(Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL, Stage.NORMAL));
+        NodeResult b = node("B", subject(Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                new Violation(RuleId.R01, true, true, 11, 10)));
+        Violation v = VerdictMerger.merge(List.of(a, b)).get(0).violations().get(0);
+        assertThat(v.first()).isTrue();
+        assertThat(v.recorded()).isFalse();
+    }
+
+    @Test
+    void firstNodeFailed_secondNodeRecordsEvidence() {
+        // a failed node is absent from the results, so B is the first node that answered
+        NodeResult b = node("B", subject(Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                new Violation(RuleId.R01, true, true, 11, 10)));
+        assertThat(VerdictMerger.merge(List.of(b)).get(0).violations().get(0).recorded()).isTrue();
+    }
+
+    @Test
+    void firstNodeSkippedCountingBecauseBlocked_secondNodeRecordsEvidence() {
+        NodeResult a = node("A", subject(Stage.TEMP_BLOCK, 5000, Stage.TEMP_BLOCK, Stage.TEMP_BLOCK, Stage.NORMAL));
+        NodeResult b = node("B", subject(Stage.NORMAL, 0, Stage.NORMAL, Stage.WARN, Stage.NORMAL,
+                new Violation(RuleId.R01, true, true, 11, 10)));
+        assertThat(VerdictMerger.merge(List.of(a, b)).get(0).violations().get(0).recorded()).isTrue();
     }
 
     @Test

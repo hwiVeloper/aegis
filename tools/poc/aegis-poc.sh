@@ -419,6 +419,5 @@ while IFS="$(printf '\t')" read -r s codes mon enf; do
 done < "$RESULTS"
 echo
 echo "응답 000 은 연결 실패입니다. 기대(ENFORCE)의 '첫 위반'은 같은 주체가 1시간 안에 다른 위반이 없을 때입니다."
-echo "증적 건수: 쓰기 Redis 가 두 대면 동시에 들어온 요청이 노드마다 다른 순서로 세어져 창 하나에 2건이 남을 수 있습니다."
 echo "DB 없는 모드의 증적 로그 줄: grep 'detection event (no evidence DB)' <앱 로그> | grep 'aegis-poc/$RUN_ID'"
 echo "  (ruleId, dimension, ruleMode, wouldBeAction 을 보면 ENFORCE 였다면 어떻게 됐을지 알 수 있습니다)"
