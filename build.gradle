@@ -5,10 +5,10 @@ plugins {
 
 subprojects {
     apply plugin: 'java'
-    group = 'com.example'
+    group = 'kr.co.hectofinancial.common'
     version = '0.0.1-SNAPSHOT'
     repositories { mavenCentral() }
-    java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
+    java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
     tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
     tasks.withType(Test).configureEach { useJUnitPlatform() }
 }

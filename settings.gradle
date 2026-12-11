@@ -1,2 +1,2 @@
-rootProject.name = 'spring-boot-detection-features'
-include 'detection-core', 'demo-app'
+rootProject.name = 'aegis-parent'
+include 'aegis', 'demo-app'
