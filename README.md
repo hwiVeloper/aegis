@@ -5,7 +5,7 @@ aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이�
 
 - 의존성: `kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT`
 - 패키지: `kr.co.hectofinancial.common.detection`
-- 설정 접두어: `aegis.*` (yml 최상위 키는 `aegis:`). 로거(`detection.alert`)·메트릭(`detection.*`)·요청 attribute(`detection.encryptedCi`) 이름은 설정 키가 아니라서 그대로 `detection` 으로 시작합니다.
+- 설정 접두어: `aegis.*` (yml 최상위 키는 `aegis:`). 로거(`aegis.alert`)·메트릭(`aegis.*`)·요청 attribute(`aegis.encryptedCi`) 이름도 `aegis` 로 시작합니다.
 - 요구 사항: **Java 21 이상**(라이브러리가 Java 21 바이트코드), Spring Boot 3.5.x, 서블릿 Spring MVC, Oracle 12c 이상, Lettuce Redis
 
 | 모듈 | 내용 |
@@ -381,7 +381,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 
 | 키 | 기본값 | 설명 |
 |---|---|---|
-| `aegis.identity.encrypted-ci-attribute` | `detection.encryptedCi` | 기본 `EncryptedCiResolver` 가 암호화 CI 를 읽는 요청 attribute 이름 |
+| `aegis.identity.encrypted-ci-attribute` | `aegis.encryptedCi` | 기본 `EncryptedCiResolver` 가 암호화 CI 를 읽는 요청 attribute 이름 |
 | `aegis.identity.device-id-header` | `X-Device-Id` | DEVICE 차원 기준 헤더. 값은 해시로만 저장. 요청에 없으면 DEVICE 차원을 건너뜀 |
 | `aegis.identity.required-headers` | `[]` | R07 필수 헤더. 하나라도 없거나 비면 위반(사유 `MISSING_HEADER:<이름>`). 값은 저장하지 않음. 비면 R07 은 User-Agent 만 검사(INFO) |
 | `aegis.identity.evidence-headers` | `[]` | 값을 증적 `CLIENT_HEADERS`(JSON)에 남길 헤더. 값은 제어 문자 제거·64바이트로 자름. JSON 전체 1000바이트 초과 시 뒤 항목부터 버리고 `"_truncated":"true"` 추가. `Authorization`·`Cookie`·`Set-Cookie`·`Proxy-Authorization`·`device-id-header` 와 예약어 `_truncated` 는 넣을 수 없음(기동 실패) |
@@ -566,13 +566,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         Claims claims = tokenVerifier.verify(req.getHeader("Authorization"));   // 기존 검증 코드
         // ... 기존 처리 ...
-        req.setAttribute("detection.encryptedCi", claims.get("eci", String.class)); // 추가하는 한 줄
+        req.setAttribute("aegis.encryptedCi", claims.get("eci", String.class)); // 추가하는 한 줄
         chain.doFilter(req, res);
     }
 }
 ```
 
-- attribute 이름은 `aegis.identity.encrypted-ci-attribute`(기본 `detection.encryptedCi`)로 바꿀 수 있습니다.
+- attribute 이름은 `aegis.identity.encrypted-ci-attribute`(기본 `aegis.encryptedCi`)로 바꿀 수 있습니다.
 - 값은 **문자열**이어야 합니다. 다른 타입이면 없는 것으로 봅니다.
 - **서블릿 필터·Spring Security 필터**에서 넣으면 순서 조정이 필요 없습니다(필터는 인터셉터보다 먼저 실행).
 - **`HandlerInterceptor`** 에서 넣으면 그 인터셉터가 aegis 인터셉터(`aegis.web.interceptor-order`, 기본 `Ordered.LOWEST_PRECEDENCE - 100`)보다 **먼저** 실행되어야 합니다. 늦으면 attribute 가 비어 USER 차원이 평가되지 않습니다. 서비스 인터셉터의 order 와 비교해 조정하세요.
@@ -594,7 +594,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 ### 6.1 동작 방식
 
 - `DetectionAlertNotifier` 인터페이스의 메서드는 모두 빈 `default` 구현입니다. 필요한 것만 재정의합니다.
-- aegis 는 서비스 구현과 별개로 `detection.alert` 로거에 WARN 을 남깁니다(장애성 알림 `redisUnavailable`·`evidenceFallback`·`adminAuditFailed` 는 60초에 1회로 줄임). `detected` 는 DEBUG 입니다(증적 자체가 DB·폴백 파일에 남으므로). `detectionInactive` 는 테이블 확인이 직접 ERROR 로 남깁니다.
+- aegis 는 서비스 구현과 별개로 `aegis.alert` 로거에 WARN 을 남깁니다(장애성 알림 `redisUnavailable`·`evidenceFallback`·`adminAuditFailed` 는 60초에 1회로 줄임). `detected` 는 DEBUG 입니다(증적 자체가 DB·폴백 파일에 남으므로). `detectionInactive` 는 테이블 확인이 직접 ERROR 로 남깁니다.
 - 서비스 구현이 하나도 없으면 알림 스레드를 만들지 않고 로그만 남깁니다.
 - 기동 중(테이블 확인 등)에 난 알림은 컨텍스트 기동이 끝나 구현 빈이 모두 만들어질 때까지(최대 30초) 기다렸다가 호출합니다. 구현 빈이 알림 스레드에서 만들어지는 일은 없습니다.
 - 서비스 구현 빈은 **요청 스레드가 아닌** `aegis-alert` 데몬 스레드 1개에서 **비동기로** 호출됩니다.
@@ -744,7 +744,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 - 증적은 비동기 배치로 씁니다. 요청 스레드는 큐에 넣기만 합니다. 자동 차단 이력(SYSTEM 행)도 전용 스레드가 씁니다.
 - DB 오류·큐 포화 시 폴백 파일(JSON Lines)에 남기고, 각 서버가 `aegis.evidence.reimport-ms`(기본 5분)마다 자기 파일을 재적재합니다. 이벤트 ID 유니크 제약으로 중복은 걸러집니다.
 - 보관: `aegis.evidence.retention-days`(기본 365일). 매일 03:30 정리 배치가 Redis 락으로 한 서버에서만 돕니다.
-- 메트릭(Micrometer): `detection.decisions`(tag `action`), `detection.violations`(tag `rule`, `enforce`), `detection.redis.node.errors`(tag `node`), `detection.evaluation.duration`, `detection.evidence.fallback`, `detection.evidence.queue.size`. 태그에 고객·IP·경로는 없습니다.
+- 메트릭(Micrometer): `aegis.decisions`(tag `action`), `aegis.violations`(tag `rule`, `enforce`), `aegis.redis.node.errors`(tag `node`), `aegis.evaluation.duration`, `aegis.evidence.fallback`, `aegis.evidence.queue.size`. 태그에 고객·IP·경로는 없습니다.
 
 ### 7.5 Redis 메모리
 
@@ -777,7 +777,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 
 | 상황 | 동작 |
 |---|---|
-| 쓰기 노드 1대 장애·타임아웃 | 남은 노드 결과로 판정. 노드별 WARN·메트릭 `detection.redis.node.errors`·알림 `redisUnavailable` |
+| 쓰기 노드 1대 장애·타임아웃 | 남은 노드 결과로 판정. 노드별 WARN·메트릭 `aegis.redis.node.errors`·알림 `redisUnavailable` |
 | 쓰기 노드 전부 장애 | 요청 통과(fail-open) + 로그·알림 |
 | 노드 재시작으로 차단 키 유실 | 장기·수동 차단은 DB 가 원본이라 차단 동기화(기본 60초)가 다시 씀 |
 

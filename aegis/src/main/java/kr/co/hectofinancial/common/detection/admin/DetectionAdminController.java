@@ -51,7 +51,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("${aegis.admin.base-path:/internal/detection}")
 public class DetectionAdminController {
 
-    static final String ATTR_AUDITED = "detection.adminAudited";
+    static final String ATTR_AUDITED = "aegis.adminAudited";
     static final int MAX_PAGE_SIZE = 200;
     static final int MAX_CI_BYTES = 4096;
     static final String CI_HEADER = "X-Encrypted-Ci";

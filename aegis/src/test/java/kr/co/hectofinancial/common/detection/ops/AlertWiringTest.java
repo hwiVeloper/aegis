@@ -165,7 +165,7 @@ class AlertWiringTest {
         HOST_CREATED_ON.clear();
         INACTIVE_SEEN.clear();
         AFTER_DESTROY.clear();
-        logger = (Logger) LoggerFactory.getLogger("detection.alert");
+        logger = (Logger) LoggerFactory.getLogger("aegis.alert");
         appender.start();
         logger.addAppender(appender);
         logger.setLevel(Level.INFO);

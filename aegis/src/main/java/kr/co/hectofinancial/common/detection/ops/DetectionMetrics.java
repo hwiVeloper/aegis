@@ -24,17 +24,17 @@ public class DetectionMetrics {
     }
 
     public void violation(RuleId id, boolean enforce) {
-        Counter.builder("detection.violations").description("Newly detected rule violations")
+        Counter.builder("aegis.violations").description("Newly detected rule violations")
                 .tag("rule", id.name()).tag("enforce", Boolean.toString(enforce)).register(registry).increment();
     }
 
     public void decision(Action a) {
-        Counter.builder("detection.decisions").description("Final per-request detection decisions")
+        Counter.builder("aegis.decisions").description("Final per-request detection decisions")
                 .tag("action", a.name()).register(registry).increment();
     }
 
     public void redisNodeError(String node) {
-        Counter.builder("detection.redis.node.errors").description("Failed detection evaluations per Redis node")
+        Counter.builder("aegis.redis.node.errors").description("Failed detection evaluations per Redis node")
                 .tag("node", node).register(registry).increment();
     }
 
@@ -43,13 +43,13 @@ public class DetectionMetrics {
     }
 
     public void stopEvaluation(Timer.Sample s) {
-        s.stop(Timer.builder("detection.evaluation.duration").description("Dual-node Redis evaluation time")
+        s.stop(Timer.builder("aegis.evaluation.duration").description("Dual-node Redis evaluation time")
                 .register(registry));
     }
 
     public void evidenceFallback(int n) {
         if (n > 0) {
-            Counter.builder("detection.evidence.fallback").description("Evidence events diverted to the fallback file")
+            Counter.builder("aegis.evidence.fallback").description("Evidence events diverted to the fallback file")
                     .register(registry).increment(n);
         }
     }
@@ -60,7 +60,7 @@ public class DetectionMetrics {
      */
     public void bindQueueSize(Supplier<Number> s) {
         queueSize.set(s);
-        Gauge.builder("detection.evidence.queue.size", this, m -> m.queueSize.get().get().doubleValue())
+        Gauge.builder("aegis.evidence.queue.size", this, m -> m.queueSize.get().get().doubleValue())
                 .description("Evidence events waiting to be written").register(registry);
     }
 }

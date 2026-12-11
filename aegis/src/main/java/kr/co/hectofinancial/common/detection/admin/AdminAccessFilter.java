@@ -26,8 +26,8 @@ import org.springframework.web.util.UrlPathHelper;
  */
 public class AdminAccessFilter extends OncePerRequestFilter {
 
-    public static final String ATTR_OPERATOR = "detection.operatorId";
-    public static final String ATTR_CLIENT_IP = "detection.adminClientIp";
+    public static final String ATTR_OPERATOR = "aegis.operatorId";
+    public static final String ATTR_CLIENT_IP = "aegis.adminClientIp";
     static final String HEADER_KEY = "X-Admin-Api-Key";
     static final String HEADER_OPERATOR = "X-Operator-Id";
     static final int MAX_OPERATOR_BYTES = 64;

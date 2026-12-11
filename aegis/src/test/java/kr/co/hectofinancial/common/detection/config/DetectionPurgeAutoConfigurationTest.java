@@ -99,9 +99,9 @@ class DetectionPurgeAutoConfigurationTest {
             MeterRegistry registry = ctx.getBean(MeterRegistry.class);
             assertThat(ctx).hasSingleBean(DetectionMetrics.class);
             ctx.getBean(DetectionMetrics.class).redisNodeError("A");
-            assertThat(registry.get("detection.redis.node.errors").tag("node", "A").counter().count()).isEqualTo(1);
+            assertThat(registry.get("aegis.redis.node.errors").tag("node", "A").counter().count()).isEqualTo(1);
             // the evidence writer's queue gauge lands in the same registry
-            assertThat(registry.get("detection.evidence.queue.size").gauge().value()).isZero();
+            assertThat(registry.get("aegis.evidence.queue.size").gauge().value()).isZero();
             // evidence diverted to the fallback file is counted through the real writer bean
             kr.co.hectofinancial.common.detection.evidence.AsyncEvidenceWriter writer =
                     ctx.getBean(kr.co.hectofinancial.common.detection.evidence.AsyncEvidenceWriter.class);
@@ -111,7 +111,7 @@ class DetectionPurgeAutoConfigurationTest {
                     "/x", kr.co.hectofinancial.common.detection.core.RuleId.R01, kr.co.hectofinancial.common.detection.core.RuleMode.ENFORCE, 1.0,
                     1.0, kr.co.hectofinancial.common.detection.core.Stage.NORMAL, kr.co.hectofinancial.common.detection.core.Stage.WARN,
                     kr.co.hectofinancial.common.detection.core.Action.WARN, null, "t", null));
-            assertThat(registry.get("detection.evidence.fallback").counter().count()).isEqualTo(1);
+            assertThat(registry.get("aegis.evidence.fallback").counter().count()).isEqualTo(1);
         });
     }
 

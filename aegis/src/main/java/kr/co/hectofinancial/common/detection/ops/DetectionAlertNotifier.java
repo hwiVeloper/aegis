@@ -10,7 +10,7 @@ import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
  * Operator alerts raised by detection. A service implements this interface as a Spring bean (for example to call an
  * internal alert API) and overrides only the methods it cares about; every method is an empty default.
  *
- * <p>The library always logs on the {@code detection.alert} logger itself. Service implementations are called
+ * <p>The library always logs on the {@code aegis.alert} logger itself. Service implementations are called
  * asynchronously on the single {@code aegis-alert} thread, never on a request thread, so they may block briefly; an
  * exception is caught and logged (throttled) and never reaches the request path. Payloads carry hashes only, never a
  * raw CI or device id.

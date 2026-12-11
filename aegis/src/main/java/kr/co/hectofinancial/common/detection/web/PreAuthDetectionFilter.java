@@ -31,18 +31,18 @@ import org.springframework.web.util.UrlPathHelper;
 public class PreAuthDetectionFilter extends OncePerRequestFilter {
 
     /** Set when the request is excluded (admin path, excluded path or IP); the interceptor then does nothing. */
-    public static final String ATTR_SKIP = "detection.skip";
+    public static final String ATTR_SKIP = "aegis.skip";
     /** R07 reason found in pre-auth, carried to post-auth so the USER subject counts it too (or IP-only, R14). */
-    public static final String ATTR_DEFERRED_R07 = "detection.deferredR07";
+    public static final String ATTR_DEFERRED_R07 = "aegis.deferredR07";
     /** Validated {@code X-Request-Id} or a generated UUID (R16). */
-    public static final String ATTR_TRACE_ID = "detection.traceId";
+    public static final String ATTR_TRACE_ID = "aegis.traceId";
     /** Set once the final decision of the request has been counted (R33). */
-    public static final String ATTR_COUNTED = "detection.decisionCounted";
+    public static final String ATTR_COUNTED = "aegis.decisionCounted";
     /**
      * The pre-auth {@link Decision} when the filter did not answer the request itself: a proceed decision, or a parked
      * DEVICE-only throttle (R35). The interceptor combines it with its own decision.
      */
-    public static final String ATTR_PRE_DECISION = "detection.preDecision";
+    public static final String ATTR_PRE_DECISION = "aegis.preDecision";
     static final String TRACE_HEADER = "X-Request-Id";
 
     private static final Pattern TRACE_ID_FORMAT = Pattern.compile("[A-Za-z0-9._-]{1,64}");

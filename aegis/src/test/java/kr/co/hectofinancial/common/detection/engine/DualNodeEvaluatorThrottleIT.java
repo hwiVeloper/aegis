@@ -87,15 +87,15 @@ class DualNodeEvaluatorThrottleIT {
             evaluate(e);
         }
         assertThat(nodeWarnings("DEAD")).hasSize(1);
-        assertThat(registry.get("detection.redis.node.errors").tag("node", "DEAD").counter().count()).isEqualTo(4);
-        assertThat(registry.find("detection.redis.node.errors").tag("node", "A").counter()).isNull();
+        assertThat(registry.get("aegis.redis.node.errors").tag("node", "DEAD").counter().count()).isEqualTo(4);
+        assertThat(registry.find("aegis.redis.node.errors").tag("node", "A").counter()).isNull();
 
         clock.advance(Duration.ofSeconds(61));
         evaluate(e);
         List<String> warnings = nodeWarnings("DEAD");
         assertThat(warnings).hasSize(2);
         assertThat(warnings.get(1)).contains("3 similar").contains("suppressed");
-        assertThat(registry.get("detection.evaluation.duration").timer().count()).isEqualTo(5);
+        assertThat(registry.get("aegis.evaluation.duration").timer().count()).isEqualTo(5);
     }
 
     @Test

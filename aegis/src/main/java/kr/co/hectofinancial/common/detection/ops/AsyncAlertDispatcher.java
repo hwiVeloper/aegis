@@ -23,7 +23,7 @@ import org.springframework.beans.factory.DisposableBean;
 public class AsyncAlertDispatcher implements DisposableBean {
 
     static final String THREAD_NAME = "aegis-alert";
-    private static final Logger LOG = LoggerFactory.getLogger("detection.alert.dispatcher");
+    private static final Logger LOG = LoggerFactory.getLogger("aegis.alert.dispatcher");
 
     private final int capacity;
     private final long shutdownWaitMs;

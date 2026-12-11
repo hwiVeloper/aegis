@@ -22,7 +22,7 @@ flowchart TB
         Pre["PreAuthDetectionFilter<br/>인증 전 · IP/DEVICE"]
         Post["PostAuthDetectionInterceptor<br/>인증 후 · USER"]
         Idr["DefaultClientIdentityResolver<br/>SubjectHasher · ClientIpResolver · ClientHeaders"]
-        Ci(["«interface» EncryptedCiResolver<br/>기본: 요청 속성 detection.encryptedCi<br/>«서비스» 구현 가능"])
+        Ci(["«interface» EncryptedCiResolver<br/>기본: 요청 속성 aegis.encryptedCi<br/>«서비스» 구현 가능"])
         Resp["DetectionResponseWriter<br/>429 / 403 JSON"]
     end
 
@@ -124,7 +124,7 @@ sequenceDiagram
 ### 1. PreAuthDetectionFilter
 
 - `DetectionActivation`이 꺼져 있으면(탐지 테이블 없음) 아무것도 하지 않고 통과시킵니다.
-- 헬스체크 같은 제외 경로나 제외 IP이면 `detection.skip` 속성을 표시하고 바로 통과시킵니다.
+- 헬스체크 같은 제외 경로나 제외 IP이면 `aegis.skip` 속성을 표시하고 바로 통과시킵니다.
 - 그 밖의 요청은 `ClientIdentityResolver.resolvePreAuth()`로 클라이언트 IP, 디바이스 해시, 서비스가 지정한 헤더(`aegis.identity.required-headers`, `evidence-headers`)를 뽑습니다.
 - 이 단계에서는 `EncryptedCiResolver`를 부르지 않습니다. 인증 전에 읽은 CI는 검증되지 않은 값이기 때문입니다.
 
@@ -164,7 +164,7 @@ sequenceDiagram
 ### 6. 서비스 인증 로직
 
 - 토큰을 검증한 뒤 암호화 CI를 넘깁니다. 방법은 둘 중 하나입니다.
-  - 요청 속성 `detection.encryptedCi`(이름은 `aegis.identity.encrypted-ci-attribute`로 변경 가능)에 넣습니다.
+  - 요청 속성 `aegis.encryptedCi`(이름은 `aegis.identity.encrypted-ci-attribute`로 변경 가능)에 넣습니다.
   - 서비스가 `EncryptedCiResolver` 빈을 하나 만들어, Spring Security 인증 정보 등에서 꺼내 줍니다.
 - 여기서 401로 끊긴 요청도 1단계의 IP 카운트에는 이미 반영되어 있습니다.
 
@@ -218,7 +218,7 @@ flowchart LR
 flowchart LR
     Src["엔진 · BlockService · RuleAdminService<br/>평가기 · 증적 저장 · 운영 감사 기록 · DetectionSchemaCheck"]
     Comp["CompositeAlertNotifier<br/>(빈 이름 detectionAlertNotifier)"]
-    Log["LoggingAlertNotifier<br/>detection.alert 로거 · 호출 스레드에서 바로"]
+    Log["LoggingAlertNotifier<br/>aegis.alert 로거 · 호출 스레드에서 바로"]
     Disp["AsyncAlertDispatcher<br/>aegis-alert 데몬 스레드 · 대기열 1000"]
     Host(["«interface» DetectionAlertNotifier<br/>«서비스» 구현 (예: 사내 알림 API 호출)"])
 

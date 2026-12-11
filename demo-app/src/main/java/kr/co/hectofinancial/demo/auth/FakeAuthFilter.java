@@ -11,7 +11,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Stand-in for the real service's authentication (REMOVE in the real service). It shows the request-attribute style of
- * integration: after verifying the token, the service's own authentication sets the {@code detection.encryptedCi}
+ * integration: after verifying the token, the service's own authentication sets the {@code aegis.encryptedCi}
  * request attribute (or, instead, the service defines one {@code EncryptedCiResolver} bean; see README). Runs after
  * the detection filter. Header
  * {@code X-Test-Encrypted-Ci} becomes the attribute; {@code Authorization: Bearer invalid} answers 401, to reproduce a
@@ -20,7 +20,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class FakeAuthFilter extends OncePerRequestFilter implements Ordered {
 
-    public static final String CI_ATTRIBUTE = "detection.encryptedCi";
+    public static final String CI_ATTRIBUTE = "aegis.encryptedCi";
 
     @Override
     public int getOrder() {

@@ -257,7 +257,7 @@ public class DetectionProperties implements InitializingBean {
 
     public static class Identity {
         /** 암호화된 CI 를 담고 있는 HttpServletRequest 속성 이름. 호스트(인증 단계)가 이 속성에 넣어 주면 인증 후에 HMAC 해시로 변환해 사용한다. */
-        private String encryptedCiAttribute = "detection.encryptedCi";
+        private String encryptedCiAttribute = "aegis.encryptedCi";
         /** 디바이스 ID 를 담은 요청 헤더 이름. 값은 HMAC 해시로만 쓰고 원문은 어디에도 남기지 않는다. */
         private String deviceIdHeader = "X-Device-Id";
         /**

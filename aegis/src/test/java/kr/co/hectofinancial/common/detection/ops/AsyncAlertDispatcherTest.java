@@ -29,7 +29,7 @@ class AsyncAlertDispatcherTest {
 
     @BeforeEach
     void attach() {
-        logger = (Logger) LoggerFactory.getLogger("detection.alert");
+        logger = (Logger) LoggerFactory.getLogger("aegis.alert");
         appender.start();
         logger.addAppender(appender);
         logger.setLevel(Level.WARN);

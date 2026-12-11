@@ -10,13 +10,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Default notifier: WARN lines on the {@code detection.alert} logger ({@link #detected} only at DEBUG). Outage-type alerts (redis unavailable, evidence
+ * Default notifier: WARN lines on the {@code aegis.alert} logger ({@link #detected} only at DEBUG). Outage-type alerts (redis unavailable, evidence
  * fallback, audit failure) log at most once per 60 s (R12); the next line that gets through reports how many were
  * suppressed. Block and rule-change alerts are security/audit events and are never throttled.
  */
 public class LoggingAlertNotifier implements DetectionAlertNotifier {
 
-    private static final Logger LOG = LoggerFactory.getLogger("detection.alert");
+    private static final Logger LOG = LoggerFactory.getLogger("aegis.alert");
 
     private final LogThrottle throttle;
 

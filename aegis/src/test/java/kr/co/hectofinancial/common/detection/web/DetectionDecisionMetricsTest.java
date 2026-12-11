@@ -40,7 +40,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** R33: detection.decisions counts once per request (the final decision), through the real engine + web wiring. */
+/** R33: aegis.decisions counts once per request (the final decision), through the real engine + web wiring. */
 class DetectionDecisionMetricsTest {
 
     @RestController
@@ -103,7 +103,7 @@ class DetectionDecisionMetricsTest {
     }
 
     private double decisions(String action) {
-        var c = registry.find("detection.decisions").tag("action", action).counter();
+        var c = registry.find("aegis.decisions").tag("action", action).counter();
         return c == null ? 0 : c.count();
     }
 
@@ -135,7 +135,7 @@ class DetectionDecisionMetricsTest {
                 : clean(key));
         mvc().perform(get("/api/ping")).andExpect(status().isForbidden());
         assertThat(decisions("ALLOW")).isZero();
-        assertThat(registry.find("detection.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
+        assertThat(registry.find("aegis.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
                 .isEqualTo(1);
     }
 
@@ -147,7 +147,7 @@ class DetectionDecisionMetricsTest {
         mvc().perform(get("/api/ping")).andExpect(status().isTooManyRequests());
         assertThat(decisions("TEMP_BLOCK")).isEqualTo(1);
         assertThat(decisions("ALLOW")).isZero();
-        assertThat(registry.find("detection.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
+        assertThat(registry.find("aegis.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
                 .isEqualTo(1);
     }
 
@@ -161,7 +161,7 @@ class DetectionDecisionMetricsTest {
         mvc().perform(get("/api/ping")).andExpect(status().isOk());
         assertThat(decisions("WARN")).isEqualTo(1);
         assertThat(decisions("ALLOW")).isZero();
-        assertThat(registry.get("detection.violations").tag("rule", "R01").tag("enforce", "true").counter().count())
+        assertThat(registry.get("aegis.violations").tag("rule", "R01").tag("enforce", "true").counter().count())
                 .isEqualTo(1);
     }
 
@@ -202,7 +202,7 @@ class DetectionDecisionMetricsTest {
         mvc().perform(get("/api/ping")).andExpect(status().isTooManyRequests());
         assertThat(decisions("THROTTLE")).isEqualTo(1);
         assertThat(decisions("ALLOW")).isZero();
-        assertThat(registry.find("detection.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
+        assertThat(registry.find("aegis.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
                 .isEqualTo(1);
     }
 
@@ -215,7 +215,7 @@ class DetectionDecisionMetricsTest {
         jakarta.servlet.Filter hostAuth = (req, res, chain) ->
                 ((jakarta.servlet.http.HttpServletResponse) res).setStatus(401);
         mvc(hostAuth, null).perform(get("/api/ping")).andExpect(status().isUnauthorized());
-        assertThat(registry.find("detection.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
+        assertThat(registry.find("aegis.decisions").counters().stream().mapToDouble(c -> c.count()).sum())
                 .isEqualTo(1);
     }
 }
