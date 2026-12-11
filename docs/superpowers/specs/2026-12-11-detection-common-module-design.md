@@ -73,7 +73,11 @@ detection:
 - 모든 SQL 은 한 곳(테이블 이름 해석 객체)에서 이름을 받아 조립한다. 코드에 `DTC_` 리터럴이 남지 않아야 한다.
 - 검증: 접두어·스키마는 `[A-Za-z][A-Za-z0-9_$#]*` (SQL 주입 차단), 가장 긴 테이블 이름이 30바이트 이하(Oracle 12.1 호환) → 접두어 최대 19자. 위반 시 기동 실패.
 - DDL: `schema-oracle.sql` 을 자리표시자(`${PREFIX}`, 스키마 지정 시 `${SCHEMA}.`) 템플릿으로 바꾸고 **(설계자 판단: 둘 다 템플릿)**, 테스트도 같은 템플릿을 치환해 H2 에 적재한다. 또한 인덱스 이름도 접두어 기반 + 30바이트 이내로 정한다. README 에 치환 방법(한 줄 명령)을 적는다.
-- 기동 확인: DataSource 가 있으면 기동 직후 각 테이블에 `SELECT 1 … WHERE 1=0` 을 실행해, 없으면 ERROR 로그 + 알림(테이블 이름 포함). 기동은 막지 않는다(fail-open, 증적은 폴백 파일로 남음).
+- 기동 확인 **(사용자 결정 2026-12-11: 테이블이 없으면 aegis 를 로드하지 않는다 — 증적 테이블이 가장 중요하므로)**: DataSource 가 있으면 탐지 훅이 동작하기 전에 각 테이블에 라이브러리가 쓰는 컬럼 전부로 `SELECT <컬럼들> FROM <테이블> WHERE 1=0` 을 실행한다.
+  - 테이블·컬럼이 없음(SQL 문법 오류 계열: ORA-00942/ORA-00904, `BadSqlGrammarException`) → **aegis 비활성**: 필터·인터셉터는 아무 판정 없이 통과, Redis 호출 없음, 스케줄 작업(룰 갱신·차단 동기화·보관 삭제·재적재) 시작 안 함, 증적 쓰기 안 함, 운영 API 는 503 `DETECTION_INACTIVE`. ERROR 로그(빠진 테이블·컬럼 이름 포함) + 알림 `detectionInactive` 1회. 기동 자체는 성공(서비스는 정상 운영).
+  - DB 접속 실패 등 판단 불가 → **활성으로 둔다**(fail-open, 증적은 폴백 파일) + WARN, 60초마다 다시 확인해 "테이블 없음"이 확정되면 그때 비활성으로 전환. 확인이 성공하면 재확인 중단.
+  - 비활성은 재기동으로만 풀린다(테이블을 만든 뒤 재기동).
+  - DataSource 자체가 없으면 지금처럼 로그 폴백으로 동작한다(라이브러리 단독 테스트용; 실서비스는 항상 DataSource 가 있다).
 - `data-source` 지정 시 그 이름의 DataSource 빈만 쓴다. 미지정이고 DataSource 가 여러 개인데 Primary 가 없으면 기동 실패 메시지로 `detection.jdbc.data-source` 지정을 안내한다.
 
 ### 3.3 헤더 — 종류와 이름 모두 서비스별 설정
@@ -118,6 +122,24 @@ detection:
 - USER 판정 인터셉터는 MVC 인터셉터이고 Spring Security 필터는 그보다 먼저 끝나므로, SecurityContext 기반 구현이면 인터셉터 순서 조정이 필요 없다. attribute 방식일 때만 "기존 인증 인터셉터보다 뒤" 순서가 필요하다(README 유지).
 - README 에 예시 2개: (1) Spring Security principal, (2) 기존 JWT 필터에서 attribute 설정.
 
+### 3.6 알림 연동 — 서비스가 직접 구현 (사용자 요청 2026-12-11)
+
+탐지·차단·장애 같은 일이 생기면 서비스가 사내 알림 API 호출 등을 직접 구현할 수 있게 한다. 구현이 없으면 로그만 남기고 넘어간다.
+
+- 확장점은 기존 `DetectionAlertNotifier` 인터페이스. 모든 메서드를 `default` 빈 구현으로 바꿔, 서비스는 필요한 것만 재정의한다.
+- 알림 종류(메서드):
+  - `detected(DetectionEvent event)` — **신규.** 증적으로 기록되는 탐지 이벤트마다(룰 임계 첫 초과, MONITOR 포함). 원문 CI·디바이스 ID 는 들어 있지 않다(해시만).
+  - `blockStarted(...)` — 시스템 차단(임시·장기) 시작.
+  - `manualBlockChanged(BlockRecord record, boolean released, String operator)` — **신규.** 운영 API 로 수동 차단·해제.
+  - `ruleChanged(...)`, `redisUnavailable(...)`, `evidenceFallback(...)`, `adminAuditFailed(...)` — 기존.
+  - `detectionInactive(String reason)` — **신규.** 3.2 의 테이블 확인 실패로 aegis 가 비활성이 됨.
+- 서비스가 `DetectionAlertNotifier` 빈을 하나 이상 정의하면 라이브러리는 **로그 알림은 항상 남기고**, 서비스 구현은 **별도 스레드에서 비동기로** 호출한다(요청 스레드에서 사내 API 를 부르지 않기 위함).
+  - 전용 데몬 스레드 1개, 큐 1000. 가득 차면 버리고 개수를 세어, 다음 WARN(60초당 1회)에 "버린 알림 N건"을 남긴다.
+  - 서비스 구현이 던진 예외는 잡아서 WARN(60초당 1회, 알림 종류 포함)으로만 남긴다. 탐지·차단 동작에 영향 없음.
+  - 하나의 알림이 오래 걸려도 큐만 밀릴 뿐 요청은 영향받지 않는다. 종료 시 큐에 남은 알림은 최대 5초까지 처리 후 버린다.
+- 서비스 구현이 없으면 지금처럼 로그 알림(`LoggingAlertNotifier`, 60초 스로틀)만 동작한다.
+- README 에 사내 API 호출 예시(RestClient, 타임아웃 설정 포함)를 둔다.
+
 ### 3.5 배포·패키지
 
 - Gradle `maven-publish` 로 jar + sources jar + POM 배포. 저장소 URL·계정은 `~/.gradle/gradle.properties` 또는 환경변수에서 읽고 저장소에 두지 않는다.
@@ -130,7 +152,8 @@ detection:
 
 ## 4. 제약
 
-- Spring Boot 3.5.x, Java 17, 서블릿 MVC, WAR(JEUS) 배포. Docker 사용 금지. 테스트는 내장 Redis + H2(Oracle 모드).
+- Spring Boot 3.5.x, **Java 21**(사용자 결정 2026-12-11; 라이브러리는 Java 21 바이트코드이므로 Java 21 이상에서 도는 서비스만 쓸 수 있다), 서블릿 MVC, WAR(JEUS) 배포.
+- README 는 다른 개발자가 레포만 보고 적용할 수 있는 **가이드 문서** 형식으로 쓴다(사용자 요청 2026-12-11). Docker 사용 금지. 테스트는 내장 Redis + H2(Oracle 모드).
 - 선행 설계의 보안 규칙 유지: 원문 CI·디바이스 ID 비저장, fail-open, `@EnableScheduling` 미사용, 호스트 빈 재정의 존중(`@ConditionalOnMissingBean`).
 - `detection.web.defer-device-throttle` 기본값 `true` 유지(사용자 결정 2026-12-11).
 

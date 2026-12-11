@@ -6,14 +6,14 @@
 
 **Architecture:** 동작(룰·단계·Lua·증적)은 그대로 두고 "붙이는 면"만 바꾼다. Redis 는 호스트의 기존 Lettuce 연결 팩토리를 빈 이름으로 참조하고, 테이블 이름은 접두어·스키마 설정에서 한 객체가 만들어 모든 SQL 에 넘기며, 헤더는 용도별 목록 설정으로, 암호화 CI 는 `EncryptedCiResolver` 확장점으로 받는다. 마지막에 Maven 배포 설정과 데모·README 를 새 방식에 맞춘다.
 
-**Tech Stack:** Java 17, Spring Boot 3.5.16 (plain modules, R40), Lettuce, Spring JDBC, Jackson, Gradle 8.14.4 `java-library` + `java-test-fixtures` + `maven-publish`, JUnit 5/AssertJ/Mockito, embedded-redis 1.4.4, H2 (Oracle 모드).
+**Tech Stack:** Java 21, Spring Boot 3.5.16 (plain modules, R40), Lettuce, Spring JDBC, Jackson, Gradle 8.14.4 `java-library` + `java-test-fixtures` + `maven-publish`, JUnit 5/AssertJ/Mockito, embedded-redis 1.4.4, H2 (Oracle 모드).
 
 **Spec:** `docs/superpowers/specs/2026-12-11-detection-common-module-design.md` (선행: `docs/superpowers/specs/2026-12-10-automation-attack-detection-design.md`)
 
 ## Global Constraints
 
-- Spring Boot **3.5.16**, Java **17**, Gradle wrapper **8.14.4**. Docker·Testcontainers 사용 금지. 테스트는 내장 Redis(`RedisTestSupport`) + H2(`DbTestSupport`, `MODE=Oracle`).
-- 이 PC 에서 모든 Gradle 명령은 환경변수 `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=E:/tmp` 를 붙여 실행한다(프로젝트 파일에는 넣지 않는다).
+- Spring Boot **3.5.16**, Java **21**(toolchain 21, 사용자 결정 2026-12-11), Gradle wrapper **8.14.4**. Docker·Testcontainers 사용 금지. 테스트는 내장 Redis(`RedisTestSupport`) + H2(`DbTestSupport`, `MODE=Oracle`).
+- 이 PC 에서 모든 Gradle 명령은 환경변수 `JAVA_HOME=C:/jdk-21` 와 `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=E:/tmp` 를 붙여 실행한다(셸에 남은 JAVA_HOME 이 17 일 수 있음; 프로젝트 파일에는 넣지 않는다).
 - Task 1 이후 루트 패키지 `kr.co.hectofinancial.common.detection`, 라이브러리 모듈 디렉터리 `aegis`, groupId `kr.co.hectofinancial.common`, artifactId `aegis`. 데모 패키지 `kr.co.hectofinancial.demo`.
 - 설정 접두어는 `detection.*` 그대로.
 - 원문 CI·디바이스 ID·`Authorization`/`Cookie`/`Set-Cookie`/`Proxy-Authorization` 값은 Redis·로그·DB·폴백 파일 어디에도 남기지 않는다. CI·디바이스 ID 는 HMAC-SHA256 hex 로만.
@@ -23,6 +23,7 @@
 - 운영 배포 전이므로 기존 스키마·키·폴백 파일 형식과의 하위 호환은 만들지 않는다.
 - 커밋 메시지 끝: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. `git add -A` 금지, `docs/architecture/` 는 커밋하지 않는다.
 - 각 태스크 끝에서 `./gradlew clean test :demo-app:war` 가 통과하고 건너뛴 테스트 0.
+- README 는 다른 개발자가 레포만 보고 적용할 수 있는 가이드 문서 형식(사용자 요청).
 
 ## Review Focus
 
@@ -36,13 +37,13 @@
 
 ### Task 1: 패키지·모듈·좌표 이름 변경
 
-순수 이름 변경이다. 동작 변경 없음.
+이름 변경과 Java 21 전환이다. 동작 변경 없음.
 
 **Files:**
 - Move: `detection-core/` → `aegis/` (`git mv`)
 - Move: `aegis/src/{main,test,testFixtures}/java/com/example/detection/**` → `.../kr/co/hectofinancial/common/detection/**`
 - Move: `demo-app/src/{main,test}/java/com/example/demo/**` → `.../kr/co/hectofinancial/demo/**`
-- Modify: `settings.gradle` (`include 'aegis', 'demo-app'`), `build.gradle`(`group = 'kr.co.hectofinancial.common'`), `demo-app/build.gradle`(`project(':aegis')`, `testFixtures(project(':aegis'))`)
+- Modify: `settings.gradle` (`include 'aegis', 'demo-app'`, `rootProject.name = 'aegis-parent'`), `build.gradle`(`group = 'kr.co.hectofinancial.common'`, toolchain `JavaLanguageVersion.of(21)`), `demo-app/build.gradle`(`project(':aegis')`, `testFixtures(project(':aegis'))`)
 - Modify: `aegis/src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`
 - Modify: 문자열로 클래스·패키지를 가리키는 곳 전부(`afterName`, 로거 이름, `application*.yml` 의 `logging.level.com.example…`, 테스트의 `@SpringBootApplication(scanBasePackages…)` 등)
 - Modify: `README.md` 의 모듈·패키지 이름
@@ -50,7 +51,8 @@
 - [ ] **Step 1:** `git mv` 로 디렉터리 이동, 모든 `package`/`import` 의 `com.example.detection` → `kr.co.hectofinancial.common.detection`, `com.example.demo` → `kr.co.hectofinancial.demo` 치환.
 - [ ] **Step 2:** 남은 참조 검사. Run: `git grep -n "com\.example" -- ':!docs/superpowers'` Expected: 출력 없음.
 - [ ] **Step 3:** Run: `./gradlew clean test :demo-app:war` Expected: BUILD SUCCESSFUL, aegis 383 + demo-app 11 테스트, 실패·건너뜀 0, `plain WAR ok`.
-- [ ] **Step 4:** Commit `refactor: rename to kr.co.hectofinancial.common:aegis`
+- [ ] **Step 4:** 컴파일 대상 확인 Run `javap -v` 로 `aegis` 클래스 하나의 `major version: 65`(Java 21).
+- [ ] **Step 5:** Commit `refactor: rename to kr.co.hectofinancial.common:aegis, build on Java 21`
 
 ---
 
@@ -94,7 +96,8 @@
 ### Task 3: JDBC — 테이블 접두어·스키마·DataSource 선택
 
 **Files:**
-- Create: `config/DetectionJdbcAutoConfiguration.java`, `evidence/DetectionTables.java`(또는 빌더가 정한 공용 위치), `ops/DetectionSchemaCheck.java`
+- Create: `config/DetectionJdbcAutoConfiguration.java`, `evidence/DetectionTables.java`(또는 빌더가 정한 공용 위치), `ops/DetectionSchemaCheck.java`, `ops/DetectionActivation.java`
+- Modify(비활성 처리): `web/PreAuthDetectionFilter.java`, `web/PostAuthDetectionInterceptor.java`, `ops/DetectionScheduler.java` 를 등록하는 곳, `evidence/AsyncEvidenceWriter.java`, `admin/AdminAccessFilter.java`
 - Modify: `admin/AdminAuditRepository.java`, `block/BlockRepository.java`, `block/BlockRecord.java`(주석), `evidence/EvidenceJdbcRepository.java`, `ops/EvidencePurgeJob.java`, `rule/JdbcRuleProvider.java`, `rule/RuleAdminService.java`, `rule/RuleJson.java`, 자동 구성 5개(Evidence/Rule/Block/Purge/Admin), `config/DetectionProperties.java`(`Jdbc`)
 - Modify: `aegis/src/main/resources/detection/schema-oracle.sql` → 템플릿
 - Modify: `testFixtures/.../support/DbTestSupport.java`, 테이블 이름을 쓰는 테스트들
@@ -108,13 +111,13 @@
   - `DetectionTablesTest`: `of("", "TB_DTC_").event()` = `TB_DTC_EVENT`; `of("OWN", "TB_DTC_").ruleHist()` = `OWN.TB_DTC_RULE_HIST`; 접두어 `tb-x`, `1A`, `A;DROP`, 20자 접두어, 스키마 `a.b` → `IllegalArgumentException`, 메시지에 설정 키 포함; 19자 접두어는 통과.
   - `DetectionJdbcAutoConfigurationTest`: DataSource 1개 → 그 빈 사용; 2개 + `@Primary` → Primary; 2개 Primary 없음 → 기동 실패, 메시지에 `detection.jdbc.data-source`; `data-source=second` → `second` 인스턴스; 없는 이름 → 기동 실패; DataSource 0개 → `DetectionDatabase` 없음, 폴백 싱크 유지(기존 동작).
   - `PrefixedTablesIT`: `DbTestSupport.dataSource("", "TB_DTC_")` 로 증적 배치 저장·조회, 수동 차단·해제·동기화 조회, 룰 시드·변경·이력, 감사 기록, 보관 삭제가 모두 `TB_DTC_*` 에만 쓰는지(기본 `DTC_*` 테이블 행 수 불변). 스키마 지정 케이스 1개(`CREATE SCHEMA AEGIS_OWN` + `of("AEGIS_OWN","TB_")` 로 증적 저장·조회).
-  - `DetectionSchemaCheck`: 테이블 하나를 지운 DataSource → ERROR 로그에 빠진 테이블 이름, 알림 1회, 기동은 성공.
+  - `DetectionSchemaCheckIT`(설계서 3.2, 사용자 결정): (a) 정상 스키마 → `DetectionActivation.isActive()` true. (b) `EVENT` 테이블 없음 → 기동 성공, `isActive()` false, ERROR 로그에 테이블 이름, `detectionInactive` 알림 1회, MockMvc 요청 600회가 모두 200(필터·인터셉터 통과)이고 두 Redis 노드에 `det:` 키 0개, 스케줄러에 작업 0개, 운영 API → 503 `DETECTION_INACTIVE`. (c) `EVENT` 에 라이브러리가 쓰는 컬럼 하나가 없는 스키마 → (b)와 동일하게 비활성, 로그에 컬럼 이름. (d) 첫 확인 때 접속 실패(연결을 던지는 DataSource 프록시) → 활성 유지 + WARN, 재확인(테스트용 짧은 주기)에서 테이블 없음 확정 → 비활성 전환; 재확인에서 정상 → 재확인 중단.
 - [ ] **Step 2:** 실행해 실패 확인.
-- [ ] **Step 3: 구현** — 모든 SQL 문자열을 `DetectionTables` 에서 받은 이름으로 조립(정적 상수 SQL 은 생성자에서 만드는 인스턴스 필드로). 검증 정규식 `[A-Za-z][A-Za-z0-9_$#]*`, 가장 긴 이름(`RULE_HIST`/`ADMIN_AUDIT`) 포함 30바이트 이하 → 접두어 최대 19자. 스키마 검사 `SELECT 1 FROM <t> WHERE 1=0`, 기동 완료 시 1회, 실패는 로그·알림만.
+- [ ] **Step 3: 구현** — 모든 SQL 문자열을 `DetectionTables` 에서 받은 이름으로 조립(정적 상수 SQL 은 생성자에서 만드는 인스턴스 필드로). 검증 정규식 `[A-Za-z][A-Za-z0-9_$#]*`, 가장 긴 이름(`RULE_HIST`/`ADMIN_AUDIT`) 포함 30바이트 이하 → 접두어 최대 19자. 스키마 확인은 `SELECT <라이브러리가 쓰는 컬럼 전부> FROM <t> WHERE 1=0`, 탐지 훅·스케줄 작업이 시작되기 전에 1회. 문법 오류 계열(`BadSqlGrammarException`/`SQLSyntaxErrorException`)만 "없음"으로 확정, 그 외 예외는 판단 불가 → 활성 + 60초(`detection.jdbc.schema-recheck-ms`, 기본 60000) 재확인. `DetectionActivation` 하나를 필터·인터셉터·스케줄러·증적 쓰기·운영 API 가 확인한다. 비활성 전환 후 이미 시작된 스케줄 작업은 멈춘다. 알림은 이 태스크에서는 기존 `DetectionAlertNotifier` 에 `default void detectionInactive(String reason) {}` 만 추가해 호출한다(Task 7 이 나머지를 정리).
 - [ ] **Step 4: DDL 템플릿** — 테이블 `${SCHEMA}${PREFIX}EVENT` 등(`${SCHEMA}` 는 `OWNER.` 또는 빈 문자열), 제약·인덱스 이름은 `${PREFIX}EV_PK`, `${PREFIX}EV_IX1`… 처럼 접미어 6자 이하. `APP_VERSION/OS/OS_VERSION` 은 Task 4 에서 바꾸므로 여기서는 손대지 않는다.
-- [ ] **Step 5:** 검사 Run `git grep -n "DTC_" -- aegis/src/main/java` Expected: 기본값 `"DTC_"` 상수 한 곳만.
+- [ ] **Step 5:** 검사 Run `git grep -n "DTC_" -- aegis/src/main/java` Expected: 기본값 `"DTC_"` 상수 한 곳만. (Task 4 가 EVENT 컬럼을 바꾸면 스키마 확인 컬럼 목록도 함께 바뀌어야 한다 — 컬럼 목록은 SQL 과 같은 곳에서 나오게 할 것.)
 - [ ] **Step 6:** Run `./gradlew clean test :demo-app:war` Expected: 전부 통과.
-- [ ] **Step 7:** Commit `feat(jdbc): configurable table prefix, schema and DataSource`
+- [ ] **Step 7:** Commit `feat(jdbc): configurable table prefix, schema and DataSource; inactive when tables are missing`
 
 ---
 
@@ -181,16 +184,42 @@
 
 ---
 
-### Task 7: 데모 앱 · README 를 새 방식으로
+### Task 7: 알림 연동 — 서비스가 직접 구현하는 `DetectionAlertNotifier`
+
+설계서 3.6. 구현이 없으면 로그만 남기고 넘어간다.
+
+**Files:**
+- Modify: `ops/DetectionAlertNotifier.java`(모든 메서드 `default` 빈 구현 + 신규 `detected`, `manualBlockChanged`), `ops/LoggingAlertNotifier.java`, `config/DetectionFallbackAutoConfiguration.java`/`DetectionAutoConfiguration.java`(등록 방식), 호출 지점: 증적 기록 경로(`DetectionEngine` → `DetectionEventSink`), `block/BlockService.java`(수동 차단·해제)
+- Create: `ops/AsyncAlertDispatcher.java`, `ops/CompositeAlertNotifier.java`
+- Test: `ops/AsyncAlertDispatcherTest.java`, `ops/AlertWiringTest.java`, `block/BlockServiceIT.java`(수동 알림)
+
+**Interfaces:**
+- Produces: 라이브러리 내부에서 쓰는 알림 빈은 하나(`CompositeAlertNotifier`, 빈 이름 `detectionAlertNotifier`): 항상 `LoggingAlertNotifier` + 서비스가 정의한 `DetectionAlertNotifier` 빈 전부(`ObjectProvider.orderedStream()`, 라이브러리 자신의 빈 제외)를 `AsyncAlertDispatcher` 로 감싼 것. 서비스가 빈을 정의해도 라이브러리 빈이 사라지지 않아야 하고, 라이브러리 클래스 주입이 모호해지지 않아야 한다(한정자 또는 전용 타입 주입).
+- 프로퍼티: `detection.alert.queue-capacity`(1000), `detection.alert.shutdown-wait-ms`(5000).
+
+- [ ] **Step 1: 실패하는 테스트**
+  - `AsyncAlertDispatcherTest`: 서비스 구현은 호출 스레드가 아닌 `aegis-alert` 스레드에서 실행; 구현이 `RuntimeException` → 호출자에 전파 없음, WARN 1회(같은 종류 60초 내 반복 시 추가 WARN 없음); 큐 2로 만들고 첫 알림에서 블록시킨 상태로 5건 → 2건 대기, 나머지 버림, 블록 해제 후 다음 WARN 에 `버린 알림 3건`; 구현이 5초 넘게 걸려도 알림 호출은 10ms 안에 반환; 종료 시 남은 알림 처리 후 최대 `shutdown-wait-ms` 대기.
+  - `AlertWiringTest`(ApplicationContextRunner): 서비스 빈 없음 → 로그만, 오류 없음; 서비스 빈 2개(`detected` 만 재정의, `blockStarted` 만 재정의) → 각각 자기 알림만 받음, 로그 알림도 계속; 서비스 빈이 있어도 `detectionAlertNotifier` 빈 존재.
+  - 엔진 경로: MONITOR 룰 첫 초과 → `detected` 1회, 이벤트의 `subjectHash` 는 해시이고 원문 디바이스 ID 없음; 같은 윈도 반복 초과 → 추가 호출 없음(증적과 같은 빈도).
+  - `BlockServiceIT`: 수동 차단 → `manualBlockChanged(record, false, operator)`, 해제 → `(…, true, operator)`.
+  - Task 3 `DetectionSchemaCheckIT` 의 비활성 케이스가 `detectionInactive` 를 서비스 빈까지 전달하는지 검증 추가.
+- [ ] **Step 2:** 실행해 실패 확인.
+- [ ] **Step 3:** 구현. `LogThrottle` 재사용, `DisposableBean` 으로 종료.
+- [ ] **Step 4:** Run `./gradlew clean test :demo-app:war` Expected: 전부 통과.
+- [ ] **Step 5:** Commit `feat(alert): host-implemented DetectionAlertNotifier, called asynchronously`
+
+---
+
+### Task 8: 데모 앱 · README 가이드 문서
 
 **Files:**
 - Modify: demo `config/RedisNodesConfig.java` → 공통 모듈 패턴 재현: `LettuceConnectionFactory` 3개 `redisConnectionFactory`(VIP 역할)·`redisConnectionFactory1`·`redisConnectionFactory2`(쓰기, `REJECT_COMMANDS`), `DetectionRedisNodes` 빈 삭제
 - Modify: `demo-app/src/main/resources/application.yml`, `application-local.yml`(`write-connection-factories`, `jdbc.table-prefix: TB_DTC_`, `identity.required-headers/evidence-headers`), `LocalInfraConfig`(H2 에 템플릿을 `TB_DTC_` 로 치환해 적용)
 - Modify: demo 테스트(`AbstractE2E`, `EndToEndDetectionTest`, `FailedAuthDetectionTest`, `RedisFailoverE2ETest`), `attack.ps1`/`attack.sh` 헤더 이름이 바뀌었다면 맞춤
-- Modify: `README.md` 3·4장 전면 재작성
+- Modify: `README.md` 가이드 문서로 전면 재작성
 
 - [ ] **Step 1: 테스트** — `EndToEndDetectionTest` 에 `vipFactoryUntouched`(VIP 팩토리 키스페이스에 `det:` 키 0개), `eventsUseClientHeaders`(이벤트 조회에 `clientHeaders.X-App-Version`), `tablesArePrefixed`(H2 `TB_DTC_EVENT` 에 행 존재) 추가.
 - [ ] **Step 2:** 데모 수정 후 Run `./gradlew clean test :demo-app:war` Expected: 전부 통과, `plain WAR ok`.
-- [ ] **Step 3: README** — 4장을 "aegis 붙이기" 로 다시 쓴다: ① 의존성(Gradle·Maven 예시, `kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT`) ② DDL 템플릿 치환 한 줄(PowerShell `-replace`, sh `sed`) ③ yml 전체 예시(Redis 빈 이름, 테이블 접두어·스키마·DataSource, 헤더 3종, hmac-secret 환경변수, server-id, trusted-proxies, 운영 API) ④ 인증 연동 두 방법(`EncryptedCiResolver` 로 SecurityContext/JWT claim 에서 꺼내기 예시 코드, attribute 방식과 인터셉터 순서) — "토큰 발급 시점이 아니라 매 요청의 토큰 검증 지점" 명시 ⑤ 기동 로그로 확인할 것(WARN/INFO 메시지 목록) ⑥ MONITOR → ENFORCE 단계 운영. 배포 명령(`publish`, 필요한 속성 이름) 추가.
+- [ ] **Step 3: README 를 가이드 문서로 전면 재작성** (사용자 요청: 다른 개발자가 레포만 보고 적용) — 목차: 1. aegis 란(요건·무엇을 막는지·요청 흐름) 2. 빠른 시작(5단계 체크리스트) 3. 설치(의존성·DDL) 4. 설정 레퍼런스(표: 키·기본값·설명) 5. 인증 연동 6. 알림 연동(`DetectionAlertNotifier` 예시: RestClient 로 사내 API 호출, 연결/읽기 타임아웃, 구현이 없으면 로그만) 7. 운영(MONITOR→ENFORCE, 운영 API, 비상 스위치) 8. 장애 시 동작(Redis·DB, 테이블 없음 → 비활성) 9. 문제 해결(기동 로그 메시지별 원인·조치) 10. 로컬 데모 실행 11. 라이브러리 배포. 다음 내용을 빠짐없이 포함: ① 의존성(Gradle·Maven 예시, `kr.co.hectofinancial.common:aegis:1.0.0-SNAPSHOT`) ② DDL 템플릿 치환 한 줄(PowerShell `-replace`, sh `sed`) ③ yml 전체 예시(Redis 빈 이름, 테이블 접두어·스키마·DataSource, 헤더 3종, hmac-secret 환경변수, server-id, trusted-proxies, 운영 API) ④ 인증 연동 두 방법(`EncryptedCiResolver` 로 SecurityContext/JWT claim 에서 꺼내기 예시 코드, attribute 방식과 인터셉터 순서) — "토큰 발급 시점이 아니라 매 요청의 토큰 검증 지점" 명시 ⑤ 기동 로그로 확인할 것(WARN/INFO 메시지 목록) ⑥ MONITOR → ENFORCE 단계 운영. 배포 명령(`publish`, 필요한 속성 이름) 추가.
 - [ ] **Step 4:** 검사 Run `git grep -n "detection-core\|com\.example\|app-version-header\|readNode" -- README.md aegis demo-app` Expected: 출력 없음.
 - [ ] **Step 5:** Commit `docs,demo: demo mirrors the common-module Redis pattern; README porting guide for aegis`
