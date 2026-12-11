@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * JSON-lines append-only file used when evidence cannot reach the database. Besides evidence events it holds SYSTEM
- * blocks whose DTC_BLOCK row could not be written ({@link FallbackBlock}, {@code "type":"BLOCK"}, R37).
+ * blocks whose BLOCK-table row could not be written ({@link FallbackBlock}, {@code "type":"BLOCK"}, R37).
  */
 public class EvidenceFallbackLog {
 

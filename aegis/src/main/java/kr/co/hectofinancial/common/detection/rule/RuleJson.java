@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** JSON helpers for PARAMS_JSON and the BEFORE/AFTER snapshots of DTC_RULE_HIST. */
+/** JSON helpers for PARAMS_JSON and the BEFORE/AFTER snapshots of the RULE_HIST table. */
 final class RuleJson {
 
     private final ObjectMapper mapper;

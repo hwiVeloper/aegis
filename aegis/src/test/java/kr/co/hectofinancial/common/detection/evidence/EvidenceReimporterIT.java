@@ -17,7 +17,7 @@ class EvidenceReimporterIT {
     @TempDir
     Path dir;
 
-    private final EvidenceJdbcRepository repo = new EvidenceJdbcRepository(DbTestSupport.dataSource());
+    private final EvidenceJdbcRepository repo = new EvidenceJdbcRepository(DbTestSupport.dataSource(), DbTestSupport.tables());
 
     /** The reimporters in this class are built without a server id. */
     private static EvidenceReimporter.Result result(int read, int inserted, int duplicates) {
@@ -59,7 +59,7 @@ class EvidenceReimporterIT {
         EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
         log.write(List.of(event("x1"), event("x2")));
         EvidenceJdbcRepository broken = new EvidenceJdbcRepository(
-                new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:nosuch;IFEXISTS=TRUE", "sa", ""));
+                new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:nosuch;IFEXISTS=TRUE", "sa", ""), DbTestSupport.tables());
         try {
             new EvidenceReimporter(log, broken).reimport();
             org.junit.jupiter.api.Assertions.fail("expected failure");
@@ -86,7 +86,7 @@ class EvidenceReimporterIT {
         Path file = dir.resolve("evidence.log");
         EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
         EvidenceJdbcRepository broken = new EvidenceJdbcRepository(
-                new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:nosuch;IFEXISTS=TRUE", "sa", ""));
+                new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:nosuch;IFEXISTS=TRUE", "sa", ""), DbTestSupport.tables());
         for (int round = 0; round < 3; round++) {
             log.write(List.of(event("f" + round)));
             try {

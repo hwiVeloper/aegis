@@ -14,7 +14,7 @@ import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import kr.co.hectofinancial.common.detection.ops.RedisJobLock;
 import java.time.Clock;
-import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -26,21 +26,22 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 
 /**
- * Block history, manual block/release and Oracle-to-Redis sync (R26). Needs both a {@link DataSource} and the
+ * Block history, manual block/release and Oracle-to-Redis sync (R26). Needs both a {@link DetectionDatabase} and the
  * detection Redis nodes; runs before the log-only fallbacks (R15) so {@link BlockService} is the
  * {@link BlockRecorder} whenever it can be.
  */
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
-        DetectionAutoConfiguration.class, DetectionEvidenceAutoConfiguration.class}, before = DetectionFallbackAutoConfiguration.class)
+        DetectionAutoConfiguration.class, DetectionJdbcAutoConfiguration.class,
+        DetectionEvidenceAutoConfiguration.class}, before = DetectionFallbackAutoConfiguration.class)
 @EnableConfigurationProperties(DetectionProperties.class)
 @ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
-@ConditionalOnBean({DataSource.class, DetectionRedisNodes.class})
+@ConditionalOnBean({DetectionDatabase.class, DetectionRedisNodes.class})
 public class DetectionBlockAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    BlockRepository detectionBlockRepository(DataSource dataSource, ObjectProvider<Clock> clock) {
-        return new BlockRepository(dataSource, clock.getIfAvailable(Clock::systemUTC));
+    BlockRepository detectionBlockRepository(DetectionDatabase db, ObjectProvider<Clock> clock) {
+        return new BlockRepository(db.dataSource(), db.tables(), clock.getIfAvailable(Clock::systemUTC));
     }
 
     @Bean

@@ -12,6 +12,7 @@ import kr.co.hectofinancial.common.detection.identity.ClientIdentityResolver;
 import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
 import kr.co.hectofinancial.common.detection.identity.DefaultClientIdentityResolver;
 import kr.co.hectofinancial.common.detection.identity.SubjectHasher;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionMetrics;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
@@ -187,11 +188,12 @@ public class DetectionAutoConfiguration {
         @Bean
         FilterRegistrationBean<PreAuthDetectionFilter> detectionPreAuthFilter(DetectionEngine engine,
                 ClientIdentityResolver resolver, RequestPathMatcher matcher, DetectionProperties props,
-                DetectionResponseWriter writer) {
+                DetectionResponseWriter writer, ObjectProvider<DetectionActivation> activation) {
             FilterRegistrationBean<PreAuthDetectionFilter> reg = new FilterRegistrationBean<>(
                     new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer,
                             props.getAdmin().isEnabled() ? props.getAdmin().getBasePath() : null,
-                            props.getWeb().isDeferDeviceThrottle()));
+                            props.getWeb().isDeferDeviceThrottle(),
+                            activation.getIfAvailable(DetectionActivation::new)));
             reg.setName("detectionPreAuthFilter");
             reg.addUrlPatterns("/*");
             reg.setDispatcherTypes(DispatcherType.REQUEST);
@@ -202,8 +204,10 @@ public class DetectionAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean
         PostAuthDetectionInterceptor detectionPostAuthInterceptor(DetectionEngine engine,
-                ClientIdentityResolver resolver, DetectionResponseWriter writer) {
-            return new PostAuthDetectionInterceptor(engine, resolver, writer);
+                ClientIdentityResolver resolver, DetectionResponseWriter writer,
+                ObjectProvider<DetectionActivation> activation) {
+            return new PostAuthDetectionInterceptor(engine, resolver, writer,
+                    activation.getIfAvailable(DetectionActivation::new));
         }
 
         @Bean

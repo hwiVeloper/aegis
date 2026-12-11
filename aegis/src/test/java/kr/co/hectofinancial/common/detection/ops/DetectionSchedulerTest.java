@@ -192,4 +192,79 @@ class DetectionSchedulerTest {
         assertThatThrownBy(() -> s.scheduleCron("c", () -> { }, "nonsense"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void taskNames_listsRegistrations_andCancelStopsOneTask() throws Exception {
+        DetectionScheduler s = started();
+        try {
+            AtomicInteger a = new AtomicInteger();
+            AtomicInteger b = new AtomicInteger();
+            s.scheduleWithFixedDelay("a", a::incrementAndGet, 10);
+            s.scheduleWithFixedDelay("b", b::incrementAndGet, 10);
+            s.scheduleCron("c", () -> { }, "0 0 3 * * *");
+            assertThat(s.taskNames()).containsExactly("a", "b", "c");
+            await(() -> a.get() >= 1);
+
+            s.cancel("a");
+            assertThat(s.taskNames()).containsExactly("b", "c");
+            Thread.sleep(50); // a run that was already executing may finish
+            int frozen = a.get();
+            int bBefore = b.get();
+            await(() -> b.get() >= bBefore + 3);
+            assertThat(a.get()).isEqualTo(frozen);
+        } finally {
+            s.stop();
+        }
+    }
+
+    @Test
+    void cancel_beforeStart_taskNeverRuns() throws Exception {
+        DetectionScheduler s = new DetectionScheduler();
+        AtomicInteger runs = new AtomicInteger();
+        s.scheduleWithFixedDelay("x", runs::incrementAndGet, 5);
+        s.cancel("x");
+        s.start();
+        try {
+            Thread.sleep(60);
+            assertThat(runs.get()).isZero();
+            assertThat(s.taskNames()).isEmpty();
+        } finally {
+            s.stop();
+        }
+    }
+
+    @Test
+    void disable_stopsEverything_andRefusesLaterWork() throws Exception {
+        DetectionScheduler s = started();
+        AtomicInteger runs = new AtomicInteger();
+        s.scheduleWithFixedDelay("t", runs::incrementAndGet, 5);
+        await(() -> runs.get() >= 1);
+
+        s.disable();
+        assertThat(s.isRunning()).isFalse();
+        assertThat(s.taskNames()).isEmpty();
+        s.scheduleWithFixedDelay("late", runs::incrementAndGet, 5);
+        s.scheduleCron("late-cron", runs::incrementAndGet, "* * * * * *");
+        assertThat(s.scheduleOnce("once", runs::incrementAndGet, 0)).isFalse();
+        s.start();
+        assertThat(s.isRunning()).isFalse();
+        assertThat(s.taskNames()).isEmpty();
+        int frozen = runs.get();
+        Thread.sleep(60);
+        assertThat(runs.get()).isEqualTo(frozen);
+    }
+
+    @Test
+    void disable_fromInsideATask_stopsTheScheduler() throws Exception {
+        DetectionScheduler s = started();
+        AtomicInteger runs = new AtomicInteger();
+        s.scheduleWithFixedDelay("other", runs::incrementAndGet, 5);
+        s.scheduleOnce("decider", s::disable, 20);
+        await(() -> !s.isRunning());
+        assertThat(s.isRunning()).isFalse();
+        assertThat(s.taskNames()).isEmpty();
+        int frozen = runs.get();
+        Thread.sleep(60);
+        assertThat(runs.get()).isEqualTo(frozen);
+    }
 }

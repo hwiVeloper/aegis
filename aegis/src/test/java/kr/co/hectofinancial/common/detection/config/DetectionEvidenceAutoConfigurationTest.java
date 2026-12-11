@@ -31,6 +31,7 @@ class DetectionEvidenceAutoConfigurationTest {
     private ApplicationContextRunner runner() {
         return new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionJdbcAutoConfiguration.class,
                         DetectionEvidenceAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
                 .withPropertyValues("detection.hmac-secret=s3cret",
                         "detection.evidence.fallback-file=" + dir.resolve("f.log").toString().replace('\\', '/'));
@@ -59,6 +60,7 @@ class DetectionEvidenceAutoConfigurationTest {
     void defaultFallbackFile_includesServerId() {
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionJdbcAutoConfiguration.class,
                         DetectionEvidenceAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))
                 .withPropertyValues("detection.hmac-secret=s3cret", "detection.server-id=jeus 1")
                 .withUserConfiguration(Ds.class).run(ctx -> {

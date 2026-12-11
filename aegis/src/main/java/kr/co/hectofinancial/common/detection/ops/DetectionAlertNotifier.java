@@ -18,4 +18,11 @@ public interface DetectionAlertNotifier {
     /** An admin audit row could not be written; the admin action itself is not rolled back. */
     default void adminAuditFailed(String detail) {
     }
+
+    /**
+     * The startup table check found tables or columns of the library missing: detection is switched off (nothing is
+     * evaluated, written or scheduled) until the application is restarted with the tables in place.
+     */
+    default void detectionInactive(String reason) {
+    }
 }

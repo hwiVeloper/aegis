@@ -1,6 +1,9 @@
 package kr.co.hectofinancial.demo.config;
 
+import kr.co.hectofinancial.common.detection.config.DetectionProperties;
+import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
@@ -11,6 +14,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.EncodedResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -18,8 +22,9 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import redis.embedded.RedisServer;
 
 /**
- * Local run without external infrastructure: two embedded Redis servers and an in-memory H2 (Oracle mode) with
- * {@code detection/schema-oracle.sql} applied. Active only with {@code --spring.profiles.active=local}; the two
+ * Local run without external infrastructure: two embedded Redis servers and an in-memory H2 (Oracle mode) with the
+ * DDL template {@code detection/schema-oracle.sql} rendered for {@code detection.jdbc.schema}/{@code table-prefix} and
+ * applied. Active only with {@code --spring.profiles.active=local}; the two
  * libraries are {@code developmentOnly}, so this class is inert (and never loaded) in the WAR.
  */
 @Configuration(proxyBeanMethods = false)
@@ -34,12 +39,21 @@ public class LocalInfraConfig {
     }
 
     @Bean
-    DataSource dataSource() throws Exception {
+    DataSource dataSource(Environment env) throws Exception {
         DriverManagerDataSource ds = new DriverManagerDataSource(
                 "jdbc:h2:mem:detection;MODE=Oracle;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=TRUE", "sa", "");
+        String schema = env.getProperty("detection.jdbc.schema", "");
+        String prefix = env.getProperty("detection.jdbc.table-prefix", DetectionProperties.Jdbc.DEFAULT_TABLE_PREFIX);
+        String template = new ClassPathResource("detection/schema-oracle.sql").getContentAsString(StandardCharsets.UTF_8);
+        String ddl = DetectionTables.renderDdl(template, schema, prefix); // also validates both values
         try (var c = ds.getConnection()) {
+            if (!schema.isBlank()) {
+                try (var st = c.createStatement()) {
+                    st.execute("CREATE SCHEMA IF NOT EXISTS " + schema);
+                }
+            }
             ScriptUtils.executeSqlScript(c,
-                    new EncodedResource(new ClassPathResource("detection/schema-oracle.sql"), "UTF-8"));
+                    new EncodedResource(new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)), "UTF-8"));
         }
         return ds;
     }

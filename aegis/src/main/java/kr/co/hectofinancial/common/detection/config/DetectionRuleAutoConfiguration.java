@@ -1,11 +1,12 @@
 package kr.co.hectofinancial.common.detection.config;
 
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import kr.co.hectofinancial.common.detection.rule.JdbcRuleProvider;
 import kr.co.hectofinancial.common.detection.rule.PropertiesRuleProvider;
 import kr.co.hectofinancial.common.detection.rule.RuleAdminService;
-import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -18,13 +19,14 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * DB-managed rules. Runs before the log-only fallbacks (R15) so {@link JdbcRuleProvider} wins over the properties
- * provider whenever a {@link DataSource} exists; the properties provider then only supplies seed values.
+ * provider whenever a {@link DetectionDatabase} exists; the properties provider then only supplies seed values.
  */
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
-        DetectionAutoConfiguration.class}, before = DetectionFallbackAutoConfiguration.class)
+        DetectionAutoConfiguration.class, DetectionJdbcAutoConfiguration.class},
+        before = DetectionFallbackAutoConfiguration.class)
 @EnableConfigurationProperties(DetectionProperties.class)
 @ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
-@ConditionalOnBean(DataSource.class)
+@ConditionalOnBean(DetectionDatabase.class)
 public class DetectionRuleAutoConfiguration {
 
     /** Nested so it is registered before the admin bean below, whose condition depends on it. */
@@ -33,18 +35,18 @@ public class DetectionRuleAutoConfiguration {
 
         @Bean
         @ConditionalOnMissingBean(kr.co.hectofinancial.common.detection.rule.RuleProvider.class)
-        JdbcRuleProvider detectionJdbcRuleProvider(DataSource dataSource, DetectionProperties props,
-                DetectionScheduler scheduler) {
-            return new JdbcRuleProvider(dataSource, new PropertiesRuleProvider(props), scheduler,
-                    props.getSchedule().getRuleRefreshMs());
+        JdbcRuleProvider detectionJdbcRuleProvider(DetectionDatabase db, DetectionProperties props,
+                DetectionScheduler scheduler, DetectionActivation activation) {
+            return new JdbcRuleProvider(db.dataSource(), db.tables(), new PropertiesRuleProvider(props), scheduler,
+                    props.getSchedule().getRuleRefreshMs(), activation);
         }
     }
 
     @Bean
     @ConditionalOnBean(JdbcRuleProvider.class)
     @ConditionalOnMissingBean
-    RuleAdminService detectionRuleAdminService(DataSource dataSource, JdbcRuleProvider provider,
+    RuleAdminService detectionRuleAdminService(DetectionDatabase db, JdbcRuleProvider provider,
             DetectionAlertNotifier alert) {
-        return new RuleAdminService(dataSource, provider, alert);
+        return new RuleAdminService(db.dataSource(), db.tables(), provider, alert);
     }
 }

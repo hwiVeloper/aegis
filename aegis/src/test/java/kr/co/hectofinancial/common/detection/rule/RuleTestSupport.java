@@ -1,5 +1,6 @@
 package kr.co.hectofinancial.common.detection.rule;
 
+import kr.co.hectofinancial.common.detection.support.DbTestSupport;
 import kr.co.hectofinancial.common.detection.config.DetectionProperties;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import javax.sql.DataSource;
@@ -15,6 +16,6 @@ final class RuleTestSupport {
     }
 
     static JdbcRuleProvider provider(DataSource ds, DetectionScheduler scheduler, long refreshMs) {
-        return new JdbcRuleProvider(ds, new PropertiesRuleProvider(props()), scheduler, refreshMs);
+        return new JdbcRuleProvider(ds, DbTestSupport.tables(), new PropertiesRuleProvider(props()), scheduler, refreshMs);
     }
 }

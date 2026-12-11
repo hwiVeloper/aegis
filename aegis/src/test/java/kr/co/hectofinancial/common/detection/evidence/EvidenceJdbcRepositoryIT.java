@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 class EvidenceJdbcRepositoryIT {
 
     private final JdbcTemplate jdbc = new JdbcTemplate(DbTestSupport.dataSource());
-    private final EvidenceJdbcRepository repo = new EvidenceJdbcRepository(DbTestSupport.dataSource());
+    private final EvidenceJdbcRepository repo = new EvidenceJdbcRepository(DbTestSupport.dataSource(), DbTestSupport.tables());
 
     @BeforeEach
     void clean() {
@@ -90,7 +90,7 @@ class EvidenceJdbcRepositoryIT {
 
     @Test
     void autoCommitFalsePool_evidencePersists() {
-        EvidenceJdbcRepository strict = new EvidenceJdbcRepository(DbTestSupport.strictPool(DbTestSupport.dataSource()));
+        EvidenceJdbcRepository strict = new EvidenceJdbcRepository(DbTestSupport.strictPool(DbTestSupport.dataSource()), DbTestSupport.tables());
         strict.insertBatch(List.of(event("s1"), event("s2")));
         assertThat(strict.insertIgnoringDuplicates(List.of(event("s2"), event("s3")))).isEqualTo(1);
         assertThat(repo.countAll()).isEqualTo(3);

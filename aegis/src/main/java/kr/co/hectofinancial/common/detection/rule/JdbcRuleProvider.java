@@ -2,6 +2,7 @@ package kr.co.hectofinancial.common.detection.rule;
 
 import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.RuleMode;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -15,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.InitializingBean;
@@ -24,13 +26,21 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Rules held in {@code DTC_RULE}. The properties-based provider only supplies seed values: it is used (a) to insert
- * missing rows and (b) as the in-memory starting point, so the engine has rules even when the DB is unreachable at
- * startup. A periodic refresh (private {@link DetectionScheduler}) picks up changes made by other servers.
+ * Rules held in the RULE table ({@link DetectionTables#rule()}). The properties-based provider only supplies seed
+ * values: it is used (a) to insert missing rows and (b) as the in-memory starting point, so the engine has rules even
+ * when the DB is unreachable at startup. A periodic refresh (private {@link DetectionScheduler}) picks up changes made
+ * by other servers.
  */
 public class JdbcRuleProvider implements RuleProvider, InitializingBean {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcRuleProvider.class);
+
+    /**
+     * Every RULE column the library reads or writes, in insert order. The startup table check selects exactly these,
+     * so a change here is checked automatically.
+     */
+    public static final List<String> COLUMNS = List.of("RULE_ID", "ENABLED", "RULE_MODE", "THRESHOLD",
+            "WINDOW_SECONDS", "PARAMS_JSON", "UPDATED_BY", "UPDATED_AT");
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -40,8 +50,19 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
     private final long refreshMs;
     private volatile Map<RuleId, RuleDefinition> rules;
     private volatile boolean seeded;
+    private final String table;
+    private final DetectionActivation activation;
 
-    public JdbcRuleProvider(DataSource dataSource, RuleProvider seed, DetectionScheduler scheduler, long refreshMs) {
+    public JdbcRuleProvider(DataSource dataSource, DetectionTables tables, RuleProvider seed,
+            DetectionScheduler scheduler, long refreshMs) {
+        this(dataSource, tables, seed, scheduler, refreshMs, new DetectionActivation());
+    }
+
+    /** @param activation while inactive nothing is read, seeded or scheduled (rules stay the seed values) */
+    public JdbcRuleProvider(DataSource dataSource, DetectionTables tables, RuleProvider seed,
+            DetectionScheduler scheduler, long refreshMs, DetectionActivation activation) {
+        this.activation = activation;
+        this.table = tables.rule();
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(10);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -58,9 +79,15 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
         return m;
     }
 
-    /** Seeds missing rows and loads the DB state; never fails startup (WARN, retried by the schedule). */
+    /**
+     * Seeds missing rows and loads the DB state; never fails startup (WARN, retried by the schedule). Does nothing
+     * when aegis is inactive (tables missing).
+     */
     @Override
     public void afterPropertiesSet() {
+        if (!activation.isActive()) {
+            return;
+        }
         sync();
         if (scheduler != null) {
             scheduler.scheduleWithFixedDelay("rule-refresh", this::sync, refreshMs);
@@ -68,6 +95,9 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
     }
 
     private void sync() {
+        if (!activation.isActive()) {
+            return;
+        }
         if (!seeded) {
             try {
                 seedIfMissing();
@@ -80,16 +110,15 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
 
     /** Inserts seed rules whose RULE_ID is not in the table yet; existing rows are never touched. */
     public void seedIfMissing() {
-        Set<String> existing = new HashSet<>(jdbc.queryForList("SELECT RULE_ID FROM DTC_RULE", String.class));
+        Set<String> existing = new HashSet<>(jdbc.queryForList("SELECT RULE_ID FROM " + table, String.class));
         afterExistenceCheck();
         for (RuleDefinition d : seed.all()) {
             if (existing.contains(d.id().name())) {
                 continue;
             }
             try {
-                tx.executeWithoutResult(s -> jdbc.update("INSERT INTO DTC_RULE (RULE_ID, ENABLED, RULE_MODE, "
-                        + "THRESHOLD, WINDOW_SECONDS, PARAMS_JSON, UPDATED_BY, UPDATED_AT) VALUES (?,?,?,?,?,?,?,?)",
-                        ps -> bind(ps, d)));
+                tx.executeWithoutResult(s -> jdbc.update("INSERT INTO " + table + " (" + String.join(", ", COLUMNS)
+                        + ") VALUES (?,?,?,?,?,?,?,?)", ps -> bind(ps, d)));
             } catch (DuplicateKeyException e) {
                 // another server seeded this rule first; its row wins
             }
@@ -123,7 +152,7 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
             Map<RuleId, RuleDefinition> next = new EnumMap<>(RuleId.class);
             next.putAll(seedMap());
             Map<RuleId, RuleDefinition> current = rules;
-            jdbc.query("SELECT RULE_ID, ENABLED, RULE_MODE, THRESHOLD, WINDOW_SECONDS, PARAMS_JSON FROM DTC_RULE",
+            jdbc.query("SELECT RULE_ID, ENABLED, RULE_MODE, THRESHOLD, WINDOW_SECONDS, PARAMS_JSON FROM " + table,
                     rs -> {
                         String rid = rs.getString(1);
                         RuleId id = parseId(rid);
@@ -158,7 +187,7 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
         Long prev = lastRowWarn.get(String.valueOf(rid));
         if (prev == null || now - prev >= 60_000) {
             lastRowWarn.put(String.valueOf(rid), now);
-            LOG.warn("ignoring invalid DTC_RULE row {} ({}), keeping previous value", rid, e.toString());
+            LOG.warn("ignoring invalid {} row {} ({}), keeping previous value", table, rid, e.toString());
         }
     }
 

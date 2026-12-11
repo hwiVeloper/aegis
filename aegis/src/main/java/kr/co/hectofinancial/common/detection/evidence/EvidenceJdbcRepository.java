@@ -26,38 +26,49 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * JDBC access to {@code DTC_EVENT}. Timestamps are stored and read as UTC irrespective of the JVM zone. Free-text
- * columns are truncated to their width in <em>bytes</em> (Oracle VARCHAR2 defaults to byte semantics) so one oversized
- * value can never fail a whole batch.
+ * JDBC access to the EVENT table ({@link DetectionTables#event()}). Timestamps are stored and read as UTC irrespective
+ * of the JVM zone. Free-text columns are truncated to their width in <em>bytes</em> (Oracle VARCHAR2 defaults to byte
+ * semantics) so one oversized value can never fail a whole batch.
  */
 public class EvidenceJdbcRepository {
 
-    static final String INSERT = "INSERT INTO DTC_EVENT (EVENT_ID, OCCURRED_AT, SERVER_ID, DIMENSION, SUBJECT_HASH, "
-            + "CLIENT_IP, DEVICE_HASH, APP_VERSION, OS, OS_VERSION, USER_AGENT, HTTP_METHOD, REQUEST_PATH, RULE_ID, "
-            + "RULE_MODE, OBSERVED, THRESHOLD, PREV_STAGE, NEW_STAGE, ACTION, WOULD_BE_ACTION, TRACE_ID, DETAIL) "
-            + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+    /**
+     * Every EVENT column the library reads or writes, in bind order. The startup table check selects exactly these,
+     * so a change here is checked automatically.
+     */
+    public static final List<String> COLUMNS = List.of("EVENT_ID", "OCCURRED_AT", "SERVER_ID", "DIMENSION",
+            "SUBJECT_HASH", "CLIENT_IP", "DEVICE_HASH", "APP_VERSION", "OS", "OS_VERSION", "USER_AGENT", "HTTP_METHOD",
+            "REQUEST_PATH", "RULE_ID", "RULE_MODE", "OBSERVED", "THRESHOLD", "PREV_STAGE", "NEW_STAGE", "ACTION",
+            "WOULD_BE_ACTION", "TRACE_ID", "DETAIL");
+    private static final String SELECT_COLUMNS = String.join(", ", COLUMNS);
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final DetectionTables tables;
+    private final String insertSql;
 
-    public EvidenceJdbcRepository(DataSource dataSource) {
-        this(dataSource, 10);
+    public EvidenceJdbcRepository(DataSource dataSource, DetectionTables tables) {
+        this(dataSource, tables, 10);
     }
 
     /**
      * Writes run in explicit transactions so a pool with auto-commit=false cannot discard evidence (R17). The
      * transaction manager is private and bound to exactly this DataSource, never a host-provided one.
      */
-    public EvidenceJdbcRepository(DataSource dataSource, int queryTimeoutSeconds) {
-        this(dataSource, queryTimeoutSeconds, Clock.systemUTC());
+    public EvidenceJdbcRepository(DataSource dataSource, DetectionTables tables, int queryTimeoutSeconds) {
+        this(dataSource, tables, queryTimeoutSeconds, Clock.systemUTC());
     }
 
-    public EvidenceJdbcRepository(DataSource dataSource, int queryTimeoutSeconds, Clock clock) {
+    public EvidenceJdbcRepository(DataSource dataSource, DetectionTables tables, int queryTimeoutSeconds,
+            Clock clock) {
         this.clock = clock;
+        this.tables = tables;
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(queryTimeoutSeconds);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        this.insertSql = "INSERT INTO " + tables.event() + " (" + SELECT_COLUMNS + ") VALUES ("
+                + String.join(",", java.util.Collections.nCopies(COLUMNS.size(), "?")) + ")";
     }
 
     /** All-or-nothing from the caller's view: any exception means the caller must treat the whole batch as unsaved. */
@@ -65,7 +76,7 @@ public class EvidenceJdbcRepository {
         if (events.isEmpty()) {
             return;
         }
-        tx.executeWithoutResult(s -> jdbc.batchUpdate(INSERT, events, events.size(), (ps, e) -> bind(ps, e)));
+        tx.executeWithoutResult(s -> jdbc.batchUpdate(insertSql, events, events.size(), (ps, e) -> bind(ps, e)));
     }
 
     /** Row-by-row insert that skips rows whose EVENT_ID already exists. Returns the number of newly inserted rows. */
@@ -73,7 +84,7 @@ public class EvidenceJdbcRepository {
         int inserted = 0;
         for (DetectionEvent e : events) {
             try {
-                tx.executeWithoutResult(s -> jdbc.update(INSERT, ps -> bind(ps, e)));
+                tx.executeWithoutResult(s -> jdbc.update(insertSql, ps -> bind(ps, e)));
                 inserted++;
             } catch (DuplicateKeyException dup) {
                 // already stored
@@ -86,7 +97,7 @@ public class EvidenceJdbcRepository {
     static final Duration SAME_BLOCK_WINDOW = Duration.ofSeconds(5);
 
     /**
-     * Inserts a SYSTEM {@code DTC_BLOCK} row from a fallback BLOCK line unless an equal SYSTEM row (same dimension,
+     * Inserts a SYSTEM BLOCK-table row from a fallback BLOCK line unless an equal SYSTEM row (same dimension,
      * subject and block type, started within {@link #SAME_BLOCK_WINDOW}) already exists, so a retried snapshot or a row
      * that another path wrote meanwhile never duplicates. Returns true when a row was inserted.
      */
@@ -96,8 +107,9 @@ public class EvidenceJdbcRepository {
         }
         Calendar utc = utc();
         Boolean inserted = tx.execute(s -> {
-            Long existing = jdbc.query("SELECT COUNT(*) FROM DTC_BLOCK WHERE DIMENSION = ? AND SUBJECT_HASH = ? "
-                    + "AND BLOCK_TYPE = ? AND CREATED_BY = 'SYSTEM' AND STARTED_AT >= ? AND STARTED_AT <= ?", ps -> {
+            Long existing = jdbc.query("SELECT COUNT(*) FROM " + tables.block()
+                    + " WHERE DIMENSION = ? AND SUBJECT_HASH = ? AND BLOCK_TYPE = ? AND CREATED_BY = 'SYSTEM'"
+                    + " AND STARTED_AT >= ? AND STARTED_AT <= ?", ps -> {
                         ps.setString(1, b.dimension().name());
                         ps.setString(2, b.subjectHash());
                         ps.setString(3, b.blockType().name());
@@ -107,8 +119,8 @@ public class EvidenceJdbcRepository {
             if (existing != null && existing > 0) {
                 return false;
             }
-            jdbc.update("INSERT INTO DTC_BLOCK (DIMENSION, SUBJECT_HASH, BLOCK_TYPE, CAUSE_RULE, STARTED_AT, EXPIRES_AT, "
-                    + "CREATED_BY, HIT_COUNT) VALUES (?,?,?,?,?,?,'SYSTEM',0)", ps -> {
+            jdbc.update("INSERT INTO " + tables.block() + " (DIMENSION, SUBJECT_HASH, BLOCK_TYPE, CAUSE_RULE, "
+                    + "STARTED_AT, EXPIRES_AT, CREATED_BY, HIT_COUNT) VALUES (?,?,?,?,?,?,'SYSTEM',0)", ps -> {
                         ps.setString(1, b.dimension().name());
                         ps.setString(2, b.subjectHash());
                         ps.setString(3, b.blockType().name());
@@ -130,12 +142,12 @@ public class EvidenceJdbcRepository {
     }
 
     public long countAll() {
-        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM DTC_EVENT", Long.class);
+        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM " + tables.event(), Long.class);
         return n == null ? 0 : n;
     }
 
     public Instant findOccurredAt(String eventId) {
-        return jdbc.query("SELECT OCCURRED_AT FROM DTC_EVENT WHERE EVENT_ID = ?", rs -> {
+        return jdbc.query("SELECT OCCURRED_AT FROM " + tables.event() + " WHERE EVENT_ID = ?", rs -> {
             if (!rs.next()) {
                 return null;
             }
@@ -191,20 +203,16 @@ public class EvidenceJdbcRepository {
             where.append(" AND ACTION = ?");
             args.add(q.action().name());
         }
-        Long total = jdbc.query("SELECT COUNT(*) FROM DTC_EVENT" + where, ps -> bindAll(ps, args),
+        Long total = jdbc.query("SELECT COUNT(*) FROM " + tables.event() + where, ps -> bindAll(ps, args),
                 rs -> rs.next() ? rs.getLong(1) : 0L);
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add((long) q.page() * size);
         pageArgs.add(size);
-        List<DetectionEvent> items = jdbc.query("SELECT " + SELECT_COLUMNS + " FROM DTC_EVENT" + where
+        List<DetectionEvent> items = jdbc.query("SELECT " + SELECT_COLUMNS + " FROM " + tables.event() + where
                 + " ORDER BY OCCURRED_AT DESC, EVENT_ID OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
                 ps -> bindAll(ps, pageArgs), (rs, i) -> map(rs));
         return new PageResponse<>(items, q.page(), size, total == null ? 0 : total);
     }
-
-    private static final String SELECT_COLUMNS = "EVENT_ID, OCCURRED_AT, SERVER_ID, DIMENSION, SUBJECT_HASH, "
-            + "CLIENT_IP, DEVICE_HASH, APP_VERSION, OS, OS_VERSION, USER_AGENT, HTTP_METHOD, REQUEST_PATH, RULE_ID, "
-            + "RULE_MODE, OBSERVED, THRESHOLD, PREV_STAGE, NEW_STAGE, ACTION, WOULD_BE_ACTION, TRACE_ID, DETAIL";
 
     private static void bindAll(PreparedStatement ps, List<Object> args) throws SQLException {
         Calendar utc = utc();

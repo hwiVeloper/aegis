@@ -2,6 +2,7 @@ package kr.co.hectofinancial.common.detection.evidence;
 
 import kr.co.hectofinancial.common.detection.config.DetectionProperties;
 import kr.co.hectofinancial.common.detection.engine.DetectionEventSink;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionMetrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -17,7 +18,8 @@ import org.springframework.context.SmartLifecycle;
 /**
  * Bounded queue + single daemon worker doing JDBC batch inserts. No event is dropped silently: queue overflow, a
  * stopped writer and database failures all divert to the fallback file; only if that also fails is the event content
- * written to the application log at ERROR (last resort) and an alert raised.
+ * written to the application log at ERROR (last resort) and an alert raised. While aegis is inactive (tables missing,
+ * {@link DetectionActivation}) nothing is written anywhere and no worker thread is started.
  */
 public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
 
@@ -31,6 +33,7 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
     private final BlockingQueue<DetectionEvent> queue;
     private final int batchSize;
     private final long flushIntervalMs;
+    private final DetectionActivation activation;
 
     private volatile boolean running;
     private volatile boolean stopped;
@@ -45,6 +48,13 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
 
     public AsyncEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog fallback,
             DetectionAlertNotifier alert, DetectionProperties.Evidence cfg, DetectionMetrics metrics) {
+        this(repo, fallback, alert, cfg, metrics, new DetectionActivation());
+    }
+
+    public AsyncEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog fallback,
+            DetectionAlertNotifier alert, DetectionProperties.Evidence cfg, DetectionMetrics metrics,
+            DetectionActivation activation) {
+        this.activation = activation;
         this.repo = repo;
         this.fallback = fallback;
         this.alert = alert;
@@ -57,7 +67,7 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
 
     @Override
     public void publish(DetectionEvent e) {
-        if (e == null) {
+        if (e == null || !activation.isActive()) {
             return;
         }
         try {
@@ -96,6 +106,9 @@ public class AsyncEvidenceWriter implements DetectionEventSink, SmartLifecycle {
         }
         stopped = false;
         running = true;
+        if (!activation.isActive()) {
+            return; // nothing will ever be published: no thread
+        }
         worker = new Thread(this::runLoop, "detection-evidence-writer");
         worker.setDaemon(true);
         worker.start();

@@ -47,6 +47,7 @@ class DetectionBlockAutoConfigurationTest {
     private ApplicationContextRunner runner() {
         return new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionJdbcAutoConfiguration.class,
                         DetectionRuleAutoConfiguration.class, DetectionBlockAutoConfiguration.class,
                         DetectionFallbackAutoConfiguration.class))
                 .withPropertyValues("detection.hmac-secret=s3cret");

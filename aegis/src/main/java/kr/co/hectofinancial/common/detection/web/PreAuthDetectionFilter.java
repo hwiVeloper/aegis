@@ -7,6 +7,7 @@ import kr.co.hectofinancial.common.detection.engine.RequestInfo;
 import kr.co.hectofinancial.common.detection.identity.ClientIdentity;
 import kr.co.hectofinancial.common.detection.identity.ClientIdentityResolver;
 import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.rule.RequestPathMatcher;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -23,7 +24,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.UrlPathHelper;
 
-/** Phase 1: IP and device checks before authentication. Fail-open on any detection error. */
+/**
+ * Phase 1: IP and device checks before authentication. Fail-open on any detection error. While aegis is inactive
+ * ({@link DetectionActivation}) every request passes untouched.
+ */
 public class PreAuthDetectionFilter extends OncePerRequestFilter {
 
     /** Set when the request is excluded (admin path, excluded path or IP); the interceptor then does nothing. */
@@ -55,6 +59,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     private final String adminBasePath;
     /** R39: park a DEVICE-only throttle until post-auth (true) or reject it here, before host authentication. */
     private final boolean deferDeviceThrottle;
+    private final DetectionActivation activation;
     private volatile ExcludedIps excludedIps = new ExcludedIps(List.of(), ip -> false);
 
     /** Canonical/CIDR matcher of {@code exclusions.ips} (M5), rebuilt only when the list changes. */
@@ -75,6 +80,14 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
             RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer,
             String adminBasePath, boolean deferDeviceThrottle) {
+        this(engine, resolver, matcher, exclusions, writer, adminBasePath, deferDeviceThrottle,
+                new DetectionActivation());
+    }
+
+    public PreAuthDetectionFilter(DetectionEngine engine, ClientIdentityResolver resolver,
+            RequestPathMatcher matcher, DetectionProperties.Exclusions exclusions, DetectionResponseWriter writer,
+            String adminBasePath, boolean deferDeviceThrottle, DetectionActivation activation) {
+        this.activation = activation;
         this.deferDeviceThrottle = deferDeviceThrottle;
         this.adminBasePath = adminBasePath == null || adminBasePath.isBlank() ? null
                 : (adminBasePath.endsWith("/") ? adminBasePath.substring(0, adminBasePath.length() - 1)
@@ -128,6 +141,10 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
+        if (!activation.isActive()) {
+            chain.doFilter(req, res);
+            return;
+        }
         Decision decision = Decision.allow();
         try {
             String path = pathOf(req);

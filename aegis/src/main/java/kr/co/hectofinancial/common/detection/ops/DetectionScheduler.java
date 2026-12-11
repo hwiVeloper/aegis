@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,13 +24,46 @@ import org.springframework.scheduling.support.CronExpression;
  * they begin running when the scheduler is started (the executor is created in {@link #start()}, so the scheduler
  * can be stopped and started again). A task failure never cancels its schedule; failures are logged at most once
  * per minute per task name. Cron expressions are evaluated in the JVM's default time zone.
+ *
+ * <p>{@link #disable()} (aegis inactive, see {@link DetectionActivation}) stops every task for good: registrations are
+ * dropped, the thread ends and later registrations, one-shot tasks and {@link #start()} are ignored.
  */
 public class DetectionScheduler implements SmartLifecycle, DisposableBean {
 
     private static final Logger LOG = LoggerFactory.getLogger(DetectionScheduler.class);
     private static final long LOG_INTERVAL_MS = 60_000;
 
-    private record Registration(String name, Runnable task, long delayMs, CronExpression cron) {
+    private static final class Registration {
+        final String name;
+        final Runnable task;
+        final long delayMs;
+        final CronExpression cron;
+        volatile boolean cancelled;
+        /** Fixed-delay tasks only; guarded by the scheduler lock. */
+        ScheduledFuture<?> future;
+
+        Registration(String name, Runnable task, long delayMs, CronExpression cron) {
+            this.name = name;
+            this.task = task;
+            this.delayMs = delayMs;
+            this.cron = cron;
+        }
+
+        String name() {
+            return name;
+        }
+
+        Runnable task() {
+            return task;
+        }
+
+        long delayMs() {
+            return delayMs;
+        }
+
+        CronExpression cron() {
+            return cron;
+        }
     }
 
     private final Object lock = new Object();
@@ -37,6 +71,7 @@ public class DetectionScheduler implements SmartLifecycle, DisposableBean {
     private final ConcurrentHashMap<String, long[]> lastLog = new ConcurrentHashMap<>();
     private final Clock clock;
     private ScheduledExecutorService executor;
+    private boolean disabled; // guarded by lock
 
     public DetectionScheduler() {
         this(Clock.systemDefaultZone());
@@ -82,6 +117,10 @@ public class DetectionScheduler implements SmartLifecycle, DisposableBean {
 
     private void register(Registration r) {
         synchronized (lock) {
+            if (disabled) {
+                LOG.debug("scheduled task '{}' ignored: detection scheduler is disabled", r.name());
+                return;
+            }
             registrations.add(r);
             if (executor != null) {
                 activate(executor, r);
@@ -91,7 +130,7 @@ public class DetectionScheduler implements SmartLifecycle, DisposableBean {
 
     private void activate(ScheduledExecutorService exec, Registration r) {
         if (r.cron() == null) {
-            exec.scheduleWithFixedDelay(guarded(r), r.delayMs(), r.delayMs(), TimeUnit.MILLISECONDS);
+            r.future = exec.scheduleWithFixedDelay(guarded(r), r.delayMs(), r.delayMs(), TimeUnit.MILLISECONDS);
         } else {
             ZonedDateTime next = r.cron().next(ZonedDateTime.now(clock));
             if (next != null) {
@@ -111,6 +150,9 @@ public class DetectionScheduler implements SmartLifecycle, DisposableBean {
         long delay = delayMillis(clock.instant(), fire.toInstant());
         try {
             exec.schedule(() -> {
+                if (r.cancelled) {
+                    return;
+                }
                 if (clock.instant().isBefore(fire.toInstant())) {
                     scheduleFire(exec, r, fire);
                     return;
@@ -142,6 +184,9 @@ public class DetectionScheduler implements SmartLifecycle, DisposableBean {
 
     private Runnable guarded(Registration r) {
         return () -> {
+            if (r.cancelled) {
+                return;
+            }
             try {
                 r.task().run();
             } catch (Throwable t) {
@@ -165,10 +210,55 @@ public class DetectionScheduler implements SmartLifecycle, DisposableBean {
         }
     }
 
+    /** Names of the registered periodic tasks (fixed-delay and cron), in registration order. */
+    public List<String> taskNames() {
+        synchronized (lock) {
+            return registrations.stream().map(Registration::name).toList();
+        }
+    }
+
+    /** Removes every periodic task called {@code name}; a run already in progress finishes. */
+    public void cancel(String name) {
+        synchronized (lock) {
+            registrations.removeIf(r -> {
+                if (!r.name().equals(name)) {
+                    return false;
+                }
+                cancel(r);
+                return true;
+            });
+        }
+    }
+
+    private static void cancel(Registration r) {
+        r.cancelled = true;
+        if (r.future != null) {
+            r.future.cancel(false);
+        }
+    }
+
+    /**
+     * Stops all tasks permanently (aegis inactive): drops every registration, ends the scheduler thread (a task that
+     * is running, including the caller's own, is interrupted) and ignores everything registered or started later.
+     */
+    public void disable() {
+        synchronized (lock) {
+            disabled = true;
+            for (Registration r : registrations) {
+                cancel(r);
+            }
+            registrations.clear();
+            if (executor != null) {
+                executor.shutdownNow();
+                executor = null;
+            }
+        }
+    }
+
     @Override
     public void start() {
         synchronized (lock) {
-            if (executor != null) {
+            if (executor != null || disabled) {
                 return;
             }
             executor = Executors.newSingleThreadScheduledExecutor(r -> {

@@ -102,7 +102,7 @@ class SystemBlockRecordingIT {
     }
 
     private BlockService service(DataSource ds, SystemBlockWriter w) {
-        return new BlockService(new BlockRepository(ds), redis, mock(DetectionAlertNotifier.class),
+        return new BlockService(new BlockRepository(ds, DbTestSupport.tables()), redis, mock(DetectionAlertNotifier.class),
                 Clock.systemUTC(), 86400, w);
     }
 
@@ -169,7 +169,7 @@ class SystemBlockRecordingIT {
         assertThat(lines.get(0)).contains("\"type\":\"BLOCK\"").contains(hex(3)).contains("LONG_BLOCK");
         assertThat(fallbackLog.readAll()).as("a BLOCK line is not an evidence event").isEmpty();
 
-        EvidenceJdbcRepository repo = new EvidenceJdbcRepository(real);
+        EvidenceJdbcRepository repo = new EvidenceJdbcRepository(real, DbTestSupport.tables());
         EvidenceReimporter reimporter = new EvidenceReimporter(fallbackLog, repo, "srv-a");
         EvidenceReimporter.Result first = reimporter.reimport();
         assertThat(first.serverId()).isEqualTo("srv-a");
@@ -181,7 +181,7 @@ class SystemBlockRecordingIT {
                 .containsEntry("CAUSE_RULE", "R02").containsEntry("DIMENSION", "USER");
 
         // the same block line again (e.g. a retried snapshot): still one row
-        Instant started = new BlockRepository(real).findActive(Dimension.USER, hex(3), Instant.now()).get(0)
+        Instant started = new BlockRepository(real, DbTestSupport.tables()).findActive(Dimension.USER, hex(3), Instant.now()).get(0)
                 .startedAt();
         fallbackLog.writeBlock(FallbackBlock.of(Dimension.USER, hex(3), Stage.LONG_BLOCK, RuleId.R02, started,
                 started.plus(Duration.ofDays(1))));

@@ -11,6 +11,7 @@ import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -20,17 +21,17 @@ import org.springframework.scheduling.support.CronExpression;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Deletes {@code DTC_EVENT} rows older than the retention period (365 days by default, financial audit), in batches
- * of 10,000 rows, each in its own short transaction on a private transaction manager so Oracle undo stays small and a
- * pool with auto-commit=false still commits. Only {@code DTC_EVENT} is touched: block history, rule history and the
- * admin audit trail are never purged.
+ * Deletes EVENT-table rows ({@link DetectionTables#event()}) older than the retention period (365 days by default,
+ * financial audit), in batches of 10,000 rows, each in its own short transaction on a private transaction manager so
+ * Oracle undo stays small and a pool with auto-commit=false still commits. Only the EVENT table is touched: block
+ * history, rule history and the admin audit trail are never purged.
  *
  * <p>Scheduling (R19/R33): the cron tick takes the cross-server {@link RedisJobLock} "evidence-purge" and deletes
  * <em>one batch</em>; while rows remain the job re-arms itself as a one-shot task on the same scheduler, so rule
  * refresh and block sync interleave instead of waiting for a long purge. The run ends when a batch comes back short,
  * the 50 minute budget (checked before each batch) is used up, the thread is interrupted or the scheduler stops; the
  * lock is then released (compare-and-delete) and one audit row with the run total is written
- * ({@code DTC_ADMIN_AUDIT}: operator SYSTEM, action EVIDENCE_PURGE).
+ * (ADMIN_AUDIT table: operator SYSTEM, action EVIDENCE_PURGE, target = the EVENT table name).
  */
 public class EvidencePurgeJob implements DisposableBean {
 
@@ -69,18 +70,20 @@ public class EvidencePurgeJob implements DisposableBean {
     private final LongSupplier nanoTime;
     private final String deleteSql;
     private final DetectionScheduler scheduler;
+    private final String eventTable;
     private Run active; // the run driven by the scheduler; guarded by this
     /** Test seam: runs on the scheduler thread right after a follow-up batch was queued. */
     volatile Runnable afterBatchScheduled;
 
     /** @param scheduler may be null (tests call {@link #purge()} directly) */
-    public EvidencePurgeJob(DataSource dataSource, RedisJobLock lock, AdminAuditRepository audit, Clock clock,
-            int retentionDays, String cron, DetectionScheduler scheduler) {
-        this(dataSource, lock, audit, clock, retentionDays, cron, scheduler, BATCH_SIZE, MAX_RUN, System::nanoTime);
+    public EvidencePurgeJob(DataSource dataSource, DetectionTables tables, RedisJobLock lock,
+            AdminAuditRepository audit, Clock clock, int retentionDays, String cron, DetectionScheduler scheduler) {
+        this(dataSource, tables, lock, audit, clock, retentionDays, cron, scheduler, BATCH_SIZE, MAX_RUN,
+                System::nanoTime);
     }
 
-    EvidencePurgeJob(DataSource dataSource, RedisJobLock lock, AdminAuditRepository audit, Clock clock,
-            int retentionDays, String cron, DetectionScheduler scheduler, int batchSize, Duration maxRun,
+    EvidencePurgeJob(DataSource dataSource, DetectionTables tables, RedisJobLock lock, AdminAuditRepository audit,
+            Clock clock, int retentionDays, String cron, DetectionScheduler scheduler, int batchSize, Duration maxRun,
             LongSupplier nanoTime) {
         if (retentionDays < 1) {
             throw new IllegalArgumentException("evidence retention must be >= 1 day but was " + retentionDays);
@@ -96,7 +99,8 @@ public class EvidencePurgeJob implements DisposableBean {
         this.batchSize = batchSize;
         this.maxRun = maxRun;
         this.nanoTime = nanoTime;
-        this.deleteSql = "DELETE FROM DTC_EVENT WHERE OCCURRED_AT < ? AND ROWNUM <= " + batchSize;
+        this.eventTable = tables.event();
+        this.deleteSql = "DELETE FROM " + eventTable + " WHERE OCCURRED_AT < ? AND ROWNUM <= " + batchSize;
         this.scheduler = scheduler;
         if (scheduler != null) {
             scheduler.scheduleCron("evidence-purge", this::cronTick, cron);
@@ -234,9 +238,9 @@ public class EvidencePurgeJob implements DisposableBean {
         }
         boolean wasInterrupted = Thread.interrupted(); // JDBC / Redis calls below must not see the flag
         try {
-            LOG.info("evidence purge {}: deleted {} DTC_EVENT rows older than {}{}", r.result, r.total, r.cutoff,
+            LOG.info("evidence purge {}: deleted {} {} rows older than {}{}", r.result, r.total, eventTable, r.cutoff,
                     r.interrupted ? " (interrupted)" : "");
-            audit.record("SYSTEM", "EVIDENCE_PURGE", "DTC_EVENT",
+            audit.record("SYSTEM", "EVIDENCE_PURGE", eventTable,
                     "cutoff=" + r.cutoff + ",deleted=" + r.total + (r.timeLimit ? ",timeLimit=true" : "")
                             + (r.interrupted ? ",interrupted=true" : ""), r.result, null);
         } finally {

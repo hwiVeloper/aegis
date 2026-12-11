@@ -9,6 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import kr.co.hectofinancial.common.detection.config.DetectionProperties;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.support.DbTestSupport;
 import java.nio.file.Files;
@@ -47,12 +48,12 @@ class AsyncEvidenceWriterIT {
         cfg.setQueueCapacity(capacity);
         cfg.setBatchSize(batch);
         cfg.setFlushIntervalMs(flushMs);
-        return new AsyncEvidenceWriter(new EvidenceJdbcRepository(ds), fallback, alert, cfg);
+        return new AsyncEvidenceWriter(new EvidenceJdbcRepository(ds, DbTestSupport.tables()), fallback, alert, cfg);
     }
 
     @Test
     void batchesWithinFlushInterval() throws Exception {
-        EvidenceJdbcRepository repo = new EvidenceJdbcRepository(DbTestSupport.dataSource());
+        EvidenceJdbcRepository repo = new EvidenceJdbcRepository(DbTestSupport.dataSource(), DbTestSupport.tables());
         writer = writer(DbTestSupport.dataSource(), 100, 500, 1000);
         writer.start();
         for (int i = 0; i < 3; i++) {
@@ -63,6 +64,32 @@ class AsyncEvidenceWriterIT {
         }
         assertThat(repo.countAll()).isEqualTo(3);
         assertThat(fallback.readAll()).isEmpty();
+    }
+
+    @Test
+    void inactive_writesNothingAnywhere_andStartsNoThread() throws Exception {
+        DetectionProperties.Evidence cfg = new DetectionProperties.Evidence();
+        cfg.setFlushIntervalMs(10);
+        DetectionActivation activation = new DetectionActivation();
+        activation.deactivate("tables missing");
+        writer = new AsyncEvidenceWriter(new EvidenceJdbcRepository(DbTestSupport.dataSource(),
+                DbTestSupport.tables()), fallback, alert, cfg,
+                new kr.co.hectofinancial.common.detection.ops.DetectionMetrics(
+                        new io.micrometer.core.instrument.simple.SimpleMeterRegistry()), activation);
+        long workersBefore = writerThreads();
+        writer.start();
+        assertThat(writerThreads()).isEqualTo(workersBefore);
+        writer.publish(event());
+        writer.stop();
+        Thread.sleep(50);
+        assertThat(new EvidenceJdbcRepository(DbTestSupport.dataSource(), DbTestSupport.tables()).countAll()).isZero();
+        assertThat(fallback.readAll()).isEmpty();
+        verify(alert, never()).evidenceFallback(anyInt(), anyString());
+    }
+
+    private static long writerThreads() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> t.getName().equals("detection-evidence-writer") && t.isAlive()).count();
     }
 
     @Test
@@ -112,7 +139,7 @@ class AsyncEvidenceWriterIT {
 
     @Test
     void stop_drainsQueue() throws Exception {
-        EvidenceJdbcRepository repo = new EvidenceJdbcRepository(DbTestSupport.dataSource());
+        EvidenceJdbcRepository repo = new EvidenceJdbcRepository(DbTestSupport.dataSource(), DbTestSupport.tables());
         writer = writer(DbTestSupport.dataSource(), 1000, 7, 60_000);
         writer.start();
         for (int i = 0; i < 25; i++) {
@@ -130,7 +157,7 @@ class AsyncEvidenceWriterIT {
         writer.stop();
         writer.publish(event());
         assertThat(fallback.readAll()).hasSize(1);
-        assertThat(new EvidenceJdbcRepository(DbTestSupport.dataSource()).countAll()).isZero();
+        assertThat(new EvidenceJdbcRepository(DbTestSupport.dataSource(), DbTestSupport.tables()).countAll()).isZero();
     }
 
     @Test
@@ -141,7 +168,7 @@ class AsyncEvidenceWriterIT {
                 EvidenceFallbackLog.newObjectMapper());
         DetectionProperties.Evidence cfg = new DetectionProperties.Evidence();
         cfg.setQueueCapacity(1);
-        writer = new AsyncEvidenceWriter(new EvidenceJdbcRepository(DbTestSupport.dataSource()), bad, alert, cfg);
+        writer = new AsyncEvidenceWriter(new EvidenceJdbcRepository(DbTestSupport.dataSource(), DbTestSupport.tables()), bad, alert, cfg);
         writer.publish(event());
         writer.publish(event());
     }
@@ -165,7 +192,7 @@ class AsyncEvidenceWriterIT {
         });
         writer.publish(event("raced"));
         assertThat(fallback.readAll()).extracting(DetectionEvent::eventId).containsExactly("raced");
-        assertThat(new EvidenceJdbcRepository(DbTestSupport.dataSource()).countAll()).isZero();
+        assertThat(new EvidenceJdbcRepository(DbTestSupport.dataSource(), DbTestSupport.tables()).countAll()).isZero();
     }
 
     @Test

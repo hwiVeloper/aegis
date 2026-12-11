@@ -32,7 +32,7 @@ class EvidencePurgeJobIT {
     private final DataSource ds = DbTestSupport.dataSource();
     private final JdbcTemplate jdbc = new JdbcTemplate(ds);
     private final AdminAuditRepository audit =
-            new AdminAuditRepository(ds, Mockito.mock(DetectionAlertNotifier.class), clock);
+            new AdminAuditRepository(ds, DbTestSupport.tables(), Mockito.mock(DetectionAlertNotifier.class), clock);
 
     @BeforeEach
     void clean() {
@@ -41,7 +41,7 @@ class EvidencePurgeJobIT {
     }
 
     private EvidencePurgeJob job(String serverId) {
-        return new EvidencePurgeJob(ds, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", serverId), audit,
+        return new EvidencePurgeJob(ds, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:", serverId), audit,
                 clock, 365, "0 30 3 * * *", null);
     }
 
@@ -145,7 +145,7 @@ class EvidencePurgeJobIT {
                 throw new SQLException("db down");
             }
         };
-        EvidencePurgeJob job = new EvidencePurgeJob(broken, new RedisJobLock(BlockTestSupport.bothNodes(), "det:",
+        EvidencePurgeJob job = new EvidencePurgeJob(broken, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:",
                 "srv1"), audit, clock, 365, "0 30 3 * * *", null);
 
         assertThat(job.purge()).isZero();
@@ -164,7 +164,7 @@ class EvidencePurgeJobIT {
 
     private EvidencePurgeJob job(DataSource purgeDs, int batch, java.util.function.LongSupplier nano,
             DetectionScheduler scheduler, String cron) {
-        return new EvidencePurgeJob(purgeDs, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv1"), audit,
+        return new EvidencePurgeJob(purgeDs, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "srv1"), audit,
                 clock, 365, cron, scheduler, batch, Duration.ofMinutes(50), nano);
     }
 
@@ -316,13 +316,13 @@ class EvidencePurgeJobIT {
     @Test
     void auditFailureStillReleasesTheLock() {
         insertEvents(2, NOW.minus(400, ChronoUnit.DAYS));
-        AdminAuditRepository throwing = new AdminAuditRepository(ds, Mockito.mock(DetectionAlertNotifier.class), clock) {
+        AdminAuditRepository throwing = new AdminAuditRepository(ds, DbTestSupport.tables(), Mockito.mock(DetectionAlertNotifier.class), clock) {
             @Override
             public void record(String o, String a, String t, String p, String r, String ip) {
                 throw new IllegalStateException("audit down");
             }
         };
-        EvidencePurgeJob job = new EvidencePurgeJob(ds, new RedisJobLock(BlockTestSupport.bothNodes(), "det:",
+        EvidencePurgeJob job = new EvidencePurgeJob(ds, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:",
                 "srv1"), throwing, clock, 365, "0 30 3 * * *", null);
         try {
             job.purge();
@@ -335,7 +335,7 @@ class EvidencePurgeJobIT {
     @Test
     void retentionBelowOneDay_isRejected() {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> new EvidencePurgeJob(ds, new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"), audit,
+                () -> new EvidencePurgeJob(ds, DbTestSupport.tables(), new RedisJobLock(BlockTestSupport.bothNodes(), "det:", "s"), audit,
                         clock, 0, "0 30 3 * * *", null));
     }
 }

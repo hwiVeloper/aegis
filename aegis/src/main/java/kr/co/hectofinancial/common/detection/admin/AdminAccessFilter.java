@@ -1,6 +1,7 @@
 package kr.co.hectofinancial.common.detection.admin;
 
 import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,7 +20,8 @@ import org.springframework.web.util.UrlPathHelper;
  * Gate of the admin API (only the base-path subtree is handled): API key (constant-time), then client address
  * allow-list, then operator id. Fails closed: with no key configured every request is refused. Refusals are audited
  * (throttled) as {@code ACCESS_DENIED}. On success the operator id and canonical client IP are stored as request
- * attributes for the controller.
+ * attributes for the controller. While aegis is inactive ({@link DetectionActivation}: tables missing) every request is
+ * answered 503 {@code DETECTION_INACTIVE} before anything else, and nothing is audited (the tables may not exist).
  */
 public class AdminAccessFilter extends OncePerRequestFilter {
 
@@ -39,10 +41,17 @@ public class AdminAccessFilter extends OncePerRequestFilter {
     private final boolean denyAllIps;
     private final ClientIpResolver ipResolver;
     private final AdminAuditRepository audit;
+    private final DetectionActivation activation;
 
     /** @param allowedIps single IPs and CIDRs; empty = any address (the key is still required) */
     public AdminAccessFilter(String basePath, String apiKey, List<String> allowedIps, ClientIpResolver ipResolver,
             AdminAuditRepository audit) {
+        this(basePath, apiKey, allowedIps, ipResolver, audit, new DetectionActivation());
+    }
+
+    public AdminAccessFilter(String basePath, String apiKey, List<String> allowedIps, ClientIpResolver ipResolver,
+            AdminAuditRepository audit, DetectionActivation activation) {
+        this.activation = activation;
         this.basePath = normalize(basePath);
         this.apiKey = apiKey == null || apiKey.isBlank() ? null : apiKey.getBytes(StandardCharsets.UTF_8);
         this.ipResolver = ipResolver;
@@ -87,6 +96,11 @@ public class AdminAccessFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
+        if (!activation.isActive()) {
+            respond(res, 503, "DETECTION_INACTIVE",
+                    "detection is inactive: its database tables are missing (create them and restart)");
+            return;
+        }
         String clientIp = ipResolver.resolve(req);
         String path = PATHS.getPathWithinApplication(req);
         String operatorHeader = req.getHeader(HEADER_OPERATOR);
@@ -124,6 +138,10 @@ public class AdminAccessFilter extends OncePerRequestFilter {
     private void deny(HttpServletResponse res, String path, String operatorHeader, String clientIp, int status,
             String code, String message) throws IOException {
         audit.recordDenied(operatorHeader, path, code, clientIp);
+        respond(res, status, code, message);
+    }
+
+    private static void respond(HttpServletResponse res, int status, String code, String message) throws IOException {
         res.setStatus(status);
         res.setContentType("application/json");
         res.setCharacterEncoding("UTF-8");

@@ -47,6 +47,7 @@ class DetectionPurgeAutoConfigurationTest {
     private ApplicationContextRunner runner() {
         return new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionJdbcAutoConfiguration.class,
                         DetectionEvidenceAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
                         DetectionBlockAutoConfiguration.class, DetectionFallbackAutoConfiguration.class,
                         DetectionPurgeAutoConfiguration.class))

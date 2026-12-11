@@ -2,6 +2,7 @@ package kr.co.hectofinancial.common.detection.config;
 
 import kr.co.hectofinancial.common.detection.engine.BlockRecorder;
 import kr.co.hectofinancial.common.detection.engine.DetectionEventSink;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.LoggingAlertNotifier;
 import kr.co.hectofinancial.common.detection.rule.PropertiesRuleProvider;
@@ -41,6 +42,13 @@ public class DetectionFallbackAutoConfiguration {
         return (d, subject, stage, cause, ttlMs) ->
                 LOG.info("system block dimension={} subject={} stage={} cause={} ttlMs={}", d, subject, stage,
                         cause, ttlMs);
+    }
+
+    /** Without a DataSource there are no tables to check: detection is always active. */
+    @Bean
+    @ConditionalOnMissingBean
+    DetectionActivation detectionActivation() {
+        return new DetectionActivation();
     }
 
     @Bean

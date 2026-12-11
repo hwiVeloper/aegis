@@ -5,6 +5,7 @@ import kr.co.hectofinancial.common.detection.engine.DetectionEngine;
 import kr.co.hectofinancial.common.detection.engine.RequestInfo;
 import kr.co.hectofinancial.common.detection.identity.ClientIdentityResolver;
 import kr.co.hectofinancial.common.detection.engine.DecisionPolicy;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -14,7 +15,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.servlet.HandlerInterceptor;
 
-/** Phase 2: user checks once authentication has populated the request. Fail-open on any detection error. */
+/**
+ * Phase 2: user checks once authentication has populated the request. Fail-open on any detection error. While aegis
+ * is inactive ({@link DetectionActivation}) every request passes untouched.
+ */
 public class PostAuthDetectionInterceptor implements HandlerInterceptor {
 
     private static final Logger LOG = LoggerFactory.getLogger(PostAuthDetectionInterceptor.class);
@@ -23,9 +27,16 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
     private final ClientIdentityResolver resolver;
     private final DetectionResponseWriter writer;
     private final ThrottledLog failLog = new ThrottledLog(LOG);
+    private final DetectionActivation activation;
 
     public PostAuthDetectionInterceptor(DetectionEngine engine, ClientIdentityResolver resolver,
             DetectionResponseWriter writer) {
+        this(engine, resolver, writer, new DetectionActivation());
+    }
+
+    public PostAuthDetectionInterceptor(DetectionEngine engine, ClientIdentityResolver resolver,
+            DetectionResponseWriter writer, DetectionActivation activation) {
+        this.activation = activation;
         this.engine = engine;
         this.resolver = resolver;
         this.writer = writer;
@@ -33,7 +44,7 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) throws Exception {
-        if (req.getDispatcherType() != DispatcherType.REQUEST) {
+        if (req.getDispatcherType() != DispatcherType.REQUEST || !activation.isActive()) {
             return true;
         }
         if (Boolean.TRUE.equals(req.getAttribute(PreAuthDetectionFilter.ATTR_SKIP))) {

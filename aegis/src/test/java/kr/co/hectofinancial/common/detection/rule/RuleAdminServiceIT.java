@@ -30,7 +30,7 @@ class RuleAdminServiceIT {
         DbTestSupport.truncateAll();
         provider = RuleTestSupport.provider(ds, null, 1000);
         provider.afterPropertiesSet();
-        svc = new RuleAdminService(ds, provider, new DetectionAlertNotifier() {
+        svc = new RuleAdminService(ds, DbTestSupport.tables(), provider, new DetectionAlertNotifier() {
             public void blockStarted(Dimension d, String s, Stage st, RuleId c) { }
             public void redisUnavailable(String d) { }
             public void evidenceFallback(int c, String r) { }
@@ -159,7 +159,7 @@ class RuleAdminServiceIT {
                         });
             }
         };
-        RuleAdminService failingSvc = new RuleAdminService(failing, provider, new DetectionAlertNotifier() {
+        RuleAdminService failingSvc = new RuleAdminService(failing, DbTestSupport.tables(), provider, new DetectionAlertNotifier() {
             public void blockStarted(Dimension d, String s, Stage st, RuleId c) { }
             public void redisUnavailable(String d) { }
             public void evidenceFallback(int c, String r) { }

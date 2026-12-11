@@ -165,6 +165,7 @@ class DetectionAutoConfigurationTest {
                         "org.springframework.boot.actuate", "jakarta.validation", "org.hibernate.validator",
                         "org.apache.catalina", "org.apache.tomcat"))
                 .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                        DetectionJdbcAutoConfiguration.class,
                         DetectionEvidenceAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
                         DetectionBlockAutoConfiguration.class, DetectionAdminAutoConfiguration.class,
                         DetectionPurgeAutoConfiguration.class, DetectionFallbackAutoConfiguration.class))

@@ -48,7 +48,7 @@ class BlockServiceIT {
     private final JdbcTemplate jdbc = new JdbcTemplate(ds);
     private final NamedNode a = RedisTestSupport.nodeA();
     private final NamedNode b = RedisTestSupport.nodeB();
-    private final BlockRepository repo = new BlockRepository(ds);
+    private final BlockRepository repo = new BlockRepository(ds, DbTestSupport.tables());
     private final BlockRedisWriter writer = new BlockRedisWriter(BlockTestSupport.bothNodes(), "det:");
     private final BlockService service = new BlockService(repo, writer, new NoopAlert(), Clock.systemUTC(),
             LONG_BLOCK_SECONDS);
@@ -430,7 +430,7 @@ class BlockServiceIT {
     void sync_releaseBetweenSnapshotAndRestore_doesNotReBlock() {
         BlockRecord r = service.manualBlock(Dimension.USER, HASH, null, "r", "op1");
         java.util.concurrent.atomic.AtomicBoolean fired = new java.util.concurrent.atomic.AtomicBoolean();
-        BlockRepository hooked = new BlockRepository(ds) {
+        BlockRepository hooked = new BlockRepository(ds, DbTestSupport.tables()) {
             @Override
             public List<BlockRecord> findActive(Instant now) {
                 List<BlockRecord> snapshot = super.findActive(now);
@@ -634,7 +634,7 @@ class BlockServiceIT {
         service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
         BlockRecord lng = activeOfType(Stage.LONG_BLOCK);
         java.util.concurrent.atomic.AtomicBoolean fired = new java.util.concurrent.atomic.AtomicBoolean();
-        BlockRepository hooked = new BlockRepository(ds) {
+        BlockRepository hooked = new BlockRepository(ds, DbTestSupport.tables()) {
             @Override
             public List<BlockRecord> findActive(Instant now) {
                 List<BlockRecord> snapshot = super.findActive(now);

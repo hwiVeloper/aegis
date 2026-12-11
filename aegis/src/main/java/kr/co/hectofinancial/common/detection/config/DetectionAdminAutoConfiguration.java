@@ -10,12 +10,13 @@ import kr.co.hectofinancial.common.detection.evidence.EvidenceJdbcRepository;
 import kr.co.hectofinancial.common.detection.evidence.EvidenceReimporter;
 import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
 import kr.co.hectofinancial.common.detection.identity.SubjectHasher;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.rule.RuleAdminService;
 import kr.co.hectofinancial.common.detection.rule.RuleProvider;
 import jakarta.servlet.DispatcherType;
 import java.time.Clock;
-import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -31,26 +32,27 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 
 /**
- * Operations API (R30i). Needs only a {@link DataSource} (for the audit trail); the backing services are resolved
- * lazily by the controller, so a deployment without e.g. {@link BlockService} still gets the other endpoints. Ordered
- * after the rule/block/evidence configurations and the fallbacks so it sees their beans.
+ * Operations API (R30i). Needs only a {@link DetectionDatabase} (for the audit trail); the backing services are
+ * resolved lazily by the controller, so a deployment without e.g. {@link BlockService} still gets the other
+ * endpoints. Ordered after the rule/block/evidence configurations and the fallbacks so it sees their beans.
  */
 @AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
-        DetectionAutoConfiguration.class, DetectionRuleAutoConfiguration.class, DetectionBlockAutoConfiguration.class,
+        DetectionAutoConfiguration.class, DetectionJdbcAutoConfiguration.class, DetectionRuleAutoConfiguration.class,
+        DetectionBlockAutoConfiguration.class,
         DetectionEvidenceAutoConfiguration.class, DetectionFallbackAutoConfiguration.class})
 @EnableConfigurationProperties(DetectionProperties.class)
 @ConditionalOnProperty(name = {"detection.enabled", "detection.admin.enabled"}, matchIfMissing = true)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-@ConditionalOnBean(DataSource.class)
+@ConditionalOnBean(DetectionDatabase.class)
 public class DetectionAdminAutoConfiguration {
 
     private static final Logger LOG = LoggerFactory.getLogger(DetectionAdminAutoConfiguration.class);
 
     @Bean
     @ConditionalOnMissingBean
-    AdminAuditRepository detectionAdminAuditRepository(DataSource dataSource, DetectionAlertNotifier alert,
+    AdminAuditRepository detectionAdminAuditRepository(DetectionDatabase db, DetectionAlertNotifier alert,
             ObjectProvider<Clock> clock) {
-        return new AdminAuditRepository(dataSource, alert, clock.getIfAvailable(Clock::systemUTC));
+        return new AdminAuditRepository(db.dataSource(), db.tables(), alert, clock.getIfAvailable(Clock::systemUTC));
     }
 
     @Bean
@@ -72,7 +74,7 @@ public class DetectionAdminAutoConfiguration {
     /** Just before the detection filter, so operators never reach (or get throttled by) detection. */
     @Bean
     FilterRegistrationBean<AdminAccessFilter> detectionAdminAccessFilter(DetectionProperties props,
-            ClientIpResolver ipResolver, AdminAuditRepository audit) {
+            ClientIpResolver ipResolver, AdminAuditRepository audit, DetectionActivation activation) {
         DetectionProperties.Admin admin = props.getAdmin();
         if (admin.getApiKey() == null || admin.getApiKey().isBlank()) {
             LOG.warn("detection.admin.enabled=true but detection.admin.api-key is not set: every request to {} is "
@@ -80,7 +82,7 @@ public class DetectionAdminAutoConfiguration {
         }
         String base = AdminAccessFilter.normalize(admin.getBasePath());
         FilterRegistrationBean<AdminAccessFilter> reg = new FilterRegistrationBean<>(new AdminAccessFilter(base,
-                admin.getApiKey(), admin.getAllowedIps(), ipResolver, audit));
+                admin.getApiKey(), admin.getAllowedIps(), ipResolver, audit, activation));
         reg.setName("detectionAdminAccessFilter");
         reg.addUrlPatterns(base, base + "/*");
         reg.setDispatcherTypes(DispatcherType.REQUEST);

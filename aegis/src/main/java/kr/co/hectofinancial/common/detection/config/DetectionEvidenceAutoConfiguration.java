@@ -4,12 +4,13 @@ import kr.co.hectofinancial.common.detection.evidence.AsyncEvidenceWriter;
 import kr.co.hectofinancial.common.detection.evidence.EvidenceFallbackLog;
 import kr.co.hectofinancial.common.detection.evidence.EvidenceJdbcRepository;
 import kr.co.hectofinancial.common.detection.evidence.EvidenceReimporter;
+import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionMetrics;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.file.Path;
-import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -22,19 +23,19 @@ import org.springframework.context.annotation.Bean;
 
 /**
  * Database-backed evidence. Runs before the log-only fallbacks (R15) so the real sink always wins when a
- * {@link DataSource} exists; without one the fallback sink stays in place.
+ * {@link DetectionDatabase} exists (i.e. the host has a DataSource); without one the fallback sink stays in place.
  */
-@AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class},
-        before = DetectionFallbackAutoConfiguration.class)
+@AutoConfiguration(after = {DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
+        DetectionJdbcAutoConfiguration.class}, before = DetectionFallbackAutoConfiguration.class)
 @EnableConfigurationProperties(DetectionProperties.class)
 @ConditionalOnProperty(prefix = "detection", name = "enabled", matchIfMissing = true)
-@ConditionalOnBean(DataSource.class)
+@ConditionalOnBean(DetectionDatabase.class)
 public class DetectionEvidenceAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    EvidenceJdbcRepository detectionEvidenceRepository(DataSource dataSource, DetectionProperties props) {
-        return new EvidenceJdbcRepository(dataSource, props.getEvidence().getQueryTimeoutSeconds());
+    EvidenceJdbcRepository detectionEvidenceRepository(DetectionDatabase db, DetectionProperties props) {
+        return new EvidenceJdbcRepository(db.dataSource(), db.tables(), props.getEvidence().getQueryTimeoutSeconds());
     }
 
     @Bean
@@ -52,9 +53,10 @@ public class DetectionEvidenceAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(kr.co.hectofinancial.common.detection.engine.DetectionEventSink.class)
     AsyncEvidenceWriter detectionEvidenceWriter(EvidenceJdbcRepository repo, EvidenceFallbackLog log,
-            DetectionAlertNotifier alert, DetectionProperties props, ObjectProvider<DetectionMetrics> metrics) {
+            DetectionAlertNotifier alert, DetectionProperties props, ObjectProvider<DetectionMetrics> metrics,
+            DetectionActivation activation) {
         return new AsyncEvidenceWriter(repo, log, alert, props.getEvidence(),
-                metrics.getIfAvailable(() -> new DetectionMetrics(new SimpleMeterRegistry())));
+                metrics.getIfAvailable(() -> new DetectionMetrics(new SimpleMeterRegistry())), activation);
     }
 
     /**

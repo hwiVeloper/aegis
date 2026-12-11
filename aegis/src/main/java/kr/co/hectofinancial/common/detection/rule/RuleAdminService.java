@@ -9,6 +9,7 @@ import java.util.Calendar;
 import java.util.List;
 import java.util.TimeZone;
 import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,8 +17,8 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Changes a rule and records who changed what and why. The rule UPDATE and the DTC_RULE_HIST INSERT (before/after
- * JSON) happen in one transaction on a private transaction manager, so a change can never exist without its history.
+ * Changes a rule and records who changed what and why. The rule UPDATE and the RULE_HIST INSERT (before/after JSON)
+ * happen in one transaction on a private transaction manager, so a change can never exist without its history.
  */
 public class RuleAdminService {
 
@@ -28,8 +29,18 @@ public class RuleAdminService {
     private final JdbcRuleProvider provider;
     private final DetectionAlertNotifier alert;
     private final RuleJson json;
+    private final DetectionTables tables;
 
-    public RuleAdminService(DataSource dataSource, JdbcRuleProvider provider, DetectionAlertNotifier alert) {
+    /**
+     * Every RULE_HIST column the library writes. The startup table check selects exactly these, so a change here is
+     * checked automatically.
+     */
+    public static final List<String> HIST_COLUMNS = List.of("RULE_ID", "BEFORE_JSON", "AFTER_JSON", "CHANGED_BY",
+            "REASON", "CHANGED_AT");
+
+    public RuleAdminService(DataSource dataSource, DetectionTables tables, JdbcRuleProvider provider,
+            DetectionAlertNotifier alert) {
+        this.tables = tables;
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(10);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -68,10 +79,10 @@ public class RuleAdminService {
             String beforeJson = json.snapshot(before);
             String afterJson = json.snapshot(after);
             checkColumn("params", paramsJson, "PARAMS_JSON");
-            checkColumn("rule history snapshot (before)", beforeJson, "DTC_RULE_HIST.BEFORE_JSON");
-            checkColumn("rule history snapshot (after)", afterJson, "DTC_RULE_HIST.AFTER_JSON");
-            jdbc.update("UPDATE DTC_RULE SET ENABLED=?, RULE_MODE=?, THRESHOLD=?, WINDOW_SECONDS=?, PARAMS_JSON=?, "
-                    + "UPDATED_BY=?, UPDATED_AT=? WHERE RULE_ID=?", ps -> {
+            checkColumn("rule history snapshot (before)", beforeJson, tables.ruleHist() + ".BEFORE_JSON");
+            checkColumn("rule history snapshot (after)", afterJson, tables.ruleHist() + ".AFTER_JSON");
+            jdbc.update("UPDATE " + tables.rule() + " SET ENABLED=?, RULE_MODE=?, THRESHOLD=?, WINDOW_SECONDS=?, "
+                    + "PARAMS_JSON=?, UPDATED_BY=?, UPDATED_AT=? WHERE RULE_ID=?", ps -> {
                         ps.setInt(1, after.enabled() ? 1 : 0);
                         ps.setString(2, after.mode().name());
                         ps.setLong(3, after.threshold());
@@ -85,8 +96,8 @@ public class RuleAdminService {
                         ps.setTimestamp(7, now, utc);
                         ps.setString(8, id.name());
                     });
-            jdbc.update("INSERT INTO DTC_RULE_HIST (RULE_ID, BEFORE_JSON, AFTER_JSON, CHANGED_BY, REASON, CHANGED_AT) "
-                    + "VALUES (?,?,?,?,?,?)", ps -> {
+            jdbc.update("INSERT INTO " + tables.ruleHist() + " (" + String.join(", ", HIST_COLUMNS)
+                    + ") VALUES (?,?,?,?,?,?)", ps -> {
                         ps.setString(1, id.name());
                         ps.setString(2, beforeJson);
                         ps.setString(3, afterJson);
@@ -107,9 +118,9 @@ public class RuleAdminService {
 
     private RuleDefinition load(RuleId id) {
         List<RuleDefinition> rows = jdbc.query("SELECT ENABLED, RULE_MODE, THRESHOLD, WINDOW_SECONDS, PARAMS_JSON "
-                + "FROM DTC_RULE WHERE RULE_ID = ? FOR UPDATE", (rs, i) -> new RuleDefinition(id, rs.getInt(1) != 0,
-                        RuleMode.valueOf(rs.getString(2)), rs.getLong(3), rs.getLong(4), json.params(rs.getString(5))),
-                id.name());
+                + "FROM " + tables.rule() + " WHERE RULE_ID = ? FOR UPDATE", (rs, i) -> new RuleDefinition(id,
+                        rs.getInt(1) != 0, RuleMode.valueOf(rs.getString(2)), rs.getLong(3), rs.getLong(4),
+                        json.params(rs.getString(5))), id.name());
         return rows.isEmpty() ? null : rows.get(0);
     }
 
@@ -136,7 +147,7 @@ public class RuleAdminService {
         return update != null ? update : base;
     }
 
-    /** Width in bytes of DTC_RULE.PARAMS_JSON and DTC_RULE_HIST.BEFORE_JSON/AFTER_JSON (VARCHAR2(4000), byte semantics). */
+    /** Width in bytes of RULE.PARAMS_JSON and RULE_HIST.BEFORE_JSON/AFTER_JSON (VARCHAR2(4000), byte semantics). */
     static final int MAX_JSON_BYTES = 4000;
 
     /** M9: an oversized rule must be a 400 for the operator, never an Oracle error (500) or a change without history. */

@@ -128,7 +128,7 @@ class JdbcRuleProviderIT {
 
     @Test
     void seedRace_duplicateIsIgnoredAndDbValuesApplied() {
-        JdbcRuleProvider p = new JdbcRuleProvider(ds, new PropertiesRuleProvider(RuleTestSupport.props()), null, 1000) {
+        JdbcRuleProvider p = new JdbcRuleProvider(ds, DbTestSupport.tables(), new PropertiesRuleProvider(RuleTestSupport.props()), null, 1000) {
             @Override
             void afterExistenceCheck() {
                 // another server wins the race for R01 with an operator-tuned value

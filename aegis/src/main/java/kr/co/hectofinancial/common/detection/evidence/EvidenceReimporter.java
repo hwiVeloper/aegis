@@ -26,7 +26,7 @@ public class EvidenceReimporter {
     /**
      * @param serverId the server whose fallback file was imported (each server only sees its own file, R38)
      * @param blocksRead SYSTEM block lines read (R37)
-     * @param blocksInserted DTC_BLOCK rows inserted from them (the rest already existed)
+     * @param blocksInserted BLOCK-table rows inserted from them (the rest already existed)
      */
     public record Result(String serverId, int read, int inserted, int duplicates, int blocksRead,
             int blocksInserted) {

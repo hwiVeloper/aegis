@@ -56,7 +56,7 @@ class AdminAuditRepositoryTest {
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
-        AdminAuditRepository repo = new AdminAuditRepository(broken, alert, Clock.systemUTC());
+        AdminAuditRepository repo = new AdminAuditRepository(broken, DbTestSupport.tables(), alert, Clock.systemUTC());
         assertThatCode(() -> repo.record("op", "RULE_LIST", "/rules", null, "OK", "1.2.3.4")).doesNotThrowAnyException();
         verify(alert).adminAuditFailed(anyString());
     }
@@ -64,7 +64,7 @@ class AdminAuditRepositoryTest {
     @Test
     void deniedRows_throttledPerClientAndReason_thenAdmittedAgainAfterInterval() {
         MovingClock clock = new MovingClock();
-        AdminAuditRepository repo = new AdminAuditRepository(DbTestSupport.dataSource(), alert, clock);
+        AdminAuditRepository repo = new AdminAuditRepository(DbTestSupport.dataSource(), DbTestSupport.tables(), alert, clock);
         repo.recordDenied("a", "/p", "UNAUTHORIZED", "1.1.1.1");
         repo.recordDenied("a", "/p", "UNAUTHORIZED", "1.1.1.1");
         repo.recordDenied("a", "/p", "FORBIDDEN", "1.1.1.1");
@@ -78,7 +78,7 @@ class AdminAuditRepositoryTest {
     @Test
     void throttleMapIsBounded_unknownSendersShareOneOverflowSlot() {
         MovingClock clock = new MovingClock();
-        AdminAuditRepository repo = new AdminAuditRepository(DbTestSupport.dataSource(), alert, clock);
+        AdminAuditRepository repo = new AdminAuditRepository(DbTestSupport.dataSource(), DbTestSupport.tables(), alert, clock);
         for (int i = 0; i < AdminAuditRepository.DENIED_MAP_MAX; i++) {
             repo.recordDenied(null, "/p", "X", "k" + i); // fills the map (rows are cleaned right after)
         }
@@ -90,7 +90,7 @@ class AdminAuditRepositoryTest {
 
     @Test
     void textIsCutByBytesAndControlCharsReplaced() {
-        AdminAuditRepository repo = new AdminAuditRepository(DbTestSupport.dataSource(), alert, Clock.systemUTC());
+        AdminAuditRepository repo = new AdminAuditRepository(DbTestSupport.dataSource(), DbTestSupport.tables(), alert, Clock.systemUTC());
         repo.record("가".repeat(40) + "\r\nX", "RULE_LIST", "t", "p", "OK", "ip");
         String op = jdbc.queryForObject("SELECT OPERATOR_ID FROM DTC_ADMIN_AUDIT", String.class);
         assertThat(op.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isLessThanOrEqualTo(64);
@@ -99,7 +99,7 @@ class AdminAuditRepositoryTest {
 
     @Test
     void auditRowSurvivesRollbackOfSurroundingTransaction() {
-        AdminAuditRepository repo = new AdminAuditRepository(DbTestSupport.dataSource(), alert, Clock.systemUTC());
+        AdminAuditRepository repo = new AdminAuditRepository(DbTestSupport.dataSource(), DbTestSupport.tables(), alert, Clock.systemUTC());
         var outer = new org.springframework.transaction.support.TransactionTemplate(
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(DbTestSupport.dataSource()));
         outer.executeWithoutResult(st -> {

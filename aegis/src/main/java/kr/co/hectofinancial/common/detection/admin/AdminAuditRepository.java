@@ -5,10 +5,12 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.Calendar;
+import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,9 +19,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Writes {@code DTC_ADMIN_AUDIT}. Each row is committed in its own transaction on a private transaction manager, so it
- * never depends on (or rolls back with) the audited action. A failed write is logged at ERROR and reported to the
- * alert notifier; it never reaches the caller.
+ * Writes the ADMIN_AUDIT table ({@link DetectionTables#adminAudit()}). Each row is committed in its own transaction
+ * on a private transaction manager, so it never depends on (or rolls back with) the audited action. A failed write is
+ * logged at ERROR and reported to the alert notifier; it never reaches the caller.
  */
 public class AdminAuditRepository {
 
@@ -29,13 +31,24 @@ public class AdminAuditRepository {
     static final int DENIED_MAP_MAX = 10_000;
     private static final String OVERFLOW_KEY = "*overflow*";
 
+    /**
+     * Every ADMIN_AUDIT column the library writes, in bind order. The startup table check selects exactly these, so a
+     * change here is checked automatically.
+     */
+    public static final List<String> COLUMNS = List.of("OPERATOR_ID", "ACTION_TYPE", "TARGET", "PARAMS_SUMMARY",
+            "RESULT", "CLIENT_IP", "CREATED_AT");
+
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final DetectionAlertNotifier alert;
     private final Clock clock;
     private final Map<String, Long> deniedLast = new ConcurrentHashMap<>();
+    private final String insertSql;
 
-    public AdminAuditRepository(DataSource dataSource, DetectionAlertNotifier alert, Clock clock) {
+    public AdminAuditRepository(DataSource dataSource, DetectionTables tables, DetectionAlertNotifier alert,
+            Clock clock) {
+        this.insertSql = "INSERT INTO " + tables.adminAudit() + " (" + String.join(", ", COLUMNS)
+                + ") VALUES (?,?,?,?,?,?,?)";
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(10);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -53,8 +66,7 @@ public class AdminAuditRepository {
             Calendar utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
             String[] v = {clean(operatorId, 64), clean(actionType, 32), clean(target, 256),
                     clean(paramsSummary, 1000), clean(result, 16), clean(clientIp, 45)};
-            tx.executeWithoutResult(s -> jdbc.update("INSERT INTO DTC_ADMIN_AUDIT (OPERATOR_ID, ACTION_TYPE, TARGET, "
-                    + "PARAMS_SUMMARY, RESULT, CLIENT_IP, CREATED_AT) VALUES (?,?,?,?,?,?,?)", ps -> {
+            tx.executeWithoutResult(s -> jdbc.update(insertSql, ps -> {
                         for (int i = 0; i < v.length; i++) {
                             ps.setString(i + 1, v[i]);
                         }

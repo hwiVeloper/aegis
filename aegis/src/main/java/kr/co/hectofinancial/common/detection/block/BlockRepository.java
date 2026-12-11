@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.TimeZone;
 import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -24,26 +25,35 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * JDBC access to {@code DTC_BLOCK}. Timestamps are stored and read as UTC irrespective of the JVM zone. Writes run in
- * explicit transactions on a private transaction manager (R17), so a pool with auto-commit=false cannot lose them.
+ * JDBC access to the BLOCK table ({@link DetectionTables#block()}). Timestamps are stored and read as UTC irrespective
+ * of the JVM zone. Writes run in explicit transactions on a private transaction manager (R17), so a pool with
+ * auto-commit=false cannot lose them.
  */
 public class BlockRepository {
 
     public static final int MAX_PAGE_SIZE = 500;
 
-    private static final String COLUMNS = "BLOCK_ID, DIMENSION, SUBJECT_HASH, BLOCK_TYPE, CAUSE_RULE, STARTED_AT, "
-            + "EXPIRES_AT, RELEASED_AT, RELEASED_BY, RELEASE_REASON, CREATED_BY, CREATE_REASON, HIT_COUNT";
+    /**
+     * Every BLOCK column the library reads or writes. The startup table check selects exactly these, so a change here
+     * is checked automatically.
+     */
+    public static final List<String> COLUMNS = List.of("BLOCK_ID", "DIMENSION", "SUBJECT_HASH", "BLOCK_TYPE",
+            "CAUSE_RULE", "STARTED_AT", "EXPIRES_AT", "RELEASED_AT", "RELEASED_BY", "RELEASE_REASON", "CREATED_BY",
+            "CREATE_REASON", "HIT_COUNT");
+    private static final String SELECT_COLUMNS = String.join(", ", COLUMNS);
     private static final String ACTIVE = "RELEASED_AT IS NULL AND (EXPIRES_AT IS NULL OR EXPIRES_AT > ?)";
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final String table;
 
-    public BlockRepository(DataSource dataSource) {
-        this(dataSource, Clock.systemUTC());
+    public BlockRepository(DataSource dataSource, DetectionTables tables) {
+        this(dataSource, tables, Clock.systemUTC());
     }
 
-    public BlockRepository(DataSource dataSource, Clock clock) {
+    public BlockRepository(DataSource dataSource, DetectionTables tables, Clock clock) {
+        this.table = tables.block();
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(10);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -56,7 +66,7 @@ public class BlockRepository {
         Number id = tx.execute(s -> {
             KeyHolder keys = new GeneratedKeyHolder();
             jdbc.update(con -> {
-                var ps = con.prepareStatement("INSERT INTO DTC_BLOCK (DIMENSION, SUBJECT_HASH, BLOCK_TYPE, "
+                var ps = con.prepareStatement("INSERT INTO " + table + " (DIMENSION, SUBJECT_HASH, BLOCK_TYPE, "
                         + "CAUSE_RULE, STARTED_AT, EXPIRES_AT, RELEASED_AT, RELEASED_BY, RELEASE_REASON, CREATED_BY, "
                         + "CREATE_REASON, HIT_COUNT) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", new String[] {"BLOCK_ID"});
                 ps.setString(1, r.dimension().name());
@@ -76,24 +86,26 @@ public class BlockRepository {
             return keys.getKey();
         });
         if (id == null) {
-            throw new IllegalStateException("DTC_BLOCK insert returned no key");
+            throw new IllegalStateException(table + " insert returned no key");
         }
         return id.longValue();
     }
 
     public List<BlockRecord> findActive(Instant now) {
-        return query("SELECT " + COLUMNS + " FROM DTC_BLOCK WHERE " + ACTIVE + " ORDER BY BLOCK_ID", ts(now));
+        return query("SELECT " + SELECT_COLUMNS + " FROM " + table + " WHERE " + ACTIVE + " ORDER BY BLOCK_ID",
+                ts(now));
     }
 
     /** Active blocks of one subject. */
     public List<BlockRecord> findActive(Dimension d, String subjectHash, Instant now) {
-        return query("SELECT " + COLUMNS + " FROM DTC_BLOCK WHERE DIMENSION = ? AND SUBJECT_HASH = ? AND "
+        return query("SELECT " + SELECT_COLUMNS + " FROM " + table + " WHERE DIMENSION = ? AND SUBJECT_HASH = ? AND "
                 + ACTIVE + " ORDER BY BLOCK_ID", d.name(), subjectHash, ts(now));
     }
 
     /** Blocks released at or after {@code since} (any state of expiry). */
     public List<BlockRecord> findReleasedSince(Instant since) {
-        return query("SELECT " + COLUMNS + " FROM DTC_BLOCK WHERE RELEASED_AT IS NOT NULL AND RELEASED_AT >= ? "
+        return query("SELECT " + SELECT_COLUMNS + " FROM " + table
+                + " WHERE RELEASED_AT IS NOT NULL AND RELEASED_AT >= ? "
                 + "ORDER BY BLOCK_ID", ts(since));
     }
 
@@ -124,26 +136,26 @@ public class BlockRepository {
             where.append(" AND STARTED_AT < ?");
             args.add(ts(q.to()));
         }
-        Long total = jdbc.query("SELECT COUNT(*) FROM DTC_BLOCK" + where, ps -> bind(ps, args.toArray()),
+        Long total = jdbc.query("SELECT COUNT(*) FROM " + table + where, ps -> bind(ps, args.toArray()),
                 rs -> rs.next() ? rs.getLong(1) : 0L);
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add((long) q.page() * size);
         pageArgs.add(size);
-        List<BlockRecord> items = query("SELECT " + COLUMNS + " FROM DTC_BLOCK" + where
+        List<BlockRecord> items = query("SELECT " + SELECT_COLUMNS + " FROM " + table + where
                 + " ORDER BY STARTED_AT DESC, BLOCK_ID DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
                 pageArgs.toArray());
         return new PageResponse<>(items, q.page(), size, total == null ? 0 : total);
     }
 
     public Optional<BlockRecord> findById(long id) {
-        List<BlockRecord> rows = query("SELECT " + COLUMNS + " FROM DTC_BLOCK WHERE BLOCK_ID = ?", id);
+        List<BlockRecord> rows = query("SELECT " + SELECT_COLUMNS + " FROM " + table + " WHERE BLOCK_ID = ?", id);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
     /** @return false when the row does not exist or was already released (nothing changed) */
     public boolean markReleased(long id, Instant at, String by, String reason) {
         Calendar utc = utc();
-        Integer n = tx.execute(s -> jdbc.update("UPDATE DTC_BLOCK SET RELEASED_AT = ?, RELEASED_BY = ?, "
+        Integer n = tx.execute(s -> jdbc.update("UPDATE " + table + " SET RELEASED_AT = ?, RELEASED_BY = ?, "
                 + "RELEASE_REASON = ? WHERE BLOCK_ID = ? AND RELEASED_AT IS NULL", ps -> {
                     ps.setTimestamp(1, Timestamp.from(at), utc);
                     ps.setString(2, by);
@@ -154,7 +166,8 @@ public class BlockRepository {
     }
 
     public void updateHitCount(long id, long hits) {
-        tx.executeWithoutResult(s -> jdbc.update("UPDATE DTC_BLOCK SET HIT_COUNT = ? WHERE BLOCK_ID = ? AND (HIT_COUNT IS NULL "
+        tx.executeWithoutResult(s -> jdbc.update("UPDATE " + table
+                + " SET HIT_COUNT = ? WHERE BLOCK_ID = ? AND (HIT_COUNT IS NULL "
                 + "OR HIT_COUNT < ?)", hits, id, hits));
     }
 

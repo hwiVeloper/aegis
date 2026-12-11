@@ -15,7 +15,7 @@ import org.springframework.beans.factory.DisposableBean;
 /**
  * Persists SYSTEM block rows off the request thread (R37): one named daemon thread with a bounded queue. A full queue,
  * a database failure and blocks still queued at shutdown all go to the {@link Fallback} (the evidence fallback file,
- * {@code "type":"BLOCK"}), which the reimport job turns into DTC_BLOCK rows later. The caller never waits for Oracle.
+ * {@code "type":"BLOCK"}), which the reimport job turns into BLOCK-table rows later. The caller never waits for Oracle.
  */
 public class SystemBlockWriter implements DisposableBean {
 

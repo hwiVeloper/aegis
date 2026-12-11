@@ -31,6 +31,7 @@ public class DetectionProperties implements InitializingBean {
     private Schedule schedule = new Schedule();
     private Admin admin = new Admin();
     private Web web = new Web();
+    private Jdbc jdbc = new Jdbc();
 
     private static Map<RuleId, RuleSeed> defaultRules() {
         Map<RuleId, RuleSeed> m = new EnumMap<>(RuleId.class);
@@ -147,6 +148,47 @@ public class DetectionProperties implements InitializingBean {
     public void setWeb(Web web) { this.web = web; }
     public Admin getAdmin() { return admin; }
     public void setAdmin(Admin admin) { this.admin = admin; }
+    public Jdbc getJdbc() { return jdbc; }
+    public void setJdbc(Jdbc jdbc) { this.jdbc = jdbc; }
+
+    /** Database selection and table naming ({@code detection.jdbc.*}). */
+    public static class Jdbc {
+        /** Default of {@code table-prefix}; the only place the library spells the default table names. */
+        public static final String DEFAULT_TABLE_PREFIX = "DTC_";
+
+        /**
+         * Prefix of the five tables ({@code <prefix>EVENT}, {@code BLOCK}, {@code RULE}, {@code RULE_HIST},
+         * {@code ADMIN_AUDIT}). Must match {@code [A-Za-z][A-Za-z0-9_$#]*} and be at most 19 characters (the longest
+         * table name stays within Oracle's 30 bytes); otherwise startup fails.
+         */
+        private String tablePrefix = DEFAULT_TABLE_PREFIX;
+        /**
+         * Owner (schema) of the tables, e.g. {@code OWNER_NAME} for {@code OWNER_NAME.<prefix>EVENT}. Empty:
+         * unqualified names (the connection's default schema). Same identifier rule as the prefix, at most 30
+         * characters.
+         */
+        private String schema = "";
+        /**
+         * Bean name of the {@code DataSource} the library uses. Empty: the only {@code DataSource} bean, or the
+         * {@code @Primary} one; with several and no primary, startup fails asking for this property.
+         */
+        private String dataSource = "";
+        /**
+         * When the startup table check cannot decide (e.g. the database is unreachable), detection stays active and
+         * the check is repeated this often until the tables are confirmed present (stop checking) or missing
+         * (detection becomes inactive until restart).
+         */
+        private long schemaRecheckMs = 60_000;
+
+        public String getTablePrefix() { return tablePrefix; }
+        public void setTablePrefix(String v) { this.tablePrefix = v; }
+        public String getSchema() { return schema; }
+        public void setSchema(String v) { this.schema = v; }
+        public String getDataSource() { return dataSource; }
+        public void setDataSource(String v) { this.dataSource = v; }
+        public long getSchemaRecheckMs() { return schemaRecheckMs; }
+        public void setSchemaRecheckMs(long v) { this.schemaRecheckMs = v; }
+    }
 
     public static class Identity {
         private String encryptedCiAttribute = "detection.encryptedCi";
