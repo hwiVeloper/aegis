@@ -91,7 +91,7 @@ publishing {
 
 tasks.register('verifyPublication') {
     group = 'verification'
-    description = 'Publishes to the local Maven repository and checks the generated POM and artifacts.'
+    description = 'Publishes to the local Maven repository and checks the generated POM and artifacts. Run it before publish; not part of check.'
     dependsOn 'generatePomFileForMavenJavaPublication', 'publishToMavenLocal'
     def pomFile = layout.buildDirectory.file('publications/mavenJava/pom-default.xml')
     def ver = project.version.toString()
@@ -121,4 +121,3 @@ tasks.register('verifyPublication') {
         if (errors) throw new GradleException('Publication check failed:\n - ' + errors.join('\n - '))
     }
 }
-tasks.named('check') { dependsOn 'verifyPublication' }

@@ -154,18 +154,22 @@ Maven:
   </repository>
 </repositories>
 
-<dependency>
-  <groupId>kr.co.hectofinancial.common</groupId>
-  <artifactId>aegis</artifactId>
-  <version>1.0.0-SNAPSHOT</version>
-</dependency>
+<dependencies>
+  <dependency>
+    <groupId>kr.co.hectofinancial.common</groupId>
+    <artifactId>aegis</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </dependency>
+</dependencies>
 ```
 
 알아 둘 점:
 
-- aegis 는 스타터를 끌어오지 않습니다. 의존성은 `spring-boot-autoconfigure`, `spring-webmvc`, `spring-jdbc`, `spring-data-redis`, `lettuce-core`, `micrometer-core`, `jackson-databind`, `slf4j-api` 뿐입니다. 서블릿 API 는 `compileOnly` 입니다.
+- aegis 는 스타터를 끌어오지 않습니다. 의존성은 `spring-boot-autoconfigure`, `spring-webmvc`, `spring-jdbc`, `spring-data-redis`, `lettuce-core`, `micrometer-core`, `jackson-databind`, `slf4j-api`, 그리고 런타임 전용 `jackson-datatype-jsr310` 뿐입니다. 서블릿 API 는 `compileOnly` 입니다.
 - 웹 서버, Actuator, JDBC 드라이버(`ojdbc11` 등)는 **서비스가** 가져옵니다.
-- 버전은 서비스의 Spring Boot 3.5.x BOM 을 따릅니다.
+- 배포된 POM 에는 aegis 를 빌드한 **Spring Boot 3.5.16 기준 구체 버전**이 들어 있습니다(BOM 섹션 없음). 서비스 쪽에서 실제로 쓰이는 버전은 빌드 방식에 따라 다릅니다.
+  - Maven(`spring-boot-starter-parent` 또는 BOM import)과 Gradle `io.spring.dependency-management` 플러그인: 서비스의 Spring Boot BOM 버전이 이깁니다.
+  - Gradle 네이티브 `platform(...)` 만 쓰는 경우: Gradle 은 더 높은 버전을 고르므로, 서비스가 3.5.16 보다 낮은 3.5.x 이면 Spring·Lettuce·Jackson 등이 aegis 의 버전으로 **올라갑니다**. 원치 않으면 서비스 Boot 를 3.5.16 이상으로 올리거나 `enforcedPlatform(...)` 을 씁니다.
 - Actuator 가 없어도 동작합니다. 이때 메트릭은 내부 레지스트리에 쌓입니다.
 
 ### 3.2 테이블 생성 (DDL)
@@ -317,6 +321,8 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 | WARN | `detection.admin.api-key is shorter than 32 characters; use a long random key` | 키가 짧음 |
 | ERROR | `detection.admin.allowed-ips is invalid (...); admin API refuses all clients until fixed` | 허용 IP 오타 |
 | WARN | `aegis 테이블 확인 불가, 탐지는 활성 유지(fail-open)하고 60000 ms 후 다시 확인: ...` | 기동 때 DB 에 못 붙음 |
+| WARN | `증적 DB 미설정: DataSource 빈이 없어 증적은 로그로만 남음(차단 이력·룰 테이블·운영 API·보관 정리 없음). DataSource 를 등록하세요(여러 개면 detection.jdbc.data-source 로 지정)` | DataSource 가 없어 증적이 DB 에 남지 않음(탐지·차단은 동작) |
+| WARN | `증적 DB 미설정: DataSource 빈 [<이름>] 이 DetectionJdbcAutoConfiguration 보다 늦게 등록되어 쓰지 못함, 증적은 로그로만 남음. 그 빈을 등록하는 자동 구성에 before = DetectionJdbcAutoConfiguration.class 를 지정하거나 일반 @Configuration 에서 등록하세요` | DataSource 가 aegis 보다 늦게 등록됨 |
 
 상황에 따라 보이는 INFO:
 
@@ -331,7 +337,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 - JEUS 의 JVM 이 **Java 21 이상**이어야 합니다.
 - 서버마다 `detection.server-id` 를 다르게 지정합니다(증적·폴백 파일명에 쓰임). JEUS 에서는 JVM `-D` 옵션이나 서버 환경변수로 줍니다.
 - DataSource 가 JNDI 이면 `spring.datasource.jndi-name` 을 씁니다.
-- Oracle `oracle.jdbc.ReadTimeout` 과 커넥션 풀 대기 시간을 꼭 설정하세요. 기동 때 DB 에 못 붙으면 테이블 확인이 **풀의 연결 대기 시간 한 번만큼** 기동을 지연시킵니다(Hikari 기본 30초 → 예: `spring.datasource.hikari.connection-timeout: 5000`).
+- Oracle `oracle.jdbc.ReadTimeout` 과 커넥션 풀 대기 시간을 꼭 설정하세요. 기동 때 DB 에 못 붙으면 테이블 확인·룰 초기값 넣기·룰 읽기가 차례로 연결을 기다려 **풀의 연결 대기 시간의 약 3배**만큼 기동이 늦어집니다(Hikari 기본 30초면 약 90초 → 예: `spring.datasource.hikari.connection-timeout: 5000` 이면 약 15초).
 - 탐지 필터는 `REQUEST` 디스패치에만 걸립니다. `ERROR` 디스패치로 다시 들어와도 중복 카운트하지 않습니다.
 - `X-Forwarded-For` 에 포트가 붙은 값(`1.2.3.4:5678`)은 IP 로 인정하지 않습니다. 프록시가 IP 만 넣게 설정하세요.
 - 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.0.0-SNAPSHOT-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
@@ -365,8 +371,11 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 |---|---|---|
 | `detection.jdbc.table-prefix` | `DTC_` | 테이블 접두어. `[A-Za-z][A-Za-z0-9_$#]*`, 최대 19자 (위반 시 기동 실패) |
 | `detection.jdbc.schema` | (빈 값) | 테이블 소유 스키마. 빈 값이면 접속 계정 기본 스키마. 최대 30자. 소유자가 접속 계정과 다르면 접속 계정에 5개 테이블의 `SELECT, INSERT, UPDATE, DELETE` 권한 필요([3.2](#32-테이블-생성-ddl)) |
-| `detection.jdbc.data-source` | (빈 값) | 사용할 `DataSource` 빈 이름. 빈 값이면 유일한 것 또는 `@Primary`. 여러 개인데 `@Primary` 가 없으면 기동 실패 |
+| `detection.jdbc.data-source` | (빈 값) | 사용할 `DataSource` 빈 이름. 빈 값이면 유일한 것 또는 `@Primary`. 여러 개인데 `@Primary` 가 없으면 기동 실패. 지정한 이름의 빈이 없거나 aegis 자동 구성보다 늦게 등록되면 기동 실패 |
 | `detection.jdbc.schema-recheck-ms` | `60000` | 기동 때 테이블 확인을 못 했을 때(DB 접속 실패 등) 다시 확인하는 주기(ms). 1 미만이면 기동 실패 |
+
+- aegis 자동 구성은 기본 순서의 자동 구성(Spring Boot, 보통의 공통 모듈) **뒤에** 처리됩니다. 그래서 공통 모듈의 자동 구성이 등록한 `DataSource` 도 클래스 이름과 관계없이 찾습니다.
+- `DataSource` 가 없으면 탐지·차단은 그대로 동작하지만 증적은 로그(INFO `detection event (no evidence DB) ...`)로만 남고, 차단 이력·룰 테이블·운영 API·보관 정리가 없습니다. 기동 때 WARN `증적 DB 미설정: ...` 이 나옵니다.
 
 ### 4.4 `detection.identity.*`
 
@@ -375,7 +384,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 | `detection.identity.encrypted-ci-attribute` | `detection.encryptedCi` | 기본 `EncryptedCiResolver` 가 암호화 CI 를 읽는 요청 attribute 이름 |
 | `detection.identity.device-id-header` | `X-Device-Id` | DEVICE 차원 기준 헤더. 값은 해시로만 저장. 요청에 없으면 DEVICE 차원을 건너뜀 |
 | `detection.identity.required-headers` | `[]` | R07 필수 헤더. 하나라도 없거나 비면 위반(사유 `MISSING_HEADER:<이름>`). 값은 저장하지 않음. 비면 R07 은 User-Agent 만 검사(INFO) |
-| `detection.identity.evidence-headers` | `[]` | 값을 증적 `CLIENT_HEADERS`(JSON)에 남길 헤더. 값은 제어 문자 제거·64바이트로 자름. JSON 전체 1000바이트 초과 시 뒤 항목부터 버리고 `"_truncated":"true"` 추가. `Authorization`·`Cookie`·`Set-Cookie`·`Proxy-Authorization`·`device-id-header` 는 넣을 수 없음(기동 실패) |
+| `detection.identity.evidence-headers` | `[]` | 값을 증적 `CLIENT_HEADERS`(JSON)에 남길 헤더. 값은 제어 문자 제거·64바이트로 자름. JSON 전체 1000바이트 초과 시 뒤 항목부터 버리고 `"_truncated":"true"` 추가. `Authorization`·`Cookie`·`Set-Cookie`·`Proxy-Authorization`·`device-id-header` 와 예약어 `_truncated` 는 넣을 수 없음(기동 실패) |
 | `detection.identity.trusted-proxies` | `[]` | 신뢰 프록시 CIDR. 이 대역에서 온 요청만 `X-Forwarded-For` 를 오른쪽부터 읽어 신뢰 프록시가 아닌 첫 IP 를 클라이언트 IP 로 씀. 비면 소켓 주소 사용 |
 
 헤더 이름은 HTTP 토큰 문자만 됩니다(공백 불가). 틀리면 기동 실패합니다.
@@ -474,7 +483,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 |---|---|---|
 | `detection.admin.enabled` | `true` | 운영 API 사용 여부. DataSource 가 있어야 등록됨 |
 | `detection.admin.base-path` | `/internal/detection` | 운영 API 경로. `/` 로 시작, `/` 로 끝나지 않음, `/` 자체·`//` 불가 (위반 시 기동 실패) |
-| `detection.admin.api-key` | (없음) | `X-Admin-Api-Key` 헤더 값. 없으면 모든 요청 401 `ADMIN_KEY_NOT_CONFIGURED`. 32자 미만이면 WARN |
+| `detection.admin.api-key` | (없음) | `X-Admin-Api-Key` 헤더 값. 허용 IP 검사가 먼저라 목록 밖 주소는 키와 무관하게 403. 없으면 허용 IP 를 통과한 모든 요청 401 `ADMIN_KEY_NOT_CONFIGURED`. 32자 미만이면 WARN |
 | `detection.admin.allowed-ips` | `[]` | 허용 IP/CIDR. **비면 모든 IP 허용(키만으로 보호)**. 잘못된 항목이 **하나라도** 있으면 ERROR 로그 후 **모든 요청 거절** |
 
 ### 4.12 `detection.alert.*`
@@ -585,11 +594,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 ### 6.1 동작 방식
 
 - `DetectionAlertNotifier` 인터페이스의 메서드는 모두 빈 `default` 구현입니다. 필요한 것만 재정의합니다.
-- aegis 는 알림마다 **항상** `detection.alert` 로거에 로그를 남깁니다.
+- aegis 는 서비스 구현과 별개로 `detection.alert` 로거에 WARN 을 남깁니다(장애성 알림 `redisUnavailable`·`evidenceFallback`·`adminAuditFailed` 는 60초에 1회로 줄임). `detected` 는 DEBUG 입니다(증적 자체가 DB·폴백 파일에 남으므로). `detectionInactive` 는 테이블 확인이 직접 ERROR 로 남깁니다.
+- 서비스 구현이 하나도 없으면 알림 스레드를 만들지 않고 로그만 남깁니다.
+- 기동 중(테이블 확인 등)에 난 알림은 컨텍스트 기동이 끝나 구현 빈이 모두 만들어질 때까지(최대 30초) 기다렸다가 호출합니다. 구현 빈이 알림 스레드에서 만들어지는 일은 없습니다.
 - 서비스 구현 빈은 **요청 스레드가 아닌** `aegis-alert` 데몬 스레드 1개에서 **비동기로** 호출됩니다.
 - 대기열(`detection.alert.queue-capacity`, 기본 1000)이 가득 차면 새 알림은 버리고 건수를 WARN 으로 남깁니다.
 - 구현이 던진 예외는 잡아서 WARN(알림 종류별 60초에 1회, 예외 클래스 이름만)으로 남깁니다. 탐지·차단에는 영향이 없습니다.
-- 종료 시 남은 알림은 `detection.alert.shutdown-wait-ms`(기본 5초)까지 처리하고 나머지는 버립니다.
+- 종료 시 남은 알림은 `detection.alert.shutdown-wait-ms`(기본 5초)까지 처리하고 나머지는 버립니다. 구현 빈은 이 처리가 끝난 뒤에 소멸됩니다.
 - 구현 빈을 여러 개 두면 모두 호출됩니다.
 
 | 메서드 | 언제 |
@@ -614,6 +625,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
 ```java
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 import kr.co.hectofinancial.common.detection.block.BlockRecord;
 import kr.co.hectofinancial.common.detection.core.Dimension;
@@ -659,9 +671,12 @@ public class AlertApiNotifier implements DetectionAlertNotifier {
     }
 
     private void send(String title, String message) {
+        Map<String, String> body = new HashMap<>();   // Map.of 는 값이 null 이면 NPE
+        body.put("title", title);
+        body.put("message", message);
         client.post().uri("/api/alerts")
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("title", title, "message", message))
+                .body(body)
                 .retrieve()
                 .toBodilessEntity();
     }
@@ -709,7 +724,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 
 - 접근 검사 순서: **허용 IP → API 키 → 운영자 ID**. 허용 IP 밖이면 키와 무관하게 403 이 먼저 나갑니다(403 이 401 보다 먼저).
 - 응답 코드: 403 `FORBIDDEN`(IP), 401 `ADMIN_KEY_NOT_CONFIGURED` / `UNAUTHORIZED` / `OPERATOR_REQUIRED`, 400 `INVALID_REQUEST`(운영자 ID 64바이트 초과 등).
-- 모든 호출(거부 포함)은 `<접두어>ADMIN_AUDIT` 에 남습니다.
+- 호출은 `<접두어>ADMIN_AUDIT` 에 남습니다. 단, 거부(`ACCESS_DENIED`)는 (클라이언트 IP, 사유) 조합당 10초에 1건만 남기고(요청 폭주로 DB 를 두드리지 않도록), aegis 비활성(테이블 없음) 중에는 아무것도 남기지 않습니다.
 - 특정 고객 조회는 암호화 CI 를 **헤더 `X-Encrypted-Ci`** 로 보냅니다. URL 쿼리에 넣으면 400 입니다(접근 로그에 남기 때문). 서버가 해시로 바꿔 조회하고 원문은 저장·응답하지 않습니다.
 - 수동 차단 본문: `{"dimension":"USER","encryptedCi":"...","durationMinutes":60,"reason":"..."}`. USER 는 `encryptedCi` 또는 `subjectHash`, DEVICE 는 `subjectHash`, IP 는 `ip`. `durationMinutes` 를 빼면 해제할 때까지.
 - 해제하면 그 주체의 위반 카운터·단계도 모든 Redis 노드에서 초기화됩니다.
@@ -772,7 +787,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 |---|---|
 | 운영 중 DB 오류 | 증적은 폴백 파일로, 나중에 자동 재적재. 룰은 마지막으로 읽은 값 유지. 탐지·차단은 계속 |
 | 기동 때 DB 접속 불가 | aegis 는 **활성 유지**(fail-open) + WARN, `detection.jdbc.schema-recheck-ms`(기본 60초)마다 테이블 확인 재시도. 확인 성공 시 재시도 중단, "테이블 없음" 확정 시 그때 비활성 |
-| 기동 지연 | DB 에 못 붙으면 테이블 확인이 커넥션 풀 대기 시간 한 번만큼 기동을 지연시킴. 풀의 연결 타임아웃을 적당히 짧게 |
+| 기동 지연 | DB 에 못 붙으면 테이블 확인·룰 초기값 넣기·룰 읽기가 각각 연결을 기다려 커넥션 풀 대기 시간의 약 3배만큼 기동이 늦어짐. 풀의 연결 타임아웃을 적당히 짧게 |
 
 ### 8.3 테이블이 없을 때 (aegis 비활성)
 
@@ -805,7 +820,8 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | `detection.jdbc.table-prefix '<값>' is not a valid identifier prefix: it must match [A-Za-z][A-Za-z0-9_$#]*` | 접두어 형식 | 영문자로 시작, 허용 문자만 |
 | `detection.jdbc.table-prefix '<값>' is N characters; at most 19 are allowed so that <값>ADMIN_AUDIT stays within 30 bytes` | 접두어가 김 | 19자 이하 |
 | `detection.jdbc.schema '<값>' is not a valid identifier: ...` / `... is longer than 30 characters` | 스키마 형식 | 수정 |
-| `detection.jdbc.data-source=<이름>: no DataSource bean with that name (DataSource beans: [...])` | DataSource 이름 오타 | 괄호 안 목록에서 고름 |
+| `detection.jdbc.data-source=<이름>: no DataSource bean with that name (DataSource beans: [...])` | DataSource 이름 오타, 또는 DataSource 가 하나도 없음 | 괄호 안 목록에서 고름. 없으면 DataSource 등록 |
+| `detection.jdbc.data-source=<이름>: the bean is registered after DetectionJdbcAutoConfiguration, so detection cannot use it; ...` | 그 DataSource 를 등록하는 자동 구성이 aegis 보다 늦게 처리됨 | 그 자동 구성에 `before = DetectionJdbcAutoConfiguration.class` 지정, 또는 일반 `@Configuration` 에서 등록 |
 | `Several DataSource beans [...] and none is @Primary: set detection.jdbc.data-source to the bean name detection must use` | DataSource 여러 개 | `detection.jdbc.data-source` 지정 |
 | `detection.identity.evidence-headers must not contain '<헤더>' (credential or device-id header; its value would be stored in clear)` | 금지 헤더 | 목록에서 제거 |
 | `detection.identity.<...> has an invalid HTTP header name '<값>' ...` | 헤더 이름에 공백 등 | 수정 |
@@ -827,10 +843,14 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (table <이름> lacks columns [...]). ...` | 컬럼 없음(구버전 DDL) | 최신 템플릿으로 재생성 후 재기동 |
 | WARN | `aegis 테이블 확인 불가, 탐지는 활성 유지(fail-open)하고 60000 ms 후 다시 확인: ...` | 기동 때 DB 접속 실패 | DB·DataSource 확인. 자동 재확인됨 |
 | INFO | `detection.identity.required-headers is empty: R07 checks the User-Agent only` | 필수 헤더 미설정 | 의도가 아니면 `required-headers` 지정 |
+| WARN | `증적 DB 미설정: DataSource 빈이 없어 증적은 로그로만 남음(차단 이력·룰 테이블·운영 API·보관 정리 없음). DataSource 를 등록하세요(여러 개면 detection.jdbc.data-source 로 지정)` | DataSource 없음 | 증적을 DB 에 남기려면 DataSource 등록 |
+| WARN | `증적 DB 미설정: DataSource 빈 [<이름>] 이 DetectionJdbcAutoConfiguration 보다 늦게 등록되어 쓰지 못함, 증적은 로그로만 남음. 그 빈을 등록하는 자동 구성에 before = DetectionJdbcAutoConfiguration.class 를 지정하거나 일반 @Configuration 에서 등록하세요` | DataSource 가 aegis 보다 늦게 등록됨 | 메시지대로 순서 조정 |
+| INFO | `detection event (no evidence DB) DetectionEvent[...]` | DataSource 없이 동작 중, 증적 1건 | 위 WARN 참고 |
 | WARN | `detection.admin.enabled=true but detection.admin.api-key is not set: every request to /internal/detection is refused with 401 ADMIN_KEY_NOT_CONFIGURED` | 운영 API 키 없음 | `detection.admin.api-key` 주입 |
 | ERROR | `detection.admin.allowed-ips is invalid (...); admin API refuses all clients until fixed` | 허용 IP 오타 | 수정 후 재기동 |
 | INFO | `detection evidence purge not registered: no RedisJobLock bean (needs a DataSource and detection Redis nodes)` | Redis 또는 DataSource 없음 | 보관 기간 정리가 돌지 않음. 설정 확인 |
 | WARN | `service alert notifiers could not be resolved at startup: ...` | 알림 구현 빈 생성 오류 | 구현 빈 확인 |
+| WARN | `alert <종류> not sent to service notifiers: context not started within 30000 ms` | 기동 중에 난 알림이 30초 안에 기동이 끝나지 않아 서비스 구현에 전달되지 않음 | 기동 지연 원인 확인 |
 | WARN | `Detection evaluation failed on Redis node '<빈 이름>': ...` | 노드 장애·타임아웃 | Redis 상태 확인 |
 | WARN | `EncryptedCiResolver failed (<예외 클래스>), USER dimension skipped for the request` | 서비스 리졸버 예외 | 리졸버 코드 확인 |
 | WARN | `alert <종류> failed in <클래스>: <예외 클래스>` | 알림 구현 예외 | 알림 코드·대상 API 확인 |
@@ -933,9 +953,9 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 
 ## 11. 라이브러리 배포
 
-버전은 `gradle.properties` 의 `version` 입니다(현재 `1.0.0-SNAPSHOT`). 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 구체 버전이 들어가고 BOM 섹션은 없습니다.
+버전은 `gradle.properties` 의 `version` 입니다(현재 `1.0.0-SNAPSHOT`). 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
 
-1. 로컬 확인 (로컬 Maven 저장소에 설치 후 POM·파일 검사):
+1. 로컬 확인 (로컬 Maven 저장소에 설치 후 POM·파일 검사). `check`·`test` 에는 들어 있지 않으므로 **`publish` 전에 반드시 따로 실행**합니다:
 
    ```powershell
    .\gradlew.bat :aegis:verifyPublication
