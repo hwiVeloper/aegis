@@ -1,4 +1,6 @@
-# Embedded Redis x2 + in-memory H2 are started by LocalInfraConfig.
+# Embedded Redis x2 + in-memory H2 (TB_DTC_* tables) are started by LocalInfraConfig. Everything else
+# (detection.redis.write-connection-factories, detection.jdbc.table-prefix, header lists, rule seeds) comes from
+# application.yml.
 demo:
   redis:
     read:

@@ -1,12 +1,8 @@
 package kr.co.hectofinancial.demo.config;
 
-import kr.co.hectofinancial.common.detection.engine.DetectionRedisNodes;
-import kr.co.hectofinancial.common.detection.engine.NamedNode;
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.SocketOptions;
 import java.time.Duration;
-import java.util.List;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,15 +11,43 @@ import org.springframework.data.redis.connection.lettuce.LettuceClientConfigurat
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 
 /**
- * Imitates the existing common module's three Redis connections: one read connection (the VIP) and two write
- * connections (redis-1 and redis-2, unsynchronised). When porting to the real service, replace these beans with the
- * common module's three connections and keep only the {@link DetectionRedisNodes} bean.
+ * Reproduces the common module's Redis connections as a real service has them: {@code redisConnectionFactory} (the
+ * VIP, used by the service's own code) and {@code redisConnectionFactory1} / {@code redisConnectionFactory2} (the real
+ * IPs of the two unsynchronised Redis servers). The demo defines no {@code DetectionRedisNodes} bean: aegis picks the
+ * two write factories by bean name ({@code detection.redis.write-connection-factories} in application.yml) and never
+ * touches the VIP factory. In a real service these three beans already exist in the common module; only the yml line
+ * is added.
  */
 @Configuration(proxyBeanMethods = false)
 public class RedisNodesConfig {
 
-    /** Fail fast when a node is dead: commands are rejected instead of queued, connecting gives up after 1s. */
-    private static LettuceConnectionFactory factory(String host, int port) {
+    /** VIP role: the service's own Redis access. Lettuce defaults, as a common module would typically have them. */
+    @Bean
+    LettuceConnectionFactory redisConnectionFactory(@Value("${demo.redis.read.host}") String host,
+            @Value("${demo.redis.read.port}") int port, @Value("${demo.redis.read.database:0}") int database) {
+        RedisStandaloneConfiguration server = new RedisStandaloneConfiguration(host, port);
+        server.setDatabase(database);
+        return new LettuceConnectionFactory(server);
+    }
+
+    @Bean
+    LettuceConnectionFactory redisConnectionFactory1(@Value("${demo.redis.write1.host}") String host,
+            @Value("${demo.redis.write1.port}") int port) {
+        return writeFactory(host, port);
+    }
+
+    @Bean
+    LettuceConnectionFactory redisConnectionFactory2(@Value("${demo.redis.write2.host}") String host,
+            @Value("${demo.redis.write2.port}") int port) {
+        return writeFactory(host, port);
+    }
+
+    /**
+     * Real-IP write connection. {@code REJECT_COMMANDS}: while a node is down its commands fail at once instead of
+     * being buffered until reconnect, so the per-node timeout and fail-open of aegis behave as designed (aegis logs a
+     * WARN at startup for a write factory without it). Connecting gives up after 1s.
+     */
+    private static LettuceConnectionFactory writeFactory(String host, int port) {
         ClientOptions options = ClientOptions.builder()
                 .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
                 .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofSeconds(1)).build())
@@ -33,39 +57,5 @@ public class RedisNodesConfig {
                 .commandTimeout(Duration.ofSeconds(1))
                 .build();
         return new LettuceConnectionFactory(new RedisStandaloneConfiguration(host, port), client);
-    }
-
-    @Bean
-    @Qualifier("redisRead")
-    LettuceConnectionFactory redisRead(@Value("${demo.redis.read.host}") String host,
-            @Value("${demo.redis.read.port}") int port) {
-        return factory(host, port);
-    }
-
-    @Bean
-    @Qualifier("redisWrite1")
-    LettuceConnectionFactory redisWrite1(@Value("${demo.redis.write1.host}") String host,
-            @Value("${demo.redis.write1.port}") int port) {
-        return factory(host, port);
-    }
-
-    @Bean
-    @Qualifier("redisWrite2")
-    LettuceConnectionFactory redisWrite2(@Value("${demo.redis.write2.host}") String host,
-            @Value("${demo.redis.write2.port}") int port) {
-        return factory(host, port);
-    }
-
-    @Bean
-    DetectionRedisNodes detectionRedisNodes(
-            @Qualifier("redisWrite1") LettuceConnectionFactory write1,
-            @Qualifier("redisWrite2") LettuceConnectionFactory write2) {
-        List<NamedNode> writes = List.of(new NamedNode("write1", write1), new NamedNode("write2", write2));
-        return new DetectionRedisNodes() {
-            @Override
-            public List<NamedNode> writeNodes() {
-                return writes;
-            }
-        };
     }
 }

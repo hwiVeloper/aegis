@@ -8,6 +8,8 @@ spring:
     username: ${DEMO_DB_USER:detection}
     password: ${DEMO_DB_PASSWORD:detection}
 
+# The three connections of the common module (RedisNodesConfig): read = VIP (redisConnectionFactory),
+# write1/write2 = real IPs of the two unsynchronised Redis servers (redisConnectionFactory1/2).
 demo:
   redis:
     read:  # VIP role
@@ -27,10 +29,18 @@ detection:
   hmac-secret: ${DETECTION_HMAC_SECRET:}
   admin:
     api-key: ${DETECTION_ADMIN_API_KEY:}
+  redis:
+    # Bean names of the real-IP write factories; the VIP factory (redisConnectionFactory) is never used by aegis.
+    write-connection-factories: [redisConnectionFactory1, redisConnectionFactory2]
+  jdbc:
+    # Tables TB_DTC_EVENT, TB_DTC_BLOCK, TB_DTC_RULE, TB_DTC_RULE_HIST, TB_DTC_ADMIN_AUDIT
+    # (DDL: aegis detection/schema-oracle.sql with ${PREFIX} = TB_DTC_ and ${SCHEMA} = empty).
+    table-prefix: TB_DTC_
   identity:
+    device-id-header: X-Device-Id
     required-headers: [X-App-Version, X-Device-Os, X-Device-Id]
     evidence-headers: [X-App-Version, X-Device-Os, X-Os-Version]
-  # Seeds for an empty DTC_RULE table only; afterwards the table (admin API) is the source of truth.
+  # Seeds for an empty TB_DTC_RULE table only; afterwards the table (admin API) is the source of truth.
   rules:
     R01:
       mode: ENFORCE
@@ -52,7 +62,7 @@ management:
   health:
     redis:
       # A single dead write node would turn /actuator/health DOWN and make the L4 pull a healthy server (detection
-      # itself keeps working on one node). See README porting checklist.
+      # itself keeps working on one node). See README.
       enabled: false
   endpoints:
     web:

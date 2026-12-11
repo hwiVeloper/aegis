@@ -27,6 +27,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 abstract class AbstractE2E {
 
     static final String APP_UA = "DemoApp/1.0 okhttp/4.12";
+    /** {@code detection.jdbc.table-prefix} of the demo's application.yml. */
+    static final String TABLE_PREFIX = "TB_DTC_";
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -41,7 +43,8 @@ abstract class AbstractE2E {
 
     /** Datasource and test-speed settings shared by every E2E context. */
     static void registerCommon(DynamicPropertyRegistry r) {
-        DbTestSupport.dataSource(); // applies schema-oracle.sql to the shared in-memory H2 once
+        // renders schema-oracle.sql with TB_DTC_ and applies it to the shared in-memory H2 once
+        DbTestSupport.dataSource("", TABLE_PREFIX);
         r.add("spring.datasource.url",
                 () -> "jdbc:h2:mem:detection;MODE=Oracle;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=TRUE");
         r.add("spring.datasource.username", () -> "sa");
@@ -55,9 +58,14 @@ abstract class AbstractE2E {
         r.add("detection.redis.node-timeout-ms", () -> "500");
     }
 
+    /**
+     * The VIP factory ({@code redisConnectionFactory}) uses database 1 of its node, so its keyspace stays separate even
+     * when it shares the node with a write factory (a write through it would be visible).
+     */
     static void registerRedis(DynamicPropertyRegistry r, int read, int write1, int write2) {
         r.add("demo.redis.read.host", () -> "127.0.0.1");
         r.add("demo.redis.read.port", () -> read);
+        r.add("demo.redis.read.database", () -> 1);
         r.add("demo.redis.write1.host", () -> "127.0.0.1");
         r.add("demo.redis.write1.port", () -> write1);
         r.add("demo.redis.write2.host", () -> "127.0.0.1");
@@ -66,7 +74,7 @@ abstract class AbstractE2E {
 
     /** Clean DB tables, then re-seed the rules from the demo's application.yml. */
     void resetDbAndRules() {
-        DbTestSupport.truncateAll();
+        DbTestSupport.truncateAll("", TABLE_PREFIX);
         rules.seedIfMissing();
         rules.refresh();
     }
@@ -172,7 +180,7 @@ abstract class AbstractE2E {
     }
 
     int countEvents(String dimension, String ruleId) {
-        Integer c = jdbc.queryForObject("SELECT COUNT(*) FROM DTC_EVENT WHERE DIMENSION=? AND RULE_ID=?",
+        Integer c = jdbc.queryForObject("SELECT COUNT(*) FROM TB_DTC_EVENT WHERE DIMENSION=? AND RULE_ID=?",
                 Integer.class, dimension, ruleId);
         return c == null ? 0 : c;
     }

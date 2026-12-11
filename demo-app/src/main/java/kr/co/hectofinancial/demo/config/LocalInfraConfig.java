@@ -23,9 +23,11 @@ import redis.embedded.RedisServer;
 
 /**
  * Local run without external infrastructure: two embedded Redis servers and an in-memory H2 (Oracle mode) with the
- * DDL template {@code detection/schema-oracle.sql} rendered for {@code detection.jdbc.schema}/{@code table-prefix} and
- * applied. Active only with {@code --spring.profiles.active=local}; the two
- * libraries are {@code developmentOnly}, so this class is inert (and never loaded) in the WAR.
+ * DDL template {@code detection/schema-oracle.sql} of aegis rendered for {@code detection.jdbc.schema} /
+ * {@code detection.jdbc.table-prefix} (the demo's application.yml sets {@code TB_DTC_}, so the tables are
+ * {@code TB_DTC_EVENT} ...) and applied, as a DBA would apply the rendered file to Oracle. Active only with
+ * {@code --spring.profiles.active=local}; the two libraries are {@code developmentOnly}, so this class is inert (and
+ * never loaded) in the WAR.
  */
 @Configuration(proxyBeanMethods = false)
 @Profile("local")
@@ -72,7 +74,8 @@ public class LocalInfraConfig {
         @Override
         public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) {
             try {
-                // read (VIP) and write1 share the first node, write2 is the second node
+                // redisConnectionFactory (VIP) and redisConnectionFactory1 share the first node,
+                // redisConnectionFactory2 is the second node
                 first = start(env.getProperty("demo.redis.write1.port", Integer.class, 16379));
                 second = start(env.getProperty("demo.redis.write2.port", Integer.class, 16380));
             } catch (IOException e) {

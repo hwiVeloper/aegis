@@ -86,7 +86,7 @@ class RedisFailoverE2ETest extends AbstractE2E {
         assertThat(rs.get(10).getStatusCode().value()).isEqualTo(200); // first violation = WARN, still served
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
             Integer warns = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM DTC_EVENT WHERE RULE_ID='R01' AND ACTION='WARN'", Integer.class);
+                    "SELECT COUNT(*) FROM TB_DTC_EVENT WHERE RULE_ID='R01' AND ACTION='WARN'", Integer.class);
             assertThat(warns).isGreaterThanOrEqualTo(1);
         });
     }

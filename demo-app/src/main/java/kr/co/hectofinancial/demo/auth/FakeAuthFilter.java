@@ -10,8 +10,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Stand-in for the real service's authentication (REMOVE in the real service: its own authentication must set the
- * {@code detection.encryptedCi} request attribute). Runs after the detection filter. Header
+ * Stand-in for the real service's authentication (REMOVE in the real service). It shows the request-attribute style of
+ * integration: after verifying the token, the service's own authentication sets the {@code detection.encryptedCi}
+ * request attribute (or, instead, the service defines one {@code EncryptedCiResolver} bean; see README). Runs after
+ * the detection filter. Header
  * {@code X-Test-Encrypted-Ci} becomes the attribute; {@code Authorization: Bearer invalid} answers 401, to reproduce a
  * failed-authentication request that never reaches a controller.
  */
