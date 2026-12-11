@@ -116,7 +116,7 @@ public class AdminAccessFilter extends OncePerRequestFilter {
             deny(res, path, operatorHeader, clientIp, 401, "UNAUTHORIZED", "missing or invalid API key");
             return;
         }
-        String operator = operatorHeader == null ? "" : operatorHeader.trim();
+        String operator = operatorHeader == null ? "" : utf8FromLatin1(operatorHeader).trim();
         if (operator.isEmpty()) {
             deny(res, path, operatorHeader, clientIp, 401, "OPERATOR_REQUIRED", "X-Operator-Id header is required");
             return;
@@ -140,6 +140,29 @@ public class AdminAccessFilter extends OncePerRequestFilter {
         req.setAttribute(ATTR_OPERATOR, operator);
         req.setAttribute(ATTR_CLIENT_IP, clientIp);
         chain.doFilter(req, res);
+    }
+
+    /**
+     * Servlet containers (Tomcat, JEUS) decode header bytes as ISO-8859-1, so a UTF-8 operator id such as a Korean
+     * name arrives as Latin-1 text whose continuation bytes look like C1 control characters. Re-decode it as UTF-8
+     * when every char is a single byte and the bytes are valid UTF-8; otherwise (already decoded, e.g. in tests, or
+     * genuinely Latin-1) keep it as is. ASCII is unchanged either way.
+     */
+    static String utf8FromLatin1(String raw) {
+        for (int i = 0; i < raw.length(); i++) {
+            if (raw.charAt(i) > 0xFF) {
+                return raw;
+            }
+        }
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(raw.getBytes(StandardCharsets.ISO_8859_1)))
+                    .toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            return raw;
+        }
     }
 
     private void deny(HttpServletResponse res, String path, String operatorHeader, String clientIp, int status,

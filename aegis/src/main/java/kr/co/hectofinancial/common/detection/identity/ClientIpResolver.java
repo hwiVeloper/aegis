@@ -1,5 +1,6 @@
 package kr.co.hectofinancial.common.detection.identity;
 
+import kr.co.hectofinancial.common.detection.core.SafeText;
 import jakarta.servlet.http.HttpServletRequest;
 
 import java.net.InetAddress;
@@ -21,11 +22,15 @@ public final class ClientIpResolver {
         }
     }
 
-    /** The client address in canonical form (R29); an unparsable remote address is returned unchanged. */
+    /**
+     * The client address in canonical form (R29). An unparsable remote address (a host's RemoteIpValve or
+     * ForwardedHeaderFilter can copy unvalidated X-Forwarded-For text into it) is kept, but stripped of control and
+     * format characters and capped at 45 bytes: it becomes the IP subject and reaches logs and DB rows.
+     */
     public String resolve(HttpServletRequest req) {
         String ip = resolveRaw(req);
         String canonical = IpCanonicalizer.canonicalize(ip);
-        return canonical != null ? canonical : ip;
+        return canonical != null ? canonical : SafeText.of(ip, 45);
     }
 
     private String resolveRaw(HttpServletRequest req) {

@@ -17,6 +17,14 @@ class ClientIpResolverTest {
         return r;
     }
 
+    @Test void unparsableRemoteAddr_isStrippedOfControlCharactersAndCapped() {
+        // a RemoteIpValve / ForwardedHeaderFilter can put unvalidated X-Forwarded-For text into remoteAddr
+        String ip = resolver.resolve(req("1.2.3.4\u0085\u009b" + "x".repeat(100), null));
+        assertThat(ip).doesNotContain("\u0085").doesNotContain("\u009b");
+        assertThat(ip.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isLessThanOrEqualTo(45);
+        assertThat(ip).startsWith("1.2.3.4x");
+    }
+
     @Test void untrustedPeer_ignoresXff() {
         assertThat(resolver.resolve(req("203.0.113.9", "1.1.1.1"))).isEqualTo("203.0.113.9");
     }

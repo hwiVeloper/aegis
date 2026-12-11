@@ -1,5 +1,6 @@
 package kr.co.hectofinancial.common.detection.evidence;
 
+import kr.co.hectofinancial.common.detection.core.SafeText;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.DirectoryStream;
@@ -72,7 +73,7 @@ public class EvidenceReimporter {
                     }
                 } catch (IllegalArgumentException incomplete) {
                     // a line that can never be inserted must not hold the whole snapshot back (DB errors still do)
-                    LOG.error("Skipping incomplete BLOCK line in {}: {}", snap, b);
+                    LOG.error("Skipping incomplete BLOCK line in {}: {}", snap, SafeText.of(String.valueOf(b), 512));
                 }
             }
             blocksRead += entries.blocks().size();

@@ -99,6 +99,15 @@ class ClientHeadersTest {
     }
 
     @Test
+    void toJson_nameThatBecomesTheTruncatedMarkerAfterStripping_cannotCarryAValue() {
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("A", "1");
+        m.put("_trunc\u200Bated", "evil");
+        String json = ClientHeaders.toJson(m);
+        assertThat(json).doesNotContain("evil").contains("\"_truncated\":\"true\"").contains("\"A\":\"1\"");
+    }
+
+    @Test
     void fromJson_nullBlankOrBrokenIsNull() {
         assertThat(ClientHeaders.fromJson(null)).isNull();
         assertThat(ClientHeaders.fromJson(" ")).isNull();

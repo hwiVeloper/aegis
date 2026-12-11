@@ -10,8 +10,12 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
+@ExtendWith(OutputCaptureExtension.class)
 class EvidenceReimporterIT {
 
     @TempDir
@@ -45,6 +49,22 @@ class EvidenceReimporterIT {
                     .anyMatch(n -> n.matches("evidence\\.log\\.\\d{14}(-\\d+)?\\.done"));
         }
         assertThat(repo.countAll()).isEqualTo(2);
+    }
+
+    @Test
+    void incompleteBlockLine_isLoggedSanitisedAndCapped(CapturedOutput out) throws Exception {
+        Path file = dir.resolve("evidence.log");
+        EvidenceFallbackLog log = new EvidenceFallbackLog(file, EvidenceFallbackLog.newObjectMapper());
+        // a tampered line: no dimension (so it can never be inserted) and a forged, oversized subject
+        log.writeBlock(FallbackBlock.of(null, "x\r\nFORGED\u2028" + "y".repeat(3000), null, null, null, null));
+
+        new EvidenceReimporter(log, repo).reimport();
+
+        String line = out.getAll().lines().filter(l -> l.contains("Skipping incomplete BLOCK line")).findFirst()
+                .orElseThrow();
+        assertThat(line).doesNotContain("\u2028");
+        assertThat(out.getAll()).doesNotContain("\nFORGED");
+        assertThat(line.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isLessThan(1000);
     }
 
     @Test

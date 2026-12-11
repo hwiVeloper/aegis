@@ -147,6 +147,24 @@ class AdminAccessFilterTest {
     }
 
     @Test
+    void operatorId_utf8BytesDecodedAsLatin1ByTheContainer_areRestoredAndAccepted() throws Exception {
+        // Tomcat/JEUS decode header bytes as ISO-8859-1: UTF-8 Hangul arrives as Latin-1 text with C1 characters
+        String asTheContainerDeliversIt = new String("홍길동".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                java.nio.charset.StandardCharsets.ISO_8859_1);
+        AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of(), ips, audit, active());
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/admin/rules");
+        req.setRemoteAddr("10.1.2.3");
+        req.addHeader("X-Admin-Api-Key", "k");
+        req.addHeader("X-Operator-Id", asTheContainerDeliversIt);
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        f.doFilter(req, res, chain);
+        assertThat(res.getStatus()).isEqualTo(200);
+        assertThat(chain.getRequest()).isNotNull();
+        assertThat(chain.getRequest().getAttribute(AdminAccessFilter.ATTR_OPERATOR)).isEqualTo("홍길동");
+    }
+
+    @Test
     void inactive_authorisedCaller_gets503_andNeverReachesTheController() throws Exception {
         AdminAccessFilter f = new AdminAccessFilter("/admin", "k", List.of("10.0.0.0/8"), ips, audit, inactive());
         MockHttpServletRequest req = new MockHttpServletRequest("GET", "/admin/rules");

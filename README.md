@@ -724,7 +724,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | 룰 목록 / 룰 변경 (사유 필수) | `GET /rules` / `PUT /rules/{ruleId}` |
 | 폴백 파일 재적재 (호출받은 서버의 파일만) | `POST /evidence/reimport` |
 
-- `X-Operator-Id` 는 앞뒤 공백을 지운 값이 쓰이고, 비면 401 `OPERATOR_REQUIRED`, UTF-8 64바이트를 넘거나 제어·줄 구분·서식 문자(CR/LF, ESC, U+2028, 방향 제어 등)가 있으면 400 `INVALID_REQUEST` 입니다(이 값은 로그·알림·감사 행에 그대로 남기 때문).
+- `X-Operator-Id` 는 UTF-8 로 보내면 한글 이름도 그대로 쓰입니다(컨테이너가 ISO-8859-1 로 읽은 값을 UTF-8 로 되돌립니다). 앞뒤 공백을 지운 값이 쓰이고, 비면 401 `OPERATOR_REQUIRED`, UTF-8 64바이트를 넘거나 제어·줄 구분·서식 문자(CR/LF, ESC, U+2028, 방향 제어 등)가 있으면 400 `INVALID_REQUEST` 입니다(이 값은 로그·알림·감사 행에 그대로 남기 때문).
 - 접근 검사 순서: **허용 IP → API 키 → 운영자 ID**. 허용 IP 밖이면 키와 무관하게 403 이 먼저 나갑니다(403 이 401 보다 먼저).
 - 응답 코드: 403 `FORBIDDEN`(IP), 401 `ADMIN_KEY_NOT_CONFIGURED` / `UNAUTHORIZED` / `OPERATOR_REQUIRED`, 400 `INVALID_REQUEST`(운영자 ID 64바이트 초과, 운영자 ID 에 제어 문자·줄 구분 문자·서식 문자 포함 등).
 - 호출은 `<접두어>ADMIN_AUDIT` 에 남습니다. 단, 거부(`ACCESS_DENIED`)는 (클라이언트 IP, 사유) 조합당 10초에 1건만 남기고(요청 폭주로 DB 를 두드리지 않도록), aegis 비활성(테이블 없음) 중에는 아무것도 남기지 않습니다.

@@ -58,10 +58,12 @@ public final class ClientHeaders {
             if (e.getKey() == null || e.getValue() == null) {
                 continue;
             }
-            if (TRUNCATED_KEY.equals(e.getKey())) {
+            // sanitise the name first: a tampered name that only becomes the marker after stripping is the marker
+            String name = SafeText.of(e.getKey(), Integer.MAX_VALUE);
+            if (TRUNCATED_KEY.equals(name)) {
                 marked = true;
             } else {
-                entries.add(Map.entry(SafeText.of(e.getKey(), Integer.MAX_VALUE), sanitize(e.getValue())));
+                entries.add(Map.entry(name, sanitize(e.getValue())));
             }
         }
         if (entries.isEmpty() && !marked) {
