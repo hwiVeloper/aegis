@@ -8,3 +8,9 @@ out/
 
 # POC tool settings (may hold a test-account token)
 tools/poc/poc.env
+
+# rroundpay aegis POC: settings hold test tokens and the admin key; logs, stop file and temp folder are local
+rroundpay/scripts/rroundpay.env
+rroundpay/STOP
+rroundpay/.tmp/
+*.stackdump
