@@ -92,6 +92,14 @@ CREATE TABLE ${SCHEMA}${PREFIX}ADMIN_AUDIT (
     CONSTRAINT ${PREFIX}AA_PK PRIMARY KEY (AUDIT_ID)
 );
 
+-- Sequences that number the BLOCK, RULE_HIST and ADMIN_AUDIT keys (aegis.jdbc.id). Cache size and CYCLE may follow
+-- the site's standard; names other than these are set with aegis.jdbc.id.tables.<table>.sequence.
+CREATE SEQUENCE ${SCHEMA}${PREFIX}BL_SQ START WITH 1 INCREMENT BY 1 NOCACHE;
+
+CREATE SEQUENCE ${SCHEMA}${PREFIX}RH_SQ START WITH 1 INCREMENT BY 1 NOCACHE;
+
+CREATE SEQUENCE ${SCHEMA}${PREFIX}AA_SQ START WITH 1 INCREMENT BY 1 NOCACHE;
+
 -- Privileges (run as the owner or a DBA). Needed when the application connects with another account than the table
 -- owner (aegis.jdbc.schema set). Without SELECT, Oracle answers ORA-00942 as for a missing table and aegis switches
 -- itself off at startup; without INSERT/UPDATE/DELETE evidence goes to the fallback file and rule seeding, block
@@ -101,3 +109,6 @@ CREATE TABLE ${SCHEMA}${PREFIX}ADMIN_AUDIT (
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON ${SCHEMA}${PREFIX}RULE TO <APP_ACCOUNT>;
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON ${SCHEMA}${PREFIX}RULE_HIST TO <APP_ACCOUNT>;
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON ${SCHEMA}${PREFIX}ADMIN_AUDIT TO <APP_ACCOUNT>;
+-- GRANT SELECT ON ${SCHEMA}${PREFIX}BL_SQ TO <APP_ACCOUNT>;
+-- GRANT SELECT ON ${SCHEMA}${PREFIX}RH_SQ TO <APP_ACCOUNT>;
+-- GRANT SELECT ON ${SCHEMA}${PREFIX}AA_SQ TO <APP_ACCOUNT>;

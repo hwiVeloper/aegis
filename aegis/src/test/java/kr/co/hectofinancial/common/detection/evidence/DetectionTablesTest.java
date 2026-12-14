@@ -3,6 +3,7 @@ package kr.co.hectofinancial.common.detection.evidence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import kr.co.hectofinancial.common.detection.support.DbTestSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -90,5 +91,35 @@ class DetectionTablesTest {
         assertThatThrownBy(() -> new DetectionTables("E", "B", "R", "H", null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(new DetectionTables("OWN.E", "B", "R", "H", "A").event()).isEqualTo("OWN.E");
+    }
+
+    @Test
+    void defaultSequencesFollowPrefix() {
+        DetectionTables t = DetectionTables.of("", "TB_DTC_");
+        assertThat(t.sequence(IdTable.BLOCK)).isEqualTo("TB_DTC_BL_SQ");
+        assertThat(t.sequence(IdTable.RULE_HIST)).isEqualTo("TB_DTC_RH_SQ");
+        assertThat(t.sequence(IdTable.ADMIN_AUDIT)).isEqualTo("TB_DTC_AA_SQ");
+    }
+
+    @Test
+    void qualifiesSequenceWithSchema() {
+        DetectionTables t = DetectionTables.of("OWNER", "DTC_");
+        assertThat(t.sequence(IdTable.RULE_HIST)).isEqualTo("OWNER.DTC_RH_SQ");
+        assertThat(t.qualify("SQ_BLOCK")).isEqualTo("OWNER.SQ_BLOCK");
+        assertThat(DetectionTables.of("", "DTC_").qualify("SQ_BLOCK")).isEqualTo("SQ_BLOCK");
+    }
+
+    @Test
+    void longestPrefixKeepsSequenceWithin30Bytes() {
+        String p = "P".repeat(DetectionTables.MAX_PREFIX_LENGTH);
+        for (IdTable id : IdTable.values()) {
+            assertThat(DetectionTables.of("", p).sequence(id).length()).isLessThanOrEqualTo(30);
+        }
+    }
+
+    @Test
+    void ddlCreatesThreeSequences() {
+        String ddl = DbTestSupport.renderedDdl("", "DTC_");
+        assertThat(ddl).contains("CREATE SEQUENCE DTC_BL_SQ", "CREATE SEQUENCE DTC_RH_SQ", "CREATE SEQUENCE DTC_AA_SQ");
     }
 }

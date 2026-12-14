@@ -46,6 +46,22 @@ public record DetectionTables(String event, String block, String rule, String ru
     }
 
     /**
+     * Default sequence of a table's key: the table prefix (and schema) plus {@link IdTable#sequenceSuffix()}, e.g.
+     * {@code OWNER.DTC_BL_SQ}. With the longest prefix it stays within 30 bytes.
+     */
+    public String sequence(IdTable t) {
+        String b = block();
+        String base = b.endsWith("BLOCK") ? b.substring(0, b.length() - "BLOCK".length()) : qualify("");
+        return base + t.sequenceSuffix();
+    }
+
+    /** {@code name} with the schema of these tables in front ({@code OWNER.name}), or unchanged without a schema. */
+    public String qualify(String name) {
+        int dot = block().indexOf('.');
+        return dot < 0 ? name : block().substring(0, dot + 1) + name;
+    }
+
+    /**
      * Renders the DDL template {@code detection/schema-oracle.sql}: {@code ${SCHEMA}} becomes {@code OWNER.} (or
      * nothing) and {@code ${PREFIX}} the table prefix. Both values are validated as in {@link #of}.
      */
