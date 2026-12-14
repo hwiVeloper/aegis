@@ -166,7 +166,7 @@ th{font-weight:700;border-bottom:2px solid var(--ink)}
 <tr><td>identity</td><td>DefaultClientIdentityResolver, EncryptedCiResolver, ClientHeaders, SubjectHasher, ClientIpResolver</td><td>CI·디바이스 HMAC 해시, 서비스별 헤더 처리, 신뢰 프록시 기준 IP 추출</td></tr>
 <tr><td>rule</td><td>JdbcRuleProvider, RuleAdminService, ClientAnomalyRule</td><td>DTC_RULE 시드·갱신·변경 이력, R07 판정</td></tr>
 <tr><td>engine</td><td>DetectionEngine, CheckPlanner, DualNodeEvaluator, DetectionScriptRunner, NamedBeanRedisNodes, DetectionKeyPrefix, DecisionPolicy</td><td>판정 요청 구성, 쓰기 노드 병렬 Lua, 결과 병합, 조치 결정</td></tr>
-<tr><td>evidence</td><td>AsyncEvidenceWriter, EvidenceJdbcRepository, DetectionTables, DetectionDatabase, EvidenceFallbackLog, EvidenceReimporter</td><td>증적 저장, 테이블 이름·DataSource 선택, 파일 폴백, 재적재</td></tr>
+<tr><td>evidence</td><td>AsyncEvidenceWriter, EvidenceJdbcRepository, DetectionTables, DetectionDatabase, DetectionIdGenerator, SequenceIdGenerator, IdFormat, EvidenceFallbackLog, EvidenceReimporter</td><td>증적 저장, 테이블 이름·DataSource 선택, 키 채번(시퀀스, <code>aegis.jdbc.id</code>), 파일 폴백, 재적재</td></tr>
 <tr><td>block</td><td>BlockService, SystemBlockWriter, BlockRedisWriter, BlockSyncJob</td><td>차단 이력, 수동 차단·해제, Oracle→Redis 복원</td></tr>
 <tr><td>admin</td><td>DetectionAdminController, AdminAccessFilter, AdminAuditRepository</td><td>운영 API, IP·API 키·운영자 확인, 감사 기록</td></tr>
 <tr><td>ops</td><td>DetectionActivation, DetectionSchemaCheck, CompositeAlertNotifier, AsyncAlertDispatcher, LoggingAlertNotifier, DetectionScheduler, DetectionMetrics, RedisJobLock, EvidencePurgeJob</td><td>활성 여부, 기동 시 테이블 확인, 알림, 주기 작업, 메트릭, 서버 간 중복 실행 방지</td></tr>

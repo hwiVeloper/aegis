@@ -36,6 +36,10 @@ aegis:
     # Tables TB_DTC_EVENT, TB_DTC_BLOCK, TB_DTC_RULE, TB_DTC_RULE_HIST, TB_DTC_ADMIN_AUDIT
     # (DDL: aegis detection/schema-oracle.sql with ${PREFIX} = TB_DTC_ and ${SCHEMA} = empty).
     table-prefix: TB_DTC_
+    # Keys of BLOCK, RULE_HIST and ADMIN_AUDIT: prefix + date + zero-padded sequence number (sequences from the DDL).
+    id:
+      tables:
+        block: { prefix: BLK }
   identity:
     device-id-header: X-Device-Id
     required-headers: [X-App-Version, X-Device-Os, X-Device-Id]

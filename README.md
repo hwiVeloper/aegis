@@ -121,7 +121,8 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 
 - [ ] 서비스 JVM 이 Java 21 이상이다 (JEUS 포함)
 - [ ] 테이블 5개(`<접두어>EVENT`, `BLOCK`, `RULE`, `RULE_HIST`, `ADMIN_AUDIT`)가 있다
-- [ ] 테이블 소유자가 접속 계정과 다르면, 접속 계정이 5개 테이블 모두에 `SELECT, INSERT, UPDATE, DELETE` 권한을 받았다
+- [ ] 시퀀스 3개(`<접두어>BL_SQ`, `RH_SQ`, `AA_SQ`, 또는 `aegis.jdbc.id.tables.*.sequence` 로 지정한 이름)가 있다
+- [ ] 테이블 소유자가 접속 계정과 다르면, 접속 계정이 5개 테이블 모두에 `SELECT, INSERT, UPDATE, DELETE`, 시퀀스 3개에 `SELECT` 권한을 받았다
 - [ ] `aegis.redis.write-connection-factories` 에 **실 IP** 연결 팩토리 빈 이름 2개를 적었다 (VIP 아님)
 - [ ] `aegis.hmac-secret`, `aegis.admin.api-key` 를 환경변수로 주입했다
 - [ ] 기동 로그에 `aegis 비활성`, `Redis 노드 미설정` 이 없다
@@ -177,6 +178,10 @@ Maven:
 
 DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/schema-oracle.sql` 또는 jar 안의 `detection/schema-oracle.sql` 입니다.
 
+- 테이블 5개, 키용 **unique index** 5개(`<접두어>EV_PK`, `BL_PK`, `RU_PK`, `RH_PK`, `AA_PK`), **시퀀스** 3개(`<접두어>BL_SQ`, `RH_SQ`, `AA_SQ`)를 만듭니다. PK 제약은 쓰지 않습니다.
+- `BLOCK_ID`, `HIST_ID`, `AUDIT_ID` 는 `VARCHAR2(40)` 이고, aegis 가 시퀀스 번호로 `aegis.jdbc.id` 형식(접두어 + 날짜 + 0 채운 번호)의 값을 만들어 넣습니다([4.3](#43-aegisjdbc)). 시퀀스의 캐시·CYCLE 은 기관 표준대로 바꿔도 됩니다.
+- 기관 표준의 시퀀스 이름이 따로 있으면 그 이름으로 만들고 `aegis.jdbc.id.tables.<테이블>.sequence` 에 적습니다.
+
 | 자리표시자 | 바꿀 값 | 대응 설정 |
 |---|---|---|
 | `${PREFIX}` | 테이블 접두어 (예: `TB_DTC_`) | `aegis.jdbc.table-prefix` (기본 `DTC_`) |
@@ -218,12 +223,16 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
    GRANT SELECT, INSERT, UPDATE, DELETE ON OWNER_NAME.TB_DTC_RULE TO APP_USER;
    GRANT SELECT, INSERT, UPDATE, DELETE ON OWNER_NAME.TB_DTC_RULE_HIST TO APP_USER;
    GRANT SELECT, INSERT, UPDATE, DELETE ON OWNER_NAME.TB_DTC_ADMIN_AUDIT TO APP_USER;
+   GRANT SELECT ON OWNER_NAME.TB_DTC_BL_SQ TO APP_USER;
+   GRANT SELECT ON OWNER_NAME.TB_DTC_RH_SQ TO APP_USER;
+   GRANT SELECT ON OWNER_NAME.TB_DTC_AA_SQ TO APP_USER;
    ```
 
    - 같은 문장이 템플릿 끝에 주석으로 들어 있습니다(`${SCHEMA}${PREFIX}` 치환 후 `<APP_ACCOUNT>` 를 바꾸고 주석 해제).
    - `aegis.jdbc.schema: OWNER_NAME` 을 지정하면 aegis 가 `OWNER_NAME.TB_DTC_EVENT` 처럼 스키마를 붙여 부르므로 **synonym 은 필요 없습니다.** `schema` 를 지정하지 않으려면 접속 계정에 같은 이름의 synonym 이 있어야 합니다.
    - `SELECT` 권한이 없으면 Oracle 이 테이블이 없을 때와 같은 ORA-00942 를 돌려주므로, aegis 는 "테이블 없음"으로 판단해 **스스로 꺼집니다**([8.3](#83-테이블이-없을-때-aegis-비활성)).
    - `INSERT/UPDATE/DELETE` 권한이 없으면 증적이 조용히 폴백 파일로만 쌓이고, 룰 시드·차단 해제·보관 기간 정리가 실패합니다.
+   - 시퀀스가 없거나 시퀀스 `SELECT` 권한이 없으면 차단 이력·룰 변경 이력·운영 API 감사 행을 쓸 때 `cannot read sequence <이름> ...` 오류가 납니다. 기동 때 테이블 확인은 시퀀스를 보지 않으므로 기동은 성공합니다. 운영 API 의 수동 차단·룰 변경은 500 `INTERNAL_ERROR` 로 실패하고, 감사 행은 남지 않으며(ERROR 로그와 알림), 자동 차단의 이력 행은 폴백 파일로 갑니다(차단 자체는 Redis 에서 동작하고, 시퀀스를 만든 뒤 `POST /evidence/reimport` 로 재적재).
 
 규칙:
 
@@ -391,6 +400,27 @@ CI·디바이스 ID 를 `HMAC-SHA256(키, 값)` 으로 바꿔 Redis 키·증적�
 | `aegis.jdbc.schema` | (빈 값) | 테이블 소유 스키마. 빈 값이면 접속 계정 기본 스키마. 최대 30자. 소유자가 접속 계정과 다르면 접속 계정에 5개 테이블의 `SELECT, INSERT, UPDATE, DELETE` 권한 필요([3.2](#32-테이블-생성-ddl)) |
 | `aegis.jdbc.data-source` | (빈 값) | 사용할 `DataSource` 빈 이름. 빈 값이면 유일한 것 또는 `@Primary`. 여러 개인데 `@Primary` 가 없으면 기동 실패. 지정한 이름의 빈이 없거나 aegis 자동 구성보다 늦게 등록되면 기동 실패 |
 | `aegis.jdbc.schema-recheck-ms` | `60000` | 기동 때 테이블 확인을 못 했을 때(DB 접속 실패 등) 다시 확인하는 주기(ms). 1 미만이면 기동 실패 |
+| `aegis.jdbc.id.prefix` | (빈 값) | BLOCK·RULE_HIST·ADMIN_AUDIT 키 앞의 고정 문자열. `[A-Za-z0-9_-]`, 최대 20자 |
+| `aegis.jdbc.id.date-format` | (빈 값) | 접두어 뒤 날짜. `yyyy yy MM dd HH mm ss` 의 조합(예: `yyyyMMdd`), 앱 시계의 한국 시간. 빈 값이면 날짜 없음 |
+| `aegis.jdbc.id.digits` | `10` | 시퀀스 번호 자리수(1~18), 왼쪽 0 채움. 번호가 자리수를 넘으면 그 INSERT 가 실패(잘라서 키가 겹치는 일은 없음) |
+| `aegis.jdbc.id.tables.<block\|rule-hist\|admin-audit>.prefix` / `.date-format` / `.digits` | (공통값) | 테이블별 덮어쓰기. 적지 않은 항목은 위 공통값 |
+| `aegis.jdbc.id.tables.<block\|rule-hist\|admin-audit>.sequence` | `<접두어>BL_SQ` / `RH_SQ` / `AA_SQ` | 그 테이블이 쓸 시퀀스 이름(스키마 없이). 스키마는 `aegis.jdbc.schema` 를 따름 |
+
+키 형식 예(접두어 + 날짜 + 번호, 전체 40자 이하, 위반 시 기동 실패):
+
+```yaml
+aegis:
+  jdbc:
+    id:
+      prefix: ABC              # 공통: ABC0000000123
+      tables:
+        block:       { prefix: BLK }                          # BLK0000000123
+        admin-audit: { prefix: AUD, date-format: yyyyMMdd }   # AUD202612140000000042
+        rule-hist:   { sequence: SQ_TB_DTC_RULE_HIST }        # 기관 표준 시퀀스 이름
+```
+
+- 앱에 이미 공통 채번기가 있으면 `DetectionIdGenerator` 빈(`String next(IdTable table)`, 테이블마다 유일, 40자 이하)을 등록하세요. 그러면 `aegis.jdbc.id` 는 쓰지 않습니다.
+- 운영 API 의 `blockId` 는 문자열입니다.
 
 - aegis 자동 구성은 기본 순서의 자동 구성(Spring Boot, 보통의 공통 모듈) **뒤에** 처리됩니다. 그래서 공통 모듈의 자동 구성이 등록한 `DataSource` 도 클래스 이름과 관계없이 찾습니다.
 - `DataSource` 가 없으면 탐지·차단은 그대로 동작하지만 증적은 로그(INFO `detection event (no evidence DB) ...`)로만 남고, 차단 이력·룰 테이블·운영 API·보관 정리가 없습니다. 기동 때 WARN `증적 DB 미설정: ...` 이 나옵니다. `DetectionJdbcAutoConfiguration` 을 자동 구성에서 제외했다면 대신 WARN `증적 DB 미사용: ...` 이 나오고, 이때 `aegis.jdbc.data-source` 를 지정했으면 기동이 실패합니다.
@@ -842,7 +872,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | 탐지 이력 조회 (기간·룰·차원·주체·조치, 페이징) | `GET /events` |
 | 유효 차단 목록 / 차단 이력 | `GET /blocks?activeOnly=true` / `GET /blocks` |
 | 수동 차단 | `POST /blocks` |
-| 차단 해제 (사유 필수) | `POST /blocks/{id}/release` |
+| 차단 해제 (사유 필수) | `POST /blocks/{id}/release` (`id` 는 `blockId` 문자열, `[A-Za-z0-9_-]` 1~40자가 아니면 400) |
 | 룰 목록 / 룰 변경 (사유 필수) | `GET /rules` / `PUT /rules/{ruleId}` |
 | 폴백 파일 재적재 (호출받은 서버의 파일만) | `POST /evidence/reimport` |
 
@@ -946,6 +976,8 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | `aegis.jdbc.table-prefix '<값>' is not a valid identifier prefix: it must match [A-Za-z][A-Za-z0-9_$#]*` | 접두어 형식 | 영문자로 시작, 허용 문자만 |
 | `aegis.jdbc.table-prefix '<값>' is N characters; at most 19 are allowed so that <값>ADMIN_AUDIT stays within 30 bytes` | 접두어가 김 | 19자 이하 |
 | `aegis.jdbc.schema '<값>' is not a valid identifier: ...` / `... is longer than 30 characters` | 스키마 형식 | 수정 |
+| `aegis.jdbc.id[.tables.<테이블>].prefix '<값>' must match [A-Za-z0-9_-] ...` / `.date-format ... may only combine yyyy, yy, MM, dd, HH, mm and ss` / `.digits must be 1 to 18 ...` / `.sequence ... must be an identifier ...` | 키 형식 설정 오류 | 메시지의 속성 수정 |
+| `aegis.jdbc.id.tables.<테이블>: prefix + date-format + digits is N characters; the key column holds 40` | 키가 40자를 넘음 | 접두어·날짜·자리수를 줄임 |
 | `aegis.jdbc.data-source=<이름>: no DataSource bean with that name (DataSource beans: [...])` | DataSource 이름 오타, 또는 DataSource 가 하나도 없음 | 괄호 안 목록에서 고름. 없으면 DataSource 등록 |
 | `aegis.jdbc.data-source=<이름>: the bean is registered after DetectionJdbcAutoConfiguration, so detection cannot use it; ...` | 그 DataSource 를 등록하는 자동 구성이 aegis 보다 늦게 처리됨 | 그 자동 구성에 `before = DetectionJdbcAutoConfiguration.class` 지정, 또는 일반 `@Configuration` 에서 등록 |
 | `aegis.jdbc.data-source=<이름> is set but DetectionJdbcAutoConfiguration is excluded (...)` | `aegis.jdbc.data-source` 를 지정했는데 `DetectionJdbcAutoConfiguration` 을 자동 구성에서 제외함 | 제외를 빼거나 속성을 지움 |

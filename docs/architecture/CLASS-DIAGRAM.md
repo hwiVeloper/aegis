@@ -255,7 +255,7 @@ flowchart LR
 | `identity` | `DefaultClientIdentityResolver`, `EncryptedCiResolver`, `ClientHeaders`, `SubjectHasher`, `ClientIpResolver` | CI·디바이스 ID의 HMAC 해시, 서비스별 헤더 처리, 신뢰 프록시 기준 IP 추출 |
 | `rule` | `JdbcRuleProvider`, `RuleAdminService`, `ClientAnomalyRule` | `DTC_RULE` 초기 데이터 적재·갱신·변경 이력, R07 판정 |
 | `engine` | `DetectionEngine`, `CheckPlanner`, `DualNodeEvaluator`, `DetectionScriptRunner`, `NamedBeanRedisNodes`, `DetectionKeyPrefix`, `DecisionPolicy` | 판정 요청 구성, 쓰기 노드 병렬 Lua 실행, 결과 병합, 조치 결정 |
-| `evidence` | `AsyncEvidenceWriter`, `EvidenceJdbcRepository`, `DetectionTables`, `DetectionDatabase`, `EvidenceFallbackLog`, `EvidenceReimporter` | 증적 저장, 테이블 이름·DataSource 선택, 파일 폴백, 재적재 |
+| `evidence` | `AsyncEvidenceWriter`, `EvidenceJdbcRepository`, `DetectionTables`, `DetectionDatabase`, `DetectionIdGenerator`, `SequenceIdGenerator`, `IdFormat`, `EvidenceFallbackLog`, `EvidenceReimporter` | 증적 저장, 테이블 이름·DataSource 선택, 키 채번(시퀀스, `aegis.jdbc.id`), 파일 폴백, 재적재 |
 | `block` | `BlockService`, `SystemBlockWriter`, `BlockRedisWriter`, `BlockSyncJob` | 차단 이력, 수동 차단·해제, Oracle → Redis 복원 |
 | `admin` | `DetectionAdminController`, `AdminAccessFilter`, `AdminAuditRepository` | 운영 API, IP·API 키·운영자 확인, 감사 기록 |
 | `ops` | `DetectionActivation`, `DetectionSchemaCheck`, `CompositeAlertNotifier`, `AsyncAlertDispatcher`, `LoggingAlertNotifier`, `DetectionScheduler`, `DetectionMetrics`, `RedisJobLock`, `EvidencePurgeJob` | 활성 여부, 기동 시 테이블 확인, 알림, 주기 작업, 메트릭, 서버 간 중복 실행 방지 |
