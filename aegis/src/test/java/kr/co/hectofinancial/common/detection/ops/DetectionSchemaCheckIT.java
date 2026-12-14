@@ -94,6 +94,8 @@ class DetectionSchemaCheckIT {
                 switch (env.getProperty("it.defect", "none")) {
                     case "drop-event" -> st.execute("DROP TABLE IF EXISTS " + prefix + "EVENT");
                     case "drop-column" -> st.execute("ALTER TABLE " + prefix + "EVENT DROP COLUMN IF EXISTS TRACE_ID");
+                    // a table made from the 1.1.0-POC template: numeric identity key
+                    case "numeric-key" -> st.execute("ALTER TABLE " + prefix + "BLOCK ALTER COLUMN BLOCK_ID SET DATA TYPE NUMBER(19)");
                     default -> { }
                 }
             }
@@ -283,6 +285,29 @@ class DetectionSchemaCheckIT {
             assertThat(errors).hasSize(1);
             assertThat(errors.get(0).getFormattedMessage()).contains("TRACE_ID");
             assertThat(alert.inactive.get(0)).contains("TRACE_ID");
+        }
+    }
+
+    @Nested
+    @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
+            "it.prefix=SCN_", "it.defect=numeric-key", "aegis.jdbc.table-prefix=SCN_",
+            "aegis.hmac-secret=sc-hmac", "aegis.admin.api-key=" + KEY,
+            "aegis.admin.allowed-ips=127.0.0.1", "aegis.evidence.fallback-file=build/tmp/schema-check/n.log"})
+    @AutoConfigureMockMvc
+    @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+    class NumericKeyColumn {
+        @Autowired DetectionActivation activation;
+        @Autowired DetectionScheduler scheduler;
+        @Autowired RecordingAlert alert;
+        @Autowired MockMvc mvc;
+
+        @Test
+        void aegisDoesNotLoad_logSaysToRecreateTheTable() throws Exception {
+            assertInactive(mvc, activation, scheduler, alert, "SCN_");
+            List<ILoggingEvent> errors = logs(Level.ERROR, "SCN_BLOCK");
+            assertThat(errors).hasSize(1);
+            assertThat(errors.get(0).getFormattedMessage()).contains("BLOCK_ID").contains("schema-oracle.sql");
+            assertThat(alert.inactive.get(0)).contains("BLOCK_ID");
         }
     }
 

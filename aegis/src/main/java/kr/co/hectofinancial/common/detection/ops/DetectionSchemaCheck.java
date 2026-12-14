@@ -84,6 +84,25 @@ public class DetectionSchemaCheck {
         return m;
     }
 
+    /** The key columns aegis fills with string keys ({@code aegis.jdbc.id}), per table. */
+    static Map<String, String> keyColumns(DetectionTables t) {
+        return Map.of(t.block(), "BLOCK_ID", t.ruleHist(), "HIST_ID", t.adminAudit(), "AUDIT_ID");
+    }
+
+    /** The database type name of {@code column} when it is not a character type, else null. */
+    private static String nonCharacterKey(ResultSetMetaData md, String column) throws java.sql.SQLException {
+        for (int i = 1; i <= md.getColumnCount(); i++) {
+            if (md.getColumnName(i).equalsIgnoreCase(column)) {
+                return switch (md.getColumnType(i)) {
+                    case java.sql.Types.VARCHAR, java.sql.Types.CHAR, java.sql.Types.NVARCHAR, java.sql.Types.NCHAR,
+                            java.sql.Types.LONGVARCHAR, java.sql.Types.LONGNVARCHAR -> null;
+                    default -> md.getColumnTypeName(i);
+                };
+            }
+        }
+        return null;
+    }
+
     /** The startup check: decides now, or schedules re-checks when it cannot. */
     public synchronized Outcome checkAtStartup() {
         Outcome o = check();
@@ -112,8 +131,15 @@ public class DetectionSchemaCheck {
         String undecided = null;
         for (Map.Entry<String, List<String>> t : requiredColumns(db.tables()).entrySet()) {
             String table = t.getKey();
+            String key = keyColumns(db.tables()).get(table);
             try {
-                jdbc.query("SELECT " + String.join(", ", t.getValue()) + " FROM " + table + " WHERE 1=0", rs -> null);
+                String wrongKey = jdbc.query("SELECT " + String.join(", ", t.getValue()) + " FROM " + table
+                        + " WHERE 1=0", rs -> key == null ? null : nonCharacterKey(rs.getMetaData(), key));
+                if (wrongKey != null) {
+                    missing.add("table " + table + " column " + key + " is " + wrongKey
+                            + ", not VARCHAR2 (made from an older template): recreate the table and its sequence"
+                            + " from the current detection/schema-oracle.sql");
+                }
             } catch (DataAccessException e) {
                 String problem = isGrammarError(e) ? diagnose(table, t.getValue(), e) : null;
                 if (problem == null) {

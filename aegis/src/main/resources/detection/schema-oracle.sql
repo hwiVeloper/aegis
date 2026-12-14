@@ -99,8 +99,8 @@ CREATE TABLE ${SCHEMA}${PREFIX}ADMIN_AUDIT (
 
 CREATE UNIQUE INDEX ${SCHEMA}${PREFIX}AA_PK ON ${SCHEMA}${PREFIX}ADMIN_AUDIT (AUDIT_ID);
 
--- Sequences that number the BLOCK, RULE_HIST and ADMIN_AUDIT keys (aegis.jdbc.id). Cache size and CYCLE may follow
--- the site's standard; names other than these are set with aegis.jdbc.id.tables.<table>.sequence.
+-- Sequences that number the BLOCK, RULE_HIST and ADMIN_AUDIT keys (aegis.jdbc.id). Cache size may follow the site's
+-- standard; do not CYCLE (a wrapped number repeats a key). Other names: aegis.jdbc.id.tables.<table>.sequence.
 CREATE SEQUENCE ${SCHEMA}${PREFIX}BL_SQ START WITH 1 INCREMENT BY 1 NOCACHE;
 
 CREATE SEQUENCE ${SCHEMA}${PREFIX}RH_SQ START WITH 1 INCREMENT BY 1 NOCACHE;

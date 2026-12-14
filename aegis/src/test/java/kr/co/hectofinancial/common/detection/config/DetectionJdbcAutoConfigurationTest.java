@@ -1,6 +1,7 @@
 package kr.co.hectofinancial.common.detection.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import kr.co.hectofinancial.common.detection.core.Action;
 import kr.co.hectofinancial.common.detection.core.Dimension;
@@ -405,5 +406,12 @@ class DetectionJdbcAutoConfigurationTest {
     void applicationIdGenerator_isUsed() {
         runner().withUserConfiguration(One.class).withBean(DetectionIdGenerator.class, () -> t -> "X1")
                 .run(ctx -> assertThat(ctx.getBean(DetectionDatabase.class).ids().next(IdTable.BLOCK)).isEqualTo("X1"));
+    }
+
+    @Test
+    void applicationIdGenerator_outputIsChecked() {
+        runner().withUserConfiguration(One.class).withBean(DetectionIdGenerator.class, () -> t -> "BLK.1")
+                .run(ctx -> assertThatThrownBy(() -> ctx.getBean(DetectionDatabase.class).ids().next(IdTable.BLOCK))
+                        .isInstanceOf(kr.co.hectofinancial.common.detection.evidence.IdGenerationException.class));
     }
 }

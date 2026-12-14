@@ -68,8 +68,9 @@ public class DetectionJdbcAutoConfiguration {
         DetectionProperties.Jdbc jdbc = props.getJdbc();
         DetectionTables tables = DetectionTables.of(jdbc.getSchema(), jdbc.getTablePrefix());
         DataSource ds = select(beans, dataSources, jdbc.getDataSource());
-        DetectionIdGenerator ids = appIds.getIfAvailable(() -> new SequenceIdGenerator(ds,
-                idFormats(tables, jdbc.getId()), clock.getIfAvailable(Clock::systemUTC)));
+        DetectionIdGenerator app = appIds.getIfAvailable();
+        DetectionIdGenerator ids = app != null ? DetectionIdGenerator.checked(app)
+                : new SequenceIdGenerator(ds, idFormats(tables, jdbc.getId()), clock.getIfAvailable(Clock::systemUTC));
         return new DetectionDatabase(ds, tables, ids);
     }
 

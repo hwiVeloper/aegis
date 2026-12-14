@@ -52,7 +52,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class DetectionAdminController {
 
     /** Format of a BLOCK_ID in a request path ({@code aegis.jdbc.id} keys are at most 40 such characters). */
-    private static final java.util.regex.Pattern BLOCK_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,40}");
+    private static final java.util.regex.Pattern BLOCK_ID =
+            kr.co.hectofinancial.common.detection.evidence.DetectionIdGenerator.KEY;
 
     static final String ATTR_AUDITED = "aegis.adminAudited";
     static final int MAX_PAGE_SIZE = 200;

@@ -179,7 +179,7 @@ Maven:
 DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/schema-oracle.sql` 또는 jar 안의 `detection/schema-oracle.sql` 입니다.
 
 - 테이블 5개, 키용 **unique index** 5개(`<접두어>EV_PK`, `BL_PK`, `RU_PK`, `RH_PK`, `AA_PK`), **시퀀스** 3개(`<접두어>BL_SQ`, `RH_SQ`, `AA_SQ`)를 만듭니다. PK 제약은 쓰지 않습니다.
-- `BLOCK_ID`, `HIST_ID`, `AUDIT_ID` 는 `VARCHAR2(40)` 이고, aegis 가 시퀀스 번호로 `aegis.jdbc.id` 형식(접두어 + 날짜 + 0 채운 번호)의 값을 만들어 넣습니다([4.3](#43-aegisjdbc)). 시퀀스의 캐시·CYCLE 은 기관 표준대로 바꿔도 됩니다.
+- `BLOCK_ID`, `HIST_ID`, `AUDIT_ID` 는 `VARCHAR2(40)` 이고, aegis 가 시퀀스 번호로 `aegis.jdbc.id` 형식(접두어 + 날짜 + 0 채운 번호)의 값을 만들어 넣습니다([4.3](#43-aegisjdbc)). 시퀀스의 캐시는 기관 표준대로 바꿔도 됩니다(`CYCLE` 은 아래 주의).
 - 기관 표준의 시퀀스 이름이 따로 있으면 그 이름으로 만들고 `aegis.jdbc.id.tables.<테이블>.sequence` 에 적습니다.
 
 | 자리표시자 | 바꿀 값 | 대응 설정 |
@@ -243,6 +243,9 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 - 테스트는 H2(Oracle 모드)로만 했습니다. 운영 투입 전 실제 Oracle 에서 "기동 → 이벤트 발생 → `<접두어>EVENT` 확인"과 운영 API 조회를 한 번씩 확인하세요.
 
 테이블이 없으면 서비스는 정상 기동하지만 **aegis 는 꺼집니다**([8.3](#83-테이블이-없을-때-aegis-비활성)).
+
+**이전 템플릿(1.1.0 이전 POC)으로 만든 테이블**은 `BLOCK_ID`, `HIST_ID`, `AUDIT_ID` 가 NUMBER 라 그대로 쓸 수 없습니다. 기동 때 이를 찾아 aegis 를 끄고 ERROR `... column BLOCK_ID is NUMBER, not VARCHAR2 ...` 를 남깁니다. 테이블(5개)을 지우고 현재 템플릿으로 테이블·인덱스·시퀀스를 다시 만드세요(이력 이전 SQL 은 제공하지 않음).
+- 시퀀스 번호는 INSERT 가 롤백돼도 돌아오지 않으므로 키에 빈 번호가 생깁니다(정상). `CYCLE` 시퀀스는 날짜가 없는 형식이거나 하루 안에 한 바퀴를 돌면 키가 겹쳐 ORA-00001 이 나므로 쓰지 마세요.
 
 ### 3.3 yml 설정 (전체 예시)
 
@@ -419,7 +422,7 @@ aegis:
         rule-hist:   { sequence: SQ_TB_DTC_RULE_HIST }        # 기관 표준 시퀀스 이름
 ```
 
-- 앱에 이미 공통 채번기가 있으면 `DetectionIdGenerator` 빈(`String next(IdTable table)`, 테이블마다 유일, 40자 이하)을 등록하세요. 그러면 `aegis.jdbc.id` 는 쓰지 않습니다.
+- 앱에 이미 공통 채번기가 있으면 `DetectionIdGenerator` 빈(`String next(IdTable table)`, 테이블마다 유일, `[A-Za-z0-9_-]` 1~40자)을 등록하세요. 그러면 `aegis.jdbc.id` 는 쓰지 않습니다. 이 형식을 벗어난 값(`.`·`:`·공백·한글 등, 운영 API 의 해제 경로로 부를 수 없음)이나 채번기가 던진 예외는 그 INSERT 를 실패시킵니다(운영 API 는 500, 상세는 로그에만).
 - 운영 API 의 `blockId` 는 문자열입니다.
 
 - aegis 자동 구성은 기본 순서의 자동 구성(Spring Boot, 보통의 공통 모듈) **뒤에** 처리됩니다. 그래서 공통 모듈의 자동 구성이 등록한 `DataSource` 도 클래스 이름과 관계없이 찾습니다.
@@ -999,6 +1002,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | WARN | `탐지 쓰기 노드가 1대뿐이라 이중 쓰기 아님: <빈 이름> (노드 장애 시 해당 구간은 탐지 불가)` | 1대만 지정 | 2대 모두 지정 |
 | WARN | `연결 팩토리 '<빈 이름>' 의 Lettuce ClientOptions.disconnectedBehavior 가 REJECT_COMMANDS 가 아니어서 노드 장애 시 명령이 버퍼에 쌓일 수 있음` | Lettuce 기본(버퍼링) | 공통 모듈과 협의해 `REJECT_COMMANDS` |
 | ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (table <이름> does not exist). ...` | 테이블 없음, **또는 접속 계정에 그 테이블의 `SELECT` 권한이 없음**(Oracle 이 같은 ORA-00942 를 줌), 또는 `aegis.jdbc.schema`/synonym 누락 | 테이블이 있으면 [3.2](#32-테이블-생성-ddl) 4단계의 GRANT 후 재기동, 없으면 DDL 적용 후 재기동 |
+| ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (table <이름> column BLOCK_ID is NUMBER, not VARCHAR2 ...)` | 이전 템플릿으로 만든 테이블(키가 NUMBER) | 테이블을 지우고 현재 템플릿으로 테이블·인덱스·시퀀스 재생성 후 재기동 ([3.2](#32-테이블-생성-ddl)) |
 | ERROR | `aegis 비활성: 탐지용 테이블/컬럼이 없음 (table <이름> lacks columns [...]). ...` | 컬럼 없음(구버전 DDL) | 최신 템플릿으로 재생성 후 재기동 |
 | WARN | `aegis 테이블 확인 불가, 탐지는 활성 유지(fail-open)하고 60000 ms 후 다시 확인: ...` | 기동 때 DB 접속 실패 | DB·DataSource 확인. 자동 재확인됨 |
 | INFO | `aegis.identity.required-headers is empty: R07 checks the User-Agent only` | 필수 헤더 미설정 | 의도가 아니면 `required-headers` 지정 |
