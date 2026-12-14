@@ -7,6 +7,7 @@ import kr.co.hectofinancial.common.detection.engine.BlockRecorder;
 import kr.co.hectofinancial.common.detection.engine.DetectionEngine;
 import kr.co.hectofinancial.common.detection.engine.DetectionEventSink;
 import kr.co.hectofinancial.common.detection.engine.DetectionRedisNodes;
+import kr.co.hectofinancial.common.detection.web.AegisUserCheck;
 import kr.co.hectofinancial.common.detection.web.PostAuthDetectionInterceptor;
 import kr.co.hectofinancial.common.detection.web.PreAuthDetectionFilter;
 import jakarta.servlet.DispatcherType;
@@ -72,6 +73,45 @@ class DetectionAutoConfigurationTest {
             assertThat(reg.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE + 10);
             assertThat(reg).extracting("dispatcherTypes").isEqualTo(java.util.EnumSet.of(DispatcherType.REQUEST));
         });
+    }
+
+    private final WebApplicationContextRunner webWithUserCheck = new WebApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(DetectionAutoConfiguration.class,
+                    DetectionFallbackAutoConfiguration.class, DetectionUserCheckAutoConfiguration.class))
+            .withPropertyValues("aegis.hmac-secret=s3cret");
+
+    @Test
+    void userCheck_defaultsToInterceptor_andManualIsBound() {
+        webWithUserCheck.withUserConfiguration(NodesConfig.class).run(ctx -> {
+            assertThat(ctx).hasSingleBean(AegisUserCheck.class);
+            assertThat(ctx.getBean(DetectionProperties.class).getWeb().getUserCheck())
+                    .isEqualTo(DetectionProperties.UserCheck.INTERCEPTOR);
+            assertThat(ctx.getBean(PostAuthDetectionInterceptor.class)).extracting("manualUserCheck").isEqualTo(false);
+            assertThat(ctx.getBean(AegisUserCheck.class)).extracting("manual").isEqualTo(false);
+        });
+        webWithUserCheck.withUserConfiguration(NodesConfig.class).withPropertyValues("aegis.web.user-check=manual")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx.getBean(PostAuthDetectionInterceptor.class)).extracting("manualUserCheck")
+                            .isEqualTo(true);
+                    assertThat(ctx.getBean(AegisUserCheck.class)).extracting("manual").isEqualTo(true);
+                    assertThat(ctx.getBean(AegisUserCheck.class)).extracting("engine").isNotNull();
+                });
+    }
+
+    /** A service that injects AegisUserCheck still starts when aegis has no engine or is switched off. */
+    @Test
+    void userCheck_isAnAllowingStandIn_withoutEngineOrWhenDisabled() {
+        webWithUserCheck.run(ctx -> {
+            assertThat(ctx).hasNotFailed().hasSingleBean(AegisUserCheck.class);
+            assertThat(ctx.getBean(AegisUserCheck.class).check("ci").rejected()).isFalse();
+            assertThat(ctx.getBean(AegisUserCheck.class)).extracting("engine").isNull();
+        });
+        webWithUserCheck.withUserConfiguration(NodesConfig.class).withPropertyValues("aegis.enabled=false")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed().hasSingleBean(AegisUserCheck.class);
+                    assertThat(ctx).doesNotHaveBean(DetectionEngine.class);
+                });
     }
 
     @Test

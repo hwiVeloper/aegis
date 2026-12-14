@@ -501,13 +501,29 @@ public class DetectionProperties implements InitializingBean {
          * beyond THROTTLE.
          */
         private boolean deferDeviceThrottle = true;
+        /**
+         * 고객(USER) 판정을 어디서 할지. interceptor(기본): 인증 뒤 MVC 인터셉터가 EncryptedCiResolver 로 CI 를 찾아
+         * 판정한다(1.0.0 동작). manual: 인터셉터는 고객 판정을 하지 않고, 서비스가 컨트롤러 안에서 토큰을 검증한 뒤
+         * AegisUserCheck.check(encryptedCi) 를 불러 판정한다(인증을 핸들러 메서드 안에서 하는 구조용).
+         */
+        private UserCheck userCheck = UserCheck.INTERCEPTOR;
 
+        public UserCheck getUserCheck() { return userCheck; }
+        public void setUserCheck(UserCheck v) { this.userCheck = v == null ? UserCheck.INTERCEPTOR : v; }
         public boolean isDeferDeviceThrottle() { return deferDeviceThrottle; }
         public void setDeferDeviceThrottle(boolean v) { this.deferDeviceThrottle = v; }
         public int getFilterOrder() { return filterOrder; }
         public void setFilterOrder(int v) { this.filterOrder = v; }
         public int getInterceptorOrder() { return interceptorOrder; }
         public void setInterceptorOrder(int v) { this.interceptorOrder = v; }
+    }
+
+    /** Where the USER (customer) dimension is decided: {@code aegis.web.user-check}. */
+    public enum UserCheck {
+        /** The MVC interceptor resolves the CI with {@code EncryptedCiResolver} (1.0.0 behaviour). */
+        INTERCEPTOR,
+        /** The service calls {@code AegisUserCheck.check(encryptedCi)} inside the controller after authenticating. */
+        MANUAL
     }
 
     public static class Admin {

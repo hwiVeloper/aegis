@@ -7,3 +7,4 @@ kr.co.hectofinancial.common.detection.config.DetectionAdminAutoConfiguration
 kr.co.hectofinancial.common.detection.config.DetectionPurgeAutoConfiguration
 kr.co.hectofinancial.common.detection.config.DetectionRedisAutoConfiguration
 kr.co.hectofinancial.common.detection.config.DetectionJdbcAutoConfiguration
+kr.co.hectofinancial.common.detection.config.DetectionUserCheckAutoConfiguration

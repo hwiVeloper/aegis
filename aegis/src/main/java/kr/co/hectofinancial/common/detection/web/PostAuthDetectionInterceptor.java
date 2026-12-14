@@ -18,6 +18,12 @@ import org.springframework.web.servlet.HandlerInterceptor;
 /**
  * Phase 2: user checks once authentication has populated the request. Fail-open on any detection error. While aegis
  * is inactive ({@link DetectionActivation}) every request passes untouched.
+ *
+ * <p>With {@code aegis.web.user-check=manual} the interceptor makes no USER decision: it enforces what pre-auth parked
+ * (a DEVICE-only throttle, R35) and the IP-only R07 of a request without a device header, and leaves the customer to
+ * {@link AegisUserCheck#check(String)} called by the controller. When that proceeds, the combined decision is stored as
+ * {@link PreAuthDetectionFilter#ATTR_PRE_DECISION} (already enforced, so it only proceeds) for the check or, if the
+ * controller never calls it, for the filter to count once.
  */
 public class PostAuthDetectionInterceptor implements HandlerInterceptor {
 
@@ -28,9 +34,17 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
     private final DetectionResponseWriter writer;
     private final ThrottledLog failLog = new ThrottledLog(LOG);
     private final DetectionActivation activation;
+    private final boolean manualUserCheck;
 
     public PostAuthDetectionInterceptor(DetectionEngine engine, ClientIdentityResolver resolver,
             DetectionResponseWriter writer, DetectionActivation activation) {
+        this(engine, resolver, writer, activation, false);
+    }
+
+    /** @param manualUserCheck {@code aegis.web.user-check=manual}: no USER decision here (see the class comment) */
+    public PostAuthDetectionInterceptor(DetectionEngine engine, ClientIdentityResolver resolver,
+            DetectionResponseWriter writer, DetectionActivation activation, boolean manualUserCheck) {
+        this.manualUserCheck = manualUserCheck;
         this.activation = activation;
         this.engine = engine;
         this.resolver = resolver;
@@ -52,7 +66,8 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
             decision = engine.evaluatePostAuth(
                     new RequestInfo(req.getMethod(), PreAuthDetectionFilter.pathOf(req),
                             PreAuthDetectionFilter.traceIdOf(req)),
-                    resolver.resolve(req), deferred instanceof String s ? s : null);
+                    manualUserCheck ? resolver.resolvePreAuth(req) : resolver.resolve(req),
+                    deferred instanceof String s ? s : null);
         } catch (Throwable t) {
             failLog.error("Post-auth detection", t);
             // fail-open for the post-auth phase only; a parked pre-auth rejection (R35) is still enforced
@@ -63,6 +78,11 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
             return true;
         }
         Decision finalDecision = finalOf(decision, pre);
+        if (manualUserCheck && !finalDecision.rejects()) {
+            // not final yet: AegisUserCheck adds the USER decision and counts; else the filter counts this one
+            req.setAttribute(PreAuthDetectionFilter.ATTR_PRE_DECISION, finalDecision);
+            return true;
+        }
         recordFinal(finalDecision, req);
         if (finalDecision.rejects()) {
             writer.write(res, finalDecision);

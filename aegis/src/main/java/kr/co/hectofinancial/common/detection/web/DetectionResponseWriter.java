@@ -27,7 +27,8 @@ public class DetectionResponseWriter {
         res.flushBuffer();
     }
 
-    private static String message(ResponseCode code) {
+    /** The fixed Korean message of a rejection code (also exposed through {@link AegisResult#message()}). */
+    static String message(ResponseCode code) {
         return switch (code) {
             case RATE_LIMITED -> RATE_LIMITED_MSG;
             case TEMPORARILY_BLOCKED -> TEMPORARILY_BLOCKED_MSG;

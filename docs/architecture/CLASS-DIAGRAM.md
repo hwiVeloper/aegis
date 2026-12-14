@@ -9,7 +9,7 @@
   - Redis는 `DualNodeEvaluator`를 거쳐 접근합니다.
   - 저장은 `DetectionEventSink`와 `BlockRecorder` 인터페이스를 거칩니다.
 - 그래서 계층마다 따로 테스트할 수 있고, 저장소에 장애가 나도 요청 처리는 영향을 받지 않습니다.
-- 서비스가 바꾸는 지점은 설정(`aegis.*`)과 두 인터페이스(`EncryptedCiResolver`, `DetectionAlertNotifier`)뿐입니다.
+- 서비스가 바꾸는 지점은 설정(`aegis.*`)과 두 인터페이스(`EncryptedCiResolver`, `DetectionAlertNotifier`)뿐입니다. 컨트롤러 안에서 인증하는 서비스는 `AegisUserCheck`를 직접 부릅니다(`aegis.web.user-check=manual`).
 
 ## 클래스 관계도
 
@@ -174,6 +174,7 @@ sequenceDiagram
 - CI 해시로 USER 대상을 같은 방식으로 판정합니다. 대상 룰은 R01·R02·R04·R05·R06과 미뤄 둔 R07이고, 상한은 LONG_BLOCK입니다.
 - 필터에서 미뤄 둔 결정과 비교해 더 엄격한 쪽을 최종 응답으로 씁니다.
 - 고객도 디바이스도 없이 R07만 걸린 요청은 IP 단계를 올리지 않고, 그 요청 하나만 403으로 거절합니다.
+- `aegis.web.user-check=manual`(1.1.0)이면 인터셉터는 USER 판정을 하지 않고, 미뤄 둔 DEVICE 제한과 IP 기준 R07만 처리합니다. USER 판정은 컨트롤러가 토큰 검증 직후 `AegisUserCheck.check(ci)`로 부르고, 결과(`AegisResult`)로 서비스가 직접 거절합니다. 요청당 한 번만 세고, 오류 시 고객 판정만 건너뜁니다.
 
 ### 8. 비동기 저장
 
@@ -249,7 +250,7 @@ flowchart LR
 
 | 패키지 | 핵심 클래스 | 하는 일 |
 |---|---|---|
-| `web` | `PreAuthDetectionFilter`, `PostAuthDetectionInterceptor` | 2단계 훅. 예외는 잡아서 요청을 통과시킴(fail-open) |
+| `web` | `PreAuthDetectionFilter`, `PostAuthDetectionInterceptor`, `AegisUserCheck`, `AegisResult` | 2단계 훅과 컨트롤러 안 고객 판정(manual). 예외는 잡아서 요청을 통과시킴(fail-open) |
 | `core` | `SafeText`, `Stage`, `RuleId`, `ResponseCode` | 공통 타입. `SafeText`는 로그·증적에 남길 클라이언트 값에서 제어·줄바꿈·서식 문자를 지우고 바이트 길이로 자름 |
 | `identity` | `DefaultClientIdentityResolver`, `EncryptedCiResolver`, `ClientHeaders`, `SubjectHasher`, `ClientIpResolver` | CI·디바이스 ID의 HMAC 해시, 서비스별 헤더 처리, 신뢰 프록시 기준 IP 추출 |
 | `rule` | `JdbcRuleProvider`, `RuleAdminService`, `ClientAnomalyRule` | `DTC_RULE` 초기 데이터 적재·갱신·변경 이력, R07 판정 |

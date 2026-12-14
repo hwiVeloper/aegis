@@ -143,6 +143,7 @@ th{font-weight:700;border-bottom:2px solid var(--ink)}
   <li>CI 해시로 USER 대상(R01·R02·R04·R05·R06과 미뤄 둔 R07, 상한 LONG_BLOCK)을 같은 방식으로 판정합니다.</li>
   <li>필터에서 미뤄 둔 결정과 비교해 더 엄격한 쪽을 최종 응답으로 씁니다.</li>
   <li>고객도 디바이스도 없이 R07만 걸린 요청은 IP 단계를 올리지 않고 그 요청만 403으로 거절합니다.</li>
+  <li><code>aegis.web.user-check=manual</code>(1.1.0)이면 USER 판정을 하지 않고 미뤄 둔 DEVICE 제한과 IP 기준 R07만 처리합니다. USER 판정은 컨트롤러가 토큰 검증 직후 <code>AegisUserCheck.check(ci)</code>로 부르고, 결과(<code>AegisResult</code>)로 서비스가 직접 거절합니다.</li>
   </ul></li>
 <li><b>비동기 저장</b>
   <ul>
@@ -160,7 +161,7 @@ th{font-weight:700;border-bottom:2px solid var(--ink)}
 <div class="scroll"><table class="stack">
 <thead><tr><th>패키지</th><th>핵심 클래스</th><th>하는 일</th></tr></thead>
 <tbody>
-<tr><td>web</td><td>PreAuthDetectionFilter, PostAuthDetectionInterceptor</td><td>2단계 훅. 예외는 잡아서 통과(fail-open)</td></tr>
+<tr><td>web</td><td>PreAuthDetectionFilter, PostAuthDetectionInterceptor, AegisUserCheck, AegisResult</td><td>2단계 훅과 컨트롤러 안 고객 판정(manual). 예외는 잡아서 통과(fail-open)</td></tr>
 <tr><td>core</td><td>SafeText, Stage, RuleId, ResponseCode</td><td>공통 타입. SafeText는 로그·증적에 남길 클라이언트 값에서 제어·줄바꿈·서식 문자를 지우고 바이트 길이로 자름</td></tr>
 <tr><td>identity</td><td>DefaultClientIdentityResolver, EncryptedCiResolver, ClientHeaders, SubjectHasher, ClientIpResolver</td><td>CI·디바이스 HMAC 해시, 서비스별 헤더 처리, 신뢰 프록시 기준 IP 추출</td></tr>
 <tr><td>rule</td><td>JdbcRuleProvider, RuleAdminService, ClientAnomalyRule</td><td>DTC_RULE 시드·갱신·변경 이력, R07 판정</td></tr>

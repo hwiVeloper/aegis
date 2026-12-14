@@ -27,6 +27,7 @@ import kr.co.hectofinancial.common.detection.rule.RequestPathMatcher;
 import kr.co.hectofinancial.common.detection.rule.RuleProvider;
 import kr.co.hectofinancial.common.detection.web.DetectionResponseWriter;
 import kr.co.hectofinancial.common.detection.web.DetectionWebConfigurer;
+import kr.co.hectofinancial.common.detection.web.AegisUserCheck;
 import kr.co.hectofinancial.common.detection.web.PostAuthDetectionInterceptor;
 import kr.co.hectofinancial.common.detection.web.PreAuthDetectionFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -245,8 +246,18 @@ public class DetectionAutoConfiguration {
         @ConditionalOnMissingBean
         PostAuthDetectionInterceptor detectionPostAuthInterceptor(DetectionEngine engine,
                 ClientIdentityResolver resolver, DetectionResponseWriter writer,
-                DetectionActivation activation) {
-            return new PostAuthDetectionInterceptor(engine, resolver, writer, activation);
+                DetectionActivation activation, DetectionProperties props) {
+            return new PostAuthDetectionInterceptor(engine, resolver, writer, activation,
+                    props.getWeb().getUserCheck() == DetectionProperties.UserCheck.MANUAL);
+        }
+
+        /** Customer check the controller calls itself ({@code aegis.web.user-check=manual}); a no-op otherwise. */
+        @Bean
+        @ConditionalOnMissingBean
+        AegisUserCheck aegisUserCheck(DetectionEngine engine, ClientIdentityResolver resolver, SubjectHasher hasher,
+                DetectionActivation activation, DetectionProperties props) {
+            return new AegisUserCheck(engine, resolver, hasher, activation,
+                    props.getWeb().getUserCheck() == DetectionProperties.UserCheck.MANUAL);
         }
 
         @Bean

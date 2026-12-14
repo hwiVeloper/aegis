@@ -3,7 +3,7 @@
 aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이브러리**입니다.
 이 문서만 보고 서비스에 적용할 수 있도록 썼습니다. 처음이라면 [2. 빠른 시작](#2-빠른-시작)부터 따라 하세요.
 
-- 의존성: `kr.co.hectofinancial.common:aegis:1.0.0`
+- 의존성: `kr.co.hectofinancial.common:aegis:1.1.0`
 - 패키지: `kr.co.hectofinancial.common.detection`
 - 설정 접두어: `aegis.*` (yml 최상위 키는 `aegis:`). 로거(`aegis.alert`)·메트릭(`aegis.*`)·요청 attribute(`aegis.encryptedCi`) 이름도 `aegis` 로 시작합니다.
 - 요구 사항: **Java 21 이상**(라이브러리가 Java 21 바이트코드), Spring Boot 3.5.x, 서블릿 Spring MVC, Oracle 12c 이상, Lettuce Redis
@@ -95,6 +95,8 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
       EncryptedCiResolver 로 암호화 CI 를 얻어 USER 판정 (R01·R02·R04·R05·R06·R07)
       차단이면 여기서 응답
  → 컨트롤러
+      (aegis.web.user-check=manual 이면 USER 판정은 인터셉터가 아니라 여기서:
+       토큰 검증 직후 AegisUserCheck.check(ci) → 결과로 서비스가 직접 거절, 5.3)
 
 증적 이벤트 → 메모리 큐 → 별도 스레드가 Oracle 배치 INSERT (실패하면 폴백 파일)
 ```
@@ -109,7 +111,7 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 
 다섯 단계입니다. 각 단계의 자세한 설명은 링크를 따라가세요.
 
-1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.0.0` ([3.1](#31-의존성))
+1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.1.0` ([3.1](#31-의존성))
 2. **테이블 생성·권한 부여** — DDL 템플릿을 테이블 접두어로 치환해 DBA 에게 적용을 요청하고, 소유 스키마가 접속 계정과 다르면 접속 계정에 GRANT ([3.2](#32-테이블-생성-ddl))
 3. **yml 설정** — Redis 쓰기 연결 빈 이름, 테이블 접두어, HMAC 비밀키, 헤더, 신뢰 프록시, 운영 API 키 ([3.3](#33-yml-설정-전체-예시))
 4. **인증 연동** — `EncryptedCiResolver` 빈 1개, 또는 기존 인증 코드에서 요청 attribute 1줄 ([5](#5-인증-연동))
@@ -139,7 +141,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'kr.co.hectofinancial.common:aegis:1.0.0'
+    implementation 'kr.co.hectofinancial.common:aegis:1.1.0'
 }
 ```
 
@@ -157,7 +159,7 @@ Maven:
   <dependency>
     <groupId>kr.co.hectofinancial.common</groupId>
     <artifactId>aegis</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
   </dependency>
 </dependencies>
 ```
@@ -183,7 +185,7 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 1. 템플릿을 꺼냅니다(jar 에서 꺼낼 때):
 
    ```bash
-   jar xf aegis-1.0.0.jar detection/schema-oracle.sql
+   jar xf aegis-1.1.0.jar detection/schema-oracle.sql
    ```
 
 2. 치환합니다. 아래는 접두어 `TB_DTC_`, 스키마 없음입니다.
@@ -340,7 +342,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 - Oracle `oracle.jdbc.ReadTimeout` 과 커넥션 풀 대기 시간을 꼭 설정하세요. 기동 때 DB 에 못 붙으면 테이블 확인·룰 초기값 넣기·룰 읽기가 차례로 연결을 기다려 **풀의 연결 대기 시간의 약 3배**만큼 기동이 늦어집니다(Hikari 기본 30초면 약 90초 → 예: `spring.datasource.hikari.connection-timeout: 5000` 이면 약 15초).
 - 탐지 필터는 `REQUEST` 디스패치에만 걸립니다. `ERROR` 디스패치로 다시 들어와도 중복 카운트하지 않습니다.
 - `X-Forwarded-For` 에 포트가 붙은 값(`1.2.3.4:5678`)은 IP 로 인정하지 않습니다. 프록시가 IP 만 넣게 설정하세요.
-- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.0.0-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
+- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.1.0-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
 
 ---
 
@@ -523,6 +525,7 @@ aegis:
 | `aegis.web.filter-order` | `Ordered.HIGHEST_PRECEDENCE + 10` (-2147483638) | 탐지 필터 순서. 인증 필터보다 앞이어야 함. 운영 API 접근 필터는 이 값 -1 |
 | `aegis.web.interceptor-order` | `Ordered.LOWEST_PRECEDENCE - 100` (2147483547) | 탐지 인터셉터 순서. attribute 방식이면 CI 를 넣는 서비스 인터셉터보다 뒤여야 함 |
 | `aegis.web.defer-device-throttle` | `true` | DEVICE 만의 THROTTLE 거절을 인증 후 단계까지 미룸 ([7.6](#76-device-제한-보류-defer-device-throttle)) |
+| `aegis.web.user-check` | `interceptor` | 고객(USER) 판정 위치. `interceptor`: 인증 뒤 인터셉터가 판정(방법 A·B). `manual`: 컨트롤러 안에서 `AegisUserCheck.check(ci)` 로 판정 ([5.3](#53-방법-c--컨트롤러-안에서-직접-판정-manual), 1.1.0) |
 
 ### 4.11 `aegis.admin.*`
 
@@ -565,12 +568,13 @@ aegis 는 토큰을 검증하지 않습니다. 서비스의 기존 인증이 검
 
 연동 지점은 **토큰 발급 시점이 아니라, 매 API 요청에서 기존 코드가 토큰을 검증하는 지점**입니다. 로그인 요청 자체에는 CI 가 없으므로 IP·DEVICE 차원만 판정되며, 이는 의도된 동작입니다.
 
-두 방법 중 하나를 고릅니다.
+세 방법 중 하나를 고릅니다.
 
-| 방법 | 기존 인증 코드 수정 | 순서 조정 |
-|---|---|---|
-| A. `EncryptedCiResolver` 빈 1개 | 없음 | 필요 없음 (Spring Security 기준) |
-| B. 요청 attribute 1줄 | 1줄 추가 | attribute 를 인터셉터에서 넣는다면 필요 |
+| 방법 | 기존 인증 코드 수정 | 순서 조정 | 맞는 구조 |
+|---|---|---|---|
+| A. `EncryptedCiResolver` 빈 1개 | 없음 | 필요 없음 (Spring Security 기준) | 필터·Spring Security 가 인증 |
+| B. 요청 attribute 1줄 | 1줄 추가 | attribute 를 인터셉터에서 넣는다면 필요 | 필터·인터셉터가 인증 |
+| C. `AegisUserCheck.check(ci)` 호출 (1.1.0) | 토큰 검증 직후 3줄 추가 + `user-check: manual` | 필요 없음 | **컨트롤러 메서드 안에서** 인증 |
 
 ### 5.1 방법 A — `EncryptedCiResolver` 빈 (권장)
 
@@ -642,7 +646,63 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 - **`HandlerInterceptor`** 에서 넣으면 그 인터셉터가 aegis 인터셉터(`aegis.web.interceptor-order`, 기본 `Ordered.LOWEST_PRECEDENCE - 100`)보다 **먼저** 실행되어야 합니다. 늦으면 attribute 가 비어 USER 차원이 평가되지 않습니다. 서비스 인터셉터의 order 와 비교해 조정하세요.
 - 데모의 `FakeAuthFilter`(헤더 `X-Test-Encrypted-Ci` → attribute)가 이 방식의 예입니다. 실서비스에는 넣지 마세요.
 
-### 5.3 `ClientIdentityResolver` 를 직접 구현할 때
+### 5.3 방법 C — 컨트롤러 안에서 직접 판정 (manual)
+
+토큰 검증이 필터·인터셉터가 아니라 **핸들러 메서드 본문 안**에서 일어나는 구조(예: 공통 부모 컨트롤러의 `preHandler(...)` 를 각 메서드가 부름)에서는 방법 A·B 가 맞지 않습니다. 인터셉터는 컨트롤러보다 먼저 돌기 때문에 그 시점에는 아직 고객을 모릅니다. 이때는 고객 판정을 서비스가 직접 부릅니다.
+
+1. 설정:
+
+   ```yaml
+   aegis:
+     web:
+       user-check: manual
+   ```
+
+2. 토큰을 검증해 고객 정보를 얻은 **바로 다음 줄**에서 부릅니다. 공통 메서드 한 곳에 넣으면 모든 API 에 적용됩니다.
+
+   ```java
+   @Autowired
+   private AegisUserCheck aegisUserCheck;   // kr.co.hectofinancial.common.detection.web
+
+   protected CustInfo preHandler(ReqDto req, HttpHeaders headers, boolean checkToken) {
+       CustInfo custInfo = verifyToken(headers);                     // 기존 검증 코드
+       AegisResult r = aegisUserCheck.check(custInfo.getEncryptedCi()); // 추가
+       if (r.rejected()) {                                           // 추가
+           throw new ServiceException(r.httpStatus(), r.code());     // 추가: 서비스의 예외·응답 형식 그대로
+       }
+       return custInfo;
+   }
+   ```
+
+`AegisResult`:
+
+| 메서드 | 값 |
+|---|---|
+| `rejected()` | 거절해야 하면 `true` |
+| `httpStatus()` | 거절이면 429(`RATE_LIMITED`, `TEMPORARILY_BLOCKED`) 또는 403(`BLOCKED`), 아니면 200 |
+| `code()` | `RATE_LIMITED` / `TEMPORARILY_BLOCKED` / `BLOCKED`, 허용이면 `null` |
+| `message()` | aegis 가 자기 429/403 본문에 쓰는 한글 문구(그대로 써도 되고 서비스 문구를 써도 됨) |
+| `retryAfterSeconds()` | 0 보다 크면 `Retry-After` 헤더로 줄 초 ([7.7](#77-retry-after-주의)) |
+
+동작:
+
+- aegis 는 응답을 쓰지 않고 결과만 돌려줍니다. 거절은 서비스의 전역 예외 처리·응답 형식으로 합니다.
+- **요청당 한 번만 셉니다.** 같은 요청에서 두 번 불러도 두 번째는 다시 평가하지 않고 첫 결과를 돌려줍니다.
+- CI 가 `null`·빈 값이면 아무것도 하지 않습니다(허용). 제외 경로·제외 IP·운영 API, aegis 비활성(테이블 없음), `aegis.enabled=false`, Redis 없음일 때도 허용입니다. `aegis.enabled=false` 여도 빈은 있으므로 주입이 실패하지 않습니다.
+- 오류가 나면 고객 판정만 건너뜁니다(fail-open, WARN 은 예외 클래스 이름만).
+- 현재 요청은 `RequestContextHolder` 로 찾습니다. 요청 스레드가 아닌 곳(비동기 작업 등)에서 부르면 허용을 돌려주고 WARN 을 남깁니다. 요청 객체가 있으면 `check(request, ci)` 를 써도 됩니다.
+- `user-check: interceptor`(기본)에서는 `check()` 가 아무것도 하지 않습니다. 고객 판정은 인터셉터가 합니다.
+- manual 에서 인터셉터는 인증 전 단계가 미뤄 둔 DEVICE 제한([7.6](#76-device-제한-보류-defer-device-throttle))과, 디바이스 헤더가 없는 요청의 IP 기준 R07 만 처리합니다.
+
+주의(트레이드오프):
+
+- **검증 직후, 메서드 첫 줄에서** 부르세요. `check()` 앞에 있는 코드는 차단된 고객에게도 실행됩니다. `@RequestBody` 파싱·검증(`@Valid`)은 메서드보다 먼저 일어나므로 판정 전에 실행됩니다.
+- 토큰을 검사하지 않는 API(`checkToken=false` 등, `check()` 를 부르지 않는 API)는 고객 판정이 없습니다. IP·DEVICE 판정은 그대로 됩니다.
+- manual 에서는 인터셉터가 컨트롤러보다 먼저 돌므로, 보류된 DEVICE 제한이 고객 판정보다 **먼저** 적용됩니다. 그 요청은 고객으로 세지지 않으므로, 디바이스 하나로 같은 계정을 두드리는 공격이 계정 임시·장기 차단까지 올라가는 효과([7.6](#76-device-제한-보류-defer-device-throttle))는 인터셉터 방식보다 약합니다. 고객 한도(R01·R02·R04)는 디바이스 제한에 걸리지 않은 요청으로 계속 셉니다.
+- 디바이스 헤더가 없는 요청의 R07 은 인터셉터가 IP 기준으로 한 번, `check()` 가 고객 기준으로 한 번 셉니다(인터셉터 방식은 고객 기준만).
+- 웹뷰처럼 인증 헤더가 다른 공통 클래스가 따로 있으면 그쪽 검증 지점에도 같은 3줄을 넣으세요.
+
+### 5.4 `ClientIdentityResolver` 를 직접 구현할 때
 
 보통은 필요 없습니다. IP·헤더·CI 해석 전체를 바꾸려고 `ClientIdentityResolver` 빈을 정의한다면 **`resolvePreAuth` 도 반드시 재정의**하세요.
 
@@ -1023,7 +1083,7 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 
 ## 11. 라이브러리 배포
 
-버전은 `gradle.properties` 의 `version` 입니다(현재 `1.0.0`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
+버전은 `gradle.properties` 의 `version` 입니다(현재 `1.1.0`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
 
 1. 로컬 확인 (로컬 Maven 저장소에 설치 후 POM·파일 검사). `check`·`test` 에는 들어 있지 않으므로 **`publish` 전에 반드시 따로 실행**합니다:
 
