@@ -76,12 +76,12 @@ public record IdFormat(String prefix, String dateFormat, int digits, String sequ
     /**
      * @param number the sequence value
      * @param now the time whose KST date goes into the key
-     * @throws IllegalStateException when the number has more than {@code digits} digits (cutting it would reuse keys)
+     * @throws IdGenerationException when the number has more than {@code digits} digits (cutting it would reuse keys)
      */
     public String format(long number, Instant now) {
         String n = Long.toString(number);
         if (number < 0 || n.length() > digits) {
-            throw new IllegalStateException("sequence " + sequence + " returned " + number + ", which does not fit "
+            throw new IdGenerationException("sequence " + sequence + " returned " + number + ", which does not fit "
                     + digits + " digits: raise aegis.jdbc.id digits or reset the sequence");
         }
         String date = dateFormat.isEmpty() ? "" : DateTimeFormatter.ofPattern(dateFormat).withZone(ZONE).format(now);

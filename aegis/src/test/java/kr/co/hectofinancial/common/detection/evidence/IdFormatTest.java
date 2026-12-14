@@ -30,7 +30,7 @@ class IdFormatTest {
     @Test
     void formatRejectsOverflow() {
         assertThatThrownBy(() -> IdFormat.of("p", "", "", 3, "S").format(1000, T))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("S").hasMessageContaining("3");
+                .isInstanceOf(IdGenerationException.class).hasMessageContaining("S").hasMessageContaining("3");
     }
 
     @Test

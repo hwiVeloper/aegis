@@ -44,7 +44,7 @@ class SequenceIdGeneratorIT {
             f.put(id, IdFormat.of("x", "", "", 10, "NO_SUCH_SQ"));
         }
         assertThatThrownBy(() -> new SequenceIdGenerator(ds, f, Clock.systemUTC()).next(IdTable.BLOCK))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("NO_SUCH_SQ");
+                .isInstanceOf(IdGenerationException.class).hasMessageContaining("NO_SUCH_SQ");
     }
 
     @Test

@@ -45,7 +45,7 @@ public final class SequenceIdGenerator implements DetectionIdGenerator {
         return new SequenceIdGenerator(dataSource, f, clock);
     }
 
-    /** @throws IllegalStateException when the sequence cannot be read or its value does not fit the format */
+    /** @throws IdGenerationException when the sequence cannot be read or its value does not fit the format */
     @Override
     public String next(IdTable table) {
         IdFormat f = formats.get(table);
@@ -53,11 +53,11 @@ public final class SequenceIdGenerator implements DetectionIdGenerator {
         try {
             n = jdbc.queryForObject(sql.get(table), Long.class);
         } catch (DataAccessException e) {
-            throw new IllegalStateException("cannot read sequence " + f.sequence() + " for the " + table
+            throw new IdGenerationException("cannot read sequence " + f.sequence() + " for the " + table
                     + " key (is it created? see detection/schema-oracle.sql): " + e.getMostSpecificCause(), e);
         }
         if (n == null) {
-            throw new IllegalStateException("sequence " + f.sequence() + " returned no value");
+            throw new IdGenerationException("sequence " + f.sequence() + " returned no value");
         }
         return f.format(n, clock.instant());
     }
