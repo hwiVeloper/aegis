@@ -533,6 +533,23 @@ aegis:
 | `aegis.admin.api-key` | (없음) | `X-Admin-Api-Key` 헤더 값. 허용 IP 검사가 먼저라 목록 밖 주소는 키와 무관하게 403. 없으면 허용 IP 를 통과한 모든 요청 401 `ADMIN_KEY_NOT_CONFIGURED`. 32자 미만이면 WARN |
 | `aegis.admin.allowed-ips` | `[]` | 허용 IP/CIDR. **비면 모든 IP 허용(키만으로 보호)**. 잘못된 항목이 **하나라도** 있으면 ERROR 로그 후 **모든 요청 거절** |
 
+#### `api-key` 정하기
+
+운영 API 를 부를 때 `X-Admin-Api-Key` 헤더로 보내는 공유 비밀입니다. 설정값과 헤더값을 바이트 그대로(앞뒤 공백 포함) 비교하며, 32자보다 짧으면 WARN 을 남깁니다. **32바이트 랜덤 값을 hex 64자**로 쓰기를 권합니다(헤더·셸·환경변수 어디서도 특수문자 문제가 없음).
+
+- 만들기 — PowerShell:
+
+  ```powershell
+  $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') })
+  ```
+
+  Linux: `openssl rand -hex 32`.
+- `hmac-secret` 과 **다른 값**을 씁니다. 서비스마다, 운영·개발마다 다르게 둡니다.
+- 한 서비스의 모든 서버(JEUS 1·2호기)는 같은 값이어야 합니다. 다르면 어느 서버로 가느냐에 따라 401 이 납니다.
+- 환경변수 `AEGIS_ADMIN_API_KEY` 나 사내 비밀 저장소로 주입합니다. 값 끝에 공백·줄바꿈이 붙으면 키가 맞지 않습니다.
+- `hmac-secret` 과 달리 언제든 바꿔도 데이터에 영향이 없습니다. 새 값으로 두 서버를 재기동하고, 운영 API 를 부르는 사람·도구에만 새 키를 알려 주면 됩니다(순차 재기동 중에는 한쪽만 새 키라 401 이 날 수 있음). 담당자가 바뀌거나 유출이 의심되면 바꿉니다.
+- 키는 여러 운영자가 함께 쓰므로, 누가 했는지는 `X-Operator-Id` 와 `DTC_ADMIN_AUDIT` 로 남습니다. `allowed-ips` 로 운영자 PC·관리망만 열어 두는 것을 함께 권합니다.
+
 ### 4.12 `aegis.alert.*`
 
 | 키 | 기본값 | 설명 |
