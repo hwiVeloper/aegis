@@ -100,6 +100,7 @@ class AdminAuditRepositoryTest {
         String op = jdbc.queryForObject("SELECT OPERATOR_ID FROM DTC_ADMIN_AUDIT", String.class);
         assertThat(op.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isLessThanOrEqualTo(64);
         assertThat(op).doesNotContain("\r").doesNotContain("\n");
+        assertThat(jdbc.queryForObject("SELECT AUDIT_ID FROM DTC_ADMIN_AUDIT", String.class)).matches("\\d{10}");
     }
 
     @Test

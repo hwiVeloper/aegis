@@ -54,6 +54,7 @@ class RuleAdminServiceIT {
         assertThat(h.get("CHANGED_BY")).isEqualTo("op1");
         assertThat(h.get("REASON")).isEqualTo("go live");
         assertThat(h.get("RULE_ID")).isEqualTo("R02");
+        assertThat((String) h.get("HIST_ID")).matches("\\d{10}");
         assertThat(jdbc.queryForObject("SELECT UPDATED_BY FROM DTC_RULE WHERE RULE_ID='R02'", String.class))
                 .isEqualTo("op1");
         assertThat(alerts).containsExactly("R02:op1");

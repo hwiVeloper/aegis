@@ -179,6 +179,7 @@ class SystemBlockRecordingIT {
         var row = jdbc.queryForMap("SELECT * FROM DTC_BLOCK WHERE SUBJECT_HASH = ?", hex(3));
         assertThat(row).containsEntry("CREATED_BY", "SYSTEM").containsEntry("BLOCK_TYPE", "LONG_BLOCK")
                 .containsEntry("CAUSE_RULE", "R02").containsEntry("DIMENSION", "USER");
+        assertThat((String) row.get("BLOCK_ID")).matches("\\d{10}");
 
         // the same block line again (e.g. a retried snapshot): still one row
         Instant started = new BlockRepository(real, DbTestSupport.tables()).findActive(Dimension.USER, hex(3), Instant.now()).get(0)

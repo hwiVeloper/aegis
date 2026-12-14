@@ -16,11 +16,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.TimeZone;
 import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionIdGenerator;
 import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
+import kr.co.hectofinancial.common.detection.evidence.IdTable;
+import kr.co.hectofinancial.common.detection.evidence.SequenceIdGenerator;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -47,66 +48,72 @@ public class BlockRepository {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final String table;
+    private final DetectionIdGenerator ids;
 
     public BlockRepository(DataSource dataSource, DetectionTables tables) {
         this(dataSource, tables, Clock.systemUTC());
     }
 
     public BlockRepository(DataSource dataSource, DetectionTables tables, Clock clock) {
+        this(dataSource, tables, clock, SequenceIdGenerator.defaults(dataSource, tables, clock));
+    }
+
+    /** @param ids numbers the BLOCK_ID of new rows ({@code aegis.jdbc.id}) */
+    public BlockRepository(DataSource dataSource, DetectionTables tables, Clock clock, DetectionIdGenerator ids) {
         this.table = tables.block();
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(10);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.clock = clock;
+        this.ids = ids;
     }
 
-    /** Inserts the row (the {@code blockId} of the argument is ignored) and returns the generated id. */
-    public long insert(BlockRecord r) {
+    /** Inserts the row (the {@code blockId} of the argument is ignored) and returns the new BLOCK_ID. */
+    public String insert(BlockRecord r) {
         Calendar utc = utc();
-        Number id = tx.execute(s -> {
-            KeyHolder keys = new GeneratedKeyHolder();
-            jdbc.update(con -> {
-                var ps = con.prepareStatement("INSERT INTO " + table + " (DIMENSION, SUBJECT_HASH, BLOCK_TYPE, "
-                        + "CAUSE_RULE, STARTED_AT, EXPIRES_AT, RELEASED_AT, RELEASED_BY, RELEASE_REASON, CREATED_BY, "
-                        + "CREATE_REASON, HIT_COUNT) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", new String[] {"BLOCK_ID"});
-                ps.setString(1, r.dimension().name());
-                ps.setString(2, r.subjectHash());
-                ps.setString(3, r.blockType().name());
-                setString(ps, 4, r.causeRule() == null ? null : r.causeRule().name());
-                ps.setTimestamp(5, Timestamp.from(r.startedAt()), utc);
-                setTimestamp(ps, 6, r.expiresAt(), utc);
-                setTimestamp(ps, 7, r.releasedAt(), utc);
-                setString(ps, 8, r.releasedBy());
-                setString(ps, 9, r.releaseReason());
-                setString(ps, 10, r.createdBy());
-                setString(ps, 11, r.createReason());
-                ps.setLong(12, r.hitCount());
-                return ps;
-            }, keys);
-            return keys.getKey();
+        String id = tx.execute(s -> {
+            String key = ids.next(IdTable.BLOCK);
+            jdbc.update("INSERT INTO " + table + " (BLOCK_ID, DIMENSION, SUBJECT_HASH, BLOCK_TYPE, CAUSE_RULE, "
+                    + "STARTED_AT, EXPIRES_AT, RELEASED_AT, RELEASED_BY, RELEASE_REASON, CREATED_BY, CREATE_REASON, "
+                    + "HIT_COUNT) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", ps -> {
+                        ps.setString(1, key);
+                        ps.setString(2, r.dimension().name());
+                        ps.setString(3, r.subjectHash());
+                        ps.setString(4, r.blockType().name());
+                        setString(ps, 5, r.causeRule() == null ? null : r.causeRule().name());
+                        ps.setTimestamp(6, Timestamp.from(r.startedAt()), utc);
+                        setTimestamp(ps, 7, r.expiresAt(), utc);
+                        setTimestamp(ps, 8, r.releasedAt(), utc);
+                        setString(ps, 9, r.releasedBy());
+                        setString(ps, 10, r.releaseReason());
+                        setString(ps, 11, r.createdBy());
+                        setString(ps, 12, r.createReason());
+                        ps.setLong(13, r.hitCount());
+                    });
+            return key;
         });
         if (id == null) {
             throw new IllegalStateException(table + " insert returned no key");
         }
-        return id.longValue();
+        return id;
     }
 
     public List<BlockRecord> findActive(Instant now) {
-        return query("SELECT " + SELECT_COLUMNS + " FROM " + table + " WHERE " + ACTIVE + " ORDER BY BLOCK_ID",
-                ts(now));
+        return query("SELECT " + SELECT_COLUMNS + " FROM " + table + " WHERE " + ACTIVE
+                + " ORDER BY STARTED_AT, BLOCK_ID", ts(now));
     }
 
     /** Active blocks of one subject. */
     public List<BlockRecord> findActive(Dimension d, String subjectHash, Instant now) {
         return query("SELECT " + SELECT_COLUMNS + " FROM " + table + " WHERE DIMENSION = ? AND SUBJECT_HASH = ? AND "
-                + ACTIVE + " ORDER BY BLOCK_ID", d.name(), subjectHash, ts(now));
+                + ACTIVE + " ORDER BY STARTED_AT, BLOCK_ID", d.name(), subjectHash, ts(now));
     }
 
     /** Blocks released at or after {@code since} (any state of expiry). */
     public List<BlockRecord> findReleasedSince(Instant since) {
         return query("SELECT " + SELECT_COLUMNS + " FROM " + table
                 + " WHERE RELEASED_AT IS NOT NULL AND RELEASED_AT >= ? "
-                + "ORDER BY BLOCK_ID", ts(since));
+                + "ORDER BY STARTED_AT, BLOCK_ID", ts(since));
     }
 
     public PageResponse<BlockRecord> search(BlockSearch q) {
@@ -147,25 +154,25 @@ public class BlockRepository {
         return new PageResponse<>(items, q.page(), size, total == null ? 0 : total);
     }
 
-    public Optional<BlockRecord> findById(long id) {
+    public Optional<BlockRecord> findById(String id) {
         List<BlockRecord> rows = query("SELECT " + SELECT_COLUMNS + " FROM " + table + " WHERE BLOCK_ID = ?", id);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
     /** @return false when the row does not exist or was already released (nothing changed) */
-    public boolean markReleased(long id, Instant at, String by, String reason) {
+    public boolean markReleased(String id, Instant at, String by, String reason) {
         Calendar utc = utc();
         Integer n = tx.execute(s -> jdbc.update("UPDATE " + table + " SET RELEASED_AT = ?, RELEASED_BY = ?, "
                 + "RELEASE_REASON = ? WHERE BLOCK_ID = ? AND RELEASED_AT IS NULL", ps -> {
                     ps.setTimestamp(1, Timestamp.from(at), utc);
                     ps.setString(2, by);
                     ps.setString(3, reason);
-                    ps.setLong(4, id);
+                    ps.setString(4, id);
                 }));
         return n != null && n > 0;
     }
 
-    public void updateHitCount(long id, long hits) {
+    public void updateHitCount(String id, long hits) {
         tx.executeWithoutResult(s -> jdbc.update("UPDATE " + table
                 + " SET HIT_COUNT = ? WHERE BLOCK_ID = ? AND (HIT_COUNT IS NULL "
                 + "OR HIT_COUNT < ?)", hits, id, hits));
@@ -189,7 +196,7 @@ public class BlockRepository {
 
     private static RowMapper<BlockRecord> mapper() {
         Calendar utc = utc();
-        return (rs, i) -> new BlockRecord(rs.getLong("BLOCK_ID"), Dimension.valueOf(rs.getString("DIMENSION")),
+        return (rs, i) -> new BlockRecord(rs.getString("BLOCK_ID"), Dimension.valueOf(rs.getString("DIMENSION")),
                 rs.getString("SUBJECT_HASH"), Stage.valueOf(rs.getString("BLOCK_TYPE")),
                 rs.getString("CAUSE_RULE") == null ? null : RuleId.valueOf(rs.getString("CAUSE_RULE")),
                 instant(rs, "STARTED_AT", utc), instant(rs, "EXPIRES_AT", utc), instant(rs, "RELEASED_AT", utc),

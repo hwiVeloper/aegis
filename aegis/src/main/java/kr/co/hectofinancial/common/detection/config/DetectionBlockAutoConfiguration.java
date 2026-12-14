@@ -43,7 +43,7 @@ public class DetectionBlockAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     BlockRepository detectionBlockRepository(DetectionDatabase db, ObjectProvider<Clock> clock) {
-        return new BlockRepository(db.dataSource(), db.tables(), clock.getIfAvailable(Clock::systemUTC));
+        return new BlockRepository(db.dataSource(), db.tables(), clock.getIfAvailable(Clock::systemUTC), db.ids());
     }
 
     @Bean

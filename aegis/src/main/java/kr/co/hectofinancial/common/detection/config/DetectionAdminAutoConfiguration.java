@@ -54,7 +54,8 @@ public class DetectionAdminAutoConfiguration {
     @ConditionalOnMissingBean
     AdminAuditRepository detectionAdminAuditRepository(DetectionDatabase db, CompositeAlertNotifier alert,
             ObjectProvider<Clock> clock) {
-        return new AdminAuditRepository(db.dataSource(), db.tables(), alert, clock.getIfAvailable(Clock::systemUTC));
+        return new AdminAuditRepository(db.dataSource(), db.tables(), alert, clock.getIfAvailable(Clock::systemUTC),
+                db.ids());
     }
 
     @Bean

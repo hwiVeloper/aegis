@@ -49,7 +49,7 @@ public class DetectionPurgeAutoConfiguration {
             Clock clock = clockProvider.getIfAvailable(Clock::systemUTC);
             // the admin API (and its audit repository) may be disabled or absent: audit through the same class
             AdminAuditRepository audit = auditBean.getIfAvailable(
-                    () -> new AdminAuditRepository(db.dataSource(), db.tables(), alert, clock));
+                    () -> new AdminAuditRepository(db.dataSource(), db.tables(), alert, clock, db.ids()));
             return new EvidencePurgeJob(db.dataSource(), db.tables(), lock, audit, clock,
                     props.getEvidence().getRetentionDays(), props.getSchedule().getPurgeCron(), scheduler);
         }

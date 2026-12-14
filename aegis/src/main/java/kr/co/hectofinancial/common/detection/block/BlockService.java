@@ -61,7 +61,7 @@ public class BlockService implements BlockRecorder {
     @Override
     public void recordSystemBlock(Dimension d, String subjectHash, Stage stage, RuleId cause, long ttlMs) {
         Instant now = now();
-        systemBlocks.submit(new BlockRecord(0, d, subjectHash, stage, cause, now, now.plusMillis(ttlMs), null, null,
+        systemBlocks.submit(new BlockRecord(null, d, subjectHash, stage, cause, now, now.plusMillis(ttlMs), null, null,
                 null, SYSTEM, null, 0), this::persistSystemBlock);
     }
 
@@ -111,9 +111,9 @@ public class BlockService implements BlockRecorder {
             ttlMs = duration.toMillis();
             expires = now.plusMillis(ttlMs);
         }
-        BlockRecord record = new BlockRecord(0, d, subjectHash, Stage.MANUAL_BLOCK, null, now, expires, null, null,
+        BlockRecord record = new BlockRecord(null, d, subjectHash, Stage.MANUAL_BLOCK, null, now, expires, null, null,
                 null, operatorId, reason, 0);
-        long id = repository.insert(record);
+        String id = repository.insert(record);
         record = new BlockRecord(id, d, subjectHash, Stage.MANUAL_BLOCK, null, now, expires, null, null, null,
                 operatorId, reason, 0);
         try {
@@ -135,7 +135,7 @@ public class BlockService implements BlockRecorder {
      * @throws IllegalArgumentException blank/oversized reason or operator, or unknown block id
      * @throws IllegalStateException the block was already released
      */
-    public BlockRecord release(long blockId, String reason, String operatorId) {
+    public BlockRecord release(String blockId, String reason, String operatorId) {
         requireText("reason", reason, MAX_REASON_BYTES);
         requireText("operatorId", operatorId, MAX_OPERATOR_BYTES);
         BlockRecord before = repository.findById(blockId)

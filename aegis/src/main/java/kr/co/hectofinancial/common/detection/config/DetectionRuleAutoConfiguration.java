@@ -49,6 +49,6 @@ public class DetectionRuleAutoConfiguration {
     @ConditionalOnMissingBean
     RuleAdminService detectionRuleAdminService(DetectionDatabase db, JdbcRuleProvider provider,
             CompositeAlertNotifier alert) {
-        return new RuleAdminService(db.dataSource(), db.tables(), provider, alert);
+        return new RuleAdminService(db.dataSource(), db.tables(), provider, alert, db.ids());
     }
 }

@@ -71,6 +71,25 @@ class BlockServiceIT {
     // ------------------------------------------------------------------ manual block
 
     @Test
+    void manualBlockGetsSequenceIdAndReleasesByIt() {
+        BlockRecord r = service.manualBlock(Dimension.USER, HASH, Duration.ofMinutes(5), "test", "op");
+        assertThat(r.blockId()).matches("\\d{10}");
+        assertThat(service.release(r.blockId(), "done", "op").releasedAt()).isNotNull();
+    }
+
+    @Test
+    void findActiveOrdersByStartedAt() {
+        java.util.Iterator<String> ids = List.of("Z1", "A2").iterator();
+        BlockRepository custom = new BlockRepository(ds, DbTestSupport.tables(), Clock.systemUTC(), t -> ids.next());
+        Instant t0 = Instant.now();
+        custom.insert(new BlockRecord(null, Dimension.USER, "o1", Stage.MANUAL_BLOCK, null, t0, null, null, null,
+                null, "op", "r", 0));
+        custom.insert(new BlockRecord(null, Dimension.USER, "o2", Stage.MANUAL_BLOCK, null, t0.plusSeconds(1), null,
+                null, null, null, "op", "r", 0));
+        assertThat(custom.findActive(t0.plusSeconds(2))).extracting(BlockRecord::blockId).containsExactly("Z1", "A2");
+    }
+
+    @Test
     void manualBlock_writesOracleAndBothRedisNodes() {
         BlockRecord r = service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "fraud ring", "op1");
 
@@ -82,7 +101,8 @@ class BlockServiceIT {
         assertThat(row.get("CREATED_BY")).isEqualTo("op1");
         assertThat(row.get("CREATE_REASON")).isEqualTo("fraud ring");
         assertThat(row.get("CAUSE_RULE")).isNull();
-        assertThat(((Number) row.get("BLOCK_ID")).longValue()).isEqualTo(r.blockId());
+        assertThat(row.get("BLOCK_ID")).isEqualTo(r.blockId());
+        assertThat(r.blockId()).matches("\\d{10}");
         assertThat(r.expiresAt()).isAfter(r.startedAt());
         assertThat(get(a, "aegis:blk:" + KEY)).isEqualTo("5");
         assertThat(get(b, "aegis:blk:" + KEY)).isEqualTo("5");
@@ -221,13 +241,13 @@ class BlockServiceIT {
 
     @Test
     void release_unknownId_isRejected() {
-        assertThatThrownBy(() -> service.release(424242, "r", "op"))
+        assertThatThrownBy(() -> service.release("424242", "r", "op"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void release_expiredBlock_keepsNewerActiveBlockEnforced() {
-        long id = repo.insert(new BlockRecord(0, Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01,
+        String id = repo.insert(new BlockRecord(null, Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01,
                 Instant.now().minusSeconds(900), Instant.now().minusSeconds(300), null, null, null, "SYSTEM", null,
                 0));
         service.manualBlock(Dimension.USER, HASH, Duration.ofHours(1), "newer", "op1");
@@ -273,7 +293,7 @@ class BlockServiceIT {
             BlockService svc = new BlockService(repo, writer, new NoopAlert(), Clock.fixed(t, ZoneOffset.UTC),
                     LONG_BLOCK_SECONDS);
             svc.recordSystemBlock(Dimension.IP, "1.2.3.4", Stage.TEMP_BLOCK, RuleId.R03, 60_000);
-            BlockRecord r = repo.findById(jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", Long.class))
+            BlockRecord r = repo.findById(jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", String.class))
                     .orElseThrow();
             assertThat(r.startedAt()).isEqualTo(t);
             assertThat(r.expiresAt()).isEqualTo(t.plusSeconds(60));
@@ -345,7 +365,7 @@ class BlockServiceIT {
         service.recordSystemBlock(Dimension.USER, hex(201), Stage.TEMP_BLOCK, RuleId.R01, 600_000);
         BlockRecord released = service.manualBlock(Dimension.USER, hex(202), null, "r", "op");
         service.release(released.blockId(), "r", "op");
-        repo.insert(new BlockRecord(0, Dimension.USER, hex(203), Stage.LONG_BLOCK, RuleId.R01,
+        repo.insert(new BlockRecord(null, Dimension.USER, hex(203), Stage.LONG_BLOCK, RuleId.R01,
                 Instant.now().minusSeconds(200), Instant.now().minusSeconds(100), null, null, null, "SYSTEM", null,
                 0));
         RedisTestSupport.flushAll();
@@ -615,7 +635,7 @@ class BlockServiceIT {
     @Test
     void updateHitCount_isMonotonic() {
         service.recordSystemBlock(Dimension.USER, HASH, Stage.LONG_BLOCK, RuleId.R01, 86_400_000);
-        long id = repo.findActive(Instant.now()).get(0).blockId();
+        String id = repo.findActive(Instant.now()).get(0).blockId();
         repo.updateHitCount(id, 7);
         repo.updateHitCount(id, 3);
         assertThat(repo.findById(id).orElseThrow().hitCount()).isEqualTo(7);
@@ -676,7 +696,7 @@ class BlockServiceIT {
 
     @Test
     void release_expiredRow_updatesOracleOnly_redisUntouched() {
-        long id = repo.insert(new BlockRecord(0, Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01,
+        String id = repo.insert(new BlockRecord(null, Dimension.USER, HASH, Stage.TEMP_BLOCK, RuleId.R01,
                 Instant.now().minusSeconds(900), Instant.now().minusSeconds(300), null, null, null, "SYSTEM", null,
                 0));
         for (NamedNode n : List.of(a, b)) {

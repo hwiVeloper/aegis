@@ -11,6 +11,9 @@ import java.util.Map;
 import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.sql.DataSource;
+import kr.co.hectofinancial.common.detection.evidence.DetectionIdGenerator;
+import kr.co.hectofinancial.common.detection.evidence.IdTable;
+import kr.co.hectofinancial.common.detection.evidence.SequenceIdGenerator;
 import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,7 +39,7 @@ public class AdminAuditRepository {
      * Every ADMIN_AUDIT column the library writes, in bind order. The startup table check selects exactly these, so a
      * change here is checked automatically.
      */
-    public static final List<String> COLUMNS = List.of("OPERATOR_ID", "ACTION_TYPE", "TARGET", "PARAMS_SUMMARY",
+    public static final List<String> COLUMNS = List.of("AUDIT_ID", "OPERATOR_ID", "ACTION_TYPE", "TARGET", "PARAMS_SUMMARY",
             "RESULT", "CLIENT_IP", "CREATED_AT");
 
     private final JdbcTemplate jdbc;
@@ -45,11 +48,19 @@ public class AdminAuditRepository {
     private final Clock clock;
     private final Map<String, Long> deniedLast = new ConcurrentHashMap<>();
     private final String insertSql;
+    private final DetectionIdGenerator ids;
 
     public AdminAuditRepository(DataSource dataSource, DetectionTables tables, DetectionAlertNotifier alert,
             Clock clock) {
+        this(dataSource, tables, alert, clock, SequenceIdGenerator.defaults(dataSource, tables, clock));
+    }
+
+    /** @param ids numbers the AUDIT_ID of new rows ({@code aegis.jdbc.id}) */
+    public AdminAuditRepository(DataSource dataSource, DetectionTables tables, DetectionAlertNotifier alert,
+            Clock clock, DetectionIdGenerator ids) {
+        this.ids = ids;
         this.insertSql = "INSERT INTO " + tables.adminAudit() + " (" + String.join(", ", COLUMNS)
-                + ") VALUES (?,?,?,?,?,?,?)";
+                + ") VALUES (?,?,?,?,?,?,?,?)";
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(10);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -67,12 +78,16 @@ public class AdminAuditRepository {
             Calendar utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
             String[] v = {clean(operatorId, 64), clean(actionType, 32), clean(target, 256),
                     clean(paramsSummary, 1000), clean(result, 16), clean(clientIp, 45)};
-            tx.executeWithoutResult(s -> jdbc.update(insertSql, ps -> {
-                        for (int i = 0; i < v.length; i++) {
-                            ps.setString(i + 1, v[i]);
-                        }
-                        ps.setTimestamp(7, now, utc);
-                    }));
+            tx.executeWithoutResult(s -> {
+                String auditId = ids.next(IdTable.ADMIN_AUDIT);
+                jdbc.update(insertSql, ps -> {
+                    ps.setString(1, auditId);
+                    for (int i = 0; i < v.length; i++) {
+                        ps.setString(i + 2, v[i]);
+                    }
+                    ps.setTimestamp(8, now, utc);
+                });
+            });
         } catch (RuntimeException e) {
             LOG.error("Admin audit write failed (action={} operator={} client={}): {}", clean(actionType, 32),
                     clean(operatorId, 64), clean(clientIp, 45), e.toString());

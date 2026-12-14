@@ -48,6 +48,7 @@ public class EvidenceJdbcRepository {
     private final Clock clock;
     private final DetectionTables tables;
     private final String insertSql;
+    private final DetectionIdGenerator ids;
 
     public EvidenceJdbcRepository(DataSource dataSource, DetectionTables tables) {
         this(dataSource, tables, 10);
@@ -63,6 +64,13 @@ public class EvidenceJdbcRepository {
 
     public EvidenceJdbcRepository(DataSource dataSource, DetectionTables tables, int queryTimeoutSeconds,
             Clock clock) {
+        this(dataSource, tables, queryTimeoutSeconds, clock, SequenceIdGenerator.defaults(dataSource, tables, clock));
+    }
+
+    /** @param ids numbers the BLOCK_ID of re-imported SYSTEM blocks ({@code aegis.jdbc.id}) */
+    public EvidenceJdbcRepository(DataSource dataSource, DetectionTables tables, int queryTimeoutSeconds,
+            Clock clock, DetectionIdGenerator ids) {
+        this.ids = ids;
         this.clock = clock;
         this.tables = tables;
         this.jdbc = new JdbcTemplate(dataSource);
@@ -120,21 +128,24 @@ public class EvidenceJdbcRepository {
             if (existing != null && existing > 0) {
                 return false;
             }
-            jdbc.update("INSERT INTO " + tables.block() + " (DIMENSION, SUBJECT_HASH, BLOCK_TYPE, CAUSE_RULE, "
-                    + "STARTED_AT, EXPIRES_AT, CREATED_BY, HIT_COUNT) VALUES (?,?,?,?,?,?,'SYSTEM',0)", ps -> {
-                        ps.setString(1, b.dimension().name());
-                        ps.setString(2, b.subjectHash());
-                        ps.setString(3, b.blockType().name());
+            String key = ids.next(IdTable.BLOCK);
+            jdbc.update("INSERT INTO " + tables.block() + " (BLOCK_ID, DIMENSION, SUBJECT_HASH, BLOCK_TYPE, "
+                    + "CAUSE_RULE, STARTED_AT, EXPIRES_AT, CREATED_BY, HIT_COUNT) VALUES (?,?,?,?,?,?,?,'SYSTEM',0)",
+                    ps -> {
+                        ps.setString(1, key);
+                        ps.setString(2, b.dimension().name());
+                        ps.setString(3, b.subjectHash());
+                        ps.setString(4, b.blockType().name());
                         if (b.causeRule() == null) {
-                            ps.setNull(4, Types.VARCHAR);
+                            ps.setNull(5, Types.VARCHAR);
                         } else {
-                            ps.setString(4, b.causeRule().name());
+                            ps.setString(5, b.causeRule().name());
                         }
-                        ps.setTimestamp(5, Timestamp.from(b.startedAt()), utc);
+                        ps.setTimestamp(6, Timestamp.from(b.startedAt()), utc);
                         if (b.expiresAt() == null) {
-                            ps.setNull(6, Types.TIMESTAMP);
+                            ps.setNull(7, Types.TIMESTAMP);
                         } else {
-                            ps.setTimestamp(6, Timestamp.from(b.expiresAt()), utc);
+                            ps.setTimestamp(7, Timestamp.from(b.expiresAt()), utc);
                         }
                     });
             return true;

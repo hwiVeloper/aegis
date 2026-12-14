@@ -122,4 +122,15 @@ class DetectionTablesTest {
         String ddl = DbTestSupport.renderedDdl("", "DTC_");
         assertThat(ddl).contains("CREATE SEQUENCE DTC_BL_SQ", "CREATE SEQUENCE DTC_RH_SQ", "CREATE SEQUENCE DTC_AA_SQ");
     }
+
+    @Test
+    void ddlUsesUniqueIndexesAndNoIdentity() {
+        String ddl = DbTestSupport.renderedDdl("", "DTC_");
+        assertThat(ddl).doesNotContain("PRIMARY KEY", "IDENTITY", "NUMBER GENERATED");
+        assertThat(ddl).contains("CREATE UNIQUE INDEX DTC_EV_PK ON DTC_EVENT (EVENT_ID)",
+                "CREATE UNIQUE INDEX DTC_BL_PK ON DTC_BLOCK (BLOCK_ID)", "CREATE UNIQUE INDEX DTC_RU_PK ON DTC_RULE (RULE_ID)",
+                "CREATE UNIQUE INDEX DTC_RH_PK ON DTC_RULE_HIST (HIST_ID)",
+                "CREATE UNIQUE INDEX DTC_AA_PK ON DTC_ADMIN_AUDIT (AUDIT_ID)", "BLOCK_ID VARCHAR2(40) NOT NULL",
+                "HIST_ID VARCHAR2(40) NOT NULL", "AUDIT_ID VARCHAR2(40) NOT NULL");
+    }
 }

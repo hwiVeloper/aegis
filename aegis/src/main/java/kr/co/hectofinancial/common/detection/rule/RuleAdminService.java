@@ -8,6 +8,10 @@ import java.sql.Types;
 import java.util.Calendar;
 import java.util.List;
 import java.util.TimeZone;
+import kr.co.hectofinancial.common.detection.evidence.DetectionIdGenerator;
+import kr.co.hectofinancial.common.detection.evidence.IdTable;
+import kr.co.hectofinancial.common.detection.evidence.SequenceIdGenerator;
+import java.time.Clock;
 import javax.sql.DataSource;
 import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
 import org.slf4j.Logger;
@@ -24,6 +28,7 @@ public class RuleAdminService {
 
     private static final Logger LOG = LoggerFactory.getLogger(RuleAdminService.class);
 
+    private final DetectionIdGenerator ids;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final JdbcRuleProvider provider;
@@ -35,11 +40,18 @@ public class RuleAdminService {
      * Every RULE_HIST column the library writes. The startup table check selects exactly these, so a change here is
      * checked automatically.
      */
-    public static final List<String> HIST_COLUMNS = List.of("RULE_ID", "BEFORE_JSON", "AFTER_JSON", "CHANGED_BY",
+    public static final List<String> HIST_COLUMNS = List.of("HIST_ID", "RULE_ID", "BEFORE_JSON", "AFTER_JSON", "CHANGED_BY",
             "REASON", "CHANGED_AT");
 
     public RuleAdminService(DataSource dataSource, DetectionTables tables, JdbcRuleProvider provider,
             DetectionAlertNotifier alert) {
+        this(dataSource, tables, provider, alert, SequenceIdGenerator.defaults(dataSource, tables, Clock.systemUTC()));
+    }
+
+    /** @param ids numbers the HIST_ID of new history rows ({@code aegis.jdbc.id}) */
+    public RuleAdminService(DataSource dataSource, DetectionTables tables, JdbcRuleProvider provider,
+            DetectionAlertNotifier alert, DetectionIdGenerator ids) {
+        this.ids = ids;
         this.tables = tables;
         this.jdbc = new JdbcTemplate(dataSource);
         this.jdbc.setQueryTimeout(10);
@@ -96,14 +108,16 @@ public class RuleAdminService {
                         ps.setTimestamp(7, now, utc);
                         ps.setString(8, id.name());
                     });
+            String histId = ids.next(IdTable.RULE_HIST);
             jdbc.update("INSERT INTO " + tables.ruleHist() + " (" + String.join(", ", HIST_COLUMNS)
-                    + ") VALUES (?,?,?,?,?,?)", ps -> {
-                        ps.setString(1, id.name());
-                        ps.setString(2, beforeJson);
-                        ps.setString(3, afterJson);
-                        ps.setString(4, operatorId);
-                        ps.setString(5, reason);
-                        ps.setTimestamp(6, now, utc);
+                    + ") VALUES (?,?,?,?,?,?,?)", ps -> {
+                        ps.setString(1, histId);
+                        ps.setString(2, id.name());
+                        ps.setString(3, beforeJson);
+                        ps.setString(4, afterJson);
+                        ps.setString(5, operatorId);
+                        ps.setString(6, reason);
+                        ps.setTimestamp(7, now, utc);
                     });
             return after;
         });

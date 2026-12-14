@@ -51,6 +51,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("${aegis.admin.base-path:/internal/detection}")
 public class DetectionAdminController {
 
+    /** Format of a BLOCK_ID in a request path ({@code aegis.jdbc.id} keys are at most 40 such characters). */
+    private static final java.util.regex.Pattern BLOCK_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,40}");
+
     static final String ATTR_AUDITED = "aegis.adminAudited";
     static final int MAX_PAGE_SIZE = 200;
     static final int MAX_CI_BYTES = 4096;
@@ -155,9 +158,12 @@ public class DetectionAdminController {
     }
 
     @PostMapping("/blocks/{id}/release")
-    public BlockRecord release(HttpServletRequest req, @PathVariable("id") long id,
+    public BlockRecord release(HttpServletRequest req, @PathVariable("id") String id,
             @RequestBody ReleaseRequest body) {
         return audited(req, "RELEASE", "block:" + id, summary("reason", abbreviate(body.reason())), ctx -> {
+            if (id == null || !BLOCK_ID.matcher(id).matches()) {
+                throw new IllegalArgumentException("block id must match [A-Za-z0-9_-]{1,40}");
+            }
             BlockService svc = require(blockService, "block release");
             BlockRepository repo = require(blockRepo, "block release");
             if (body.reason() == null || body.reason().isBlank()) {

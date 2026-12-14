@@ -37,7 +37,8 @@ public class DetectionEvidenceAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     EvidenceJdbcRepository detectionEvidenceRepository(DetectionDatabase db, DetectionProperties props) {
-        return new EvidenceJdbcRepository(db.dataSource(), db.tables(), props.getEvidence().getQueryTimeoutSeconds());
+        return new EvidenceJdbcRepository(db.dataSource(), db.tables(), props.getEvidence().getQueryTimeoutSeconds(),
+                java.time.Clock.systemUTC(), db.ids());
     }
 
     @Bean

@@ -209,7 +209,7 @@ class DetectionAdminControllerIT {
                 .andExpect(jsonPath("$.blockType").value("MANUAL_BLOCK"))
                 .andExpect(jsonPath("$.createdBy").value("op-kim")).andReturn();
         assertThat(created.getResponse().getContentAsString()).doesNotContain(CI);
-        long id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", Long.class);
+        String id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", String.class);
         mvc.perform(get("/blocks?activeOnly=true")).andExpect(jsonPath("$.total").value(1));
         mvc.perform(get("/blocks").header("X-Encrypted-Ci", CI)).andExpect(jsonPath("$.total").value(1));
         mvc.perform(post("/blocks/" + id + "/release", "{\"reason\":\"false positive\"}")).andExpect(status().isOk())
@@ -222,7 +222,7 @@ class DetectionAdminControllerIT {
     void releaseWithoutReason_400() throws Exception {
         mvc.perform(post("/blocks", "{\"dimension\":\"IP\",\"ip\":\"10.1.1.1\",\"reason\":\"r\"}"))
                 .andExpect(status().isCreated());
-        long id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", Long.class);
+        String id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", String.class);
         mvc.perform(post("/blocks/" + id + "/release", "{}")).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(post("/blocks/" + id + "/release", "{\"reason\":\"  \"}")).andExpect(status().isBadRequest());
@@ -234,13 +234,22 @@ class DetectionAdminControllerIT {
     void doubleRelease_409_unknownId_404() throws Exception {
         mvc.perform(post("/blocks", "{\"dimension\":\"IP\",\"ip\":\"10.1.1.2\",\"reason\":\"r\"}"))
                 .andExpect(status().isCreated());
-        long id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", Long.class);
+        String id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", String.class);
         mvc.perform(post("/blocks/" + id + "/release", "{\"reason\":\"ok\"}")).andExpect(status().isOk());
         mvc.perform(post("/blocks/" + id + "/release", "{\"reason\":\"again\"}")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONFLICT"));
         mvc.perform(post("/blocks/987654/release", "{\"reason\":\"ok\"}")).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
-        mvc.perform(post("/blocks/abc/release", "{\"reason\":\"ok\"}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/blocks/abc/release", "{\"reason\":\"ok\"}")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void releaseRejectsMalformedId() throws Exception {
+        // ".." is left out: the servlet layer normalises it before the controller sees it
+        for (String bad : List.of("a.b", "a".repeat(41), "a%20b", "%EA%B0%80")) {
+            mvc.perform(post("/blocks/" + bad + "/release", "{\"reason\":\"ok\"}")).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
     }
 
     @Test
@@ -353,7 +362,7 @@ class DetectionAdminControllerIT {
         calls++;
         mvc.perform(get("/blocks?activeOnly=true").header("X-Encrypted-Ci", CI));
         calls++;
-        long id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", Long.class);
+        String id = jdbc.queryForObject("SELECT BLOCK_ID FROM DTC_BLOCK", String.class);
         mvc.perform(post("/blocks/" + id + "/release", "{\"reason\":\"done\"}"));
         calls++;
         mvc.perform(post("/blocks/" + id + "/release", "{\"reason\":\"twice\"}")); // 409

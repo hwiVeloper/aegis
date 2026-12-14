@@ -90,10 +90,10 @@ class EvidencePurgeJobIT {
     @Test
     void neverTouchesOtherTables() {
         Timestamp old = Timestamp.from(NOW.minus(1000, ChronoUnit.DAYS));
-        jdbc.update("INSERT INTO DTC_BLOCK (DIMENSION, SUBJECT_HASH, BLOCK_TYPE, STARTED_AT) VALUES ('IP','h','TEMP_BLOCK',?)",
+        jdbc.update("INSERT INTO DTC_BLOCK (BLOCK_ID, DIMENSION, SUBJECT_HASH, BLOCK_TYPE, STARTED_AT) VALUES ('b1','IP','h','TEMP_BLOCK',?)",
                 old);
-        jdbc.update("INSERT INTO DTC_RULE_HIST (RULE_ID, CHANGED_AT) VALUES ('R01', ?)", old);
-        jdbc.update("INSERT INTO DTC_ADMIN_AUDIT (ACTION_TYPE, CREATED_AT) VALUES ('RULE_UPDATE', ?)", old);
+        jdbc.update("INSERT INTO DTC_RULE_HIST (HIST_ID, RULE_ID, CHANGED_AT) VALUES ('h1', 'R01', ?)", old);
+        jdbc.update("INSERT INTO DTC_ADMIN_AUDIT (AUDIT_ID, ACTION_TYPE, CREATED_AT) VALUES ('a1', 'RULE_UPDATE', ?)", old);
         insertEvents(3, NOW.minus(400, ChronoUnit.DAYS));
 
         assertThat(job("srv1").purge()).isEqualTo(3);

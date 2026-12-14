@@ -88,7 +88,7 @@ class LoggingAlertNotifierTest {
 
     @Test
     void manualBlockAndRelease_areBothLogged_neverThrottled() {
-        var rec = new kr.co.hectofinancial.common.detection.block.BlockRecord(7, Dimension.USER, "h", Stage.MANUAL_BLOCK,
+        var rec = new kr.co.hectofinancial.common.detection.block.BlockRecord("7", Dimension.USER, "h", Stage.MANUAL_BLOCK,
                 null, Instant.parse("2026-12-10T00:00:00Z"), null, null, null, null, "op1", "why", 0);
         notifier.manualBlockChanged(rec, false, "op1");
         notifier.manualBlockChanged(rec, true, "op2");

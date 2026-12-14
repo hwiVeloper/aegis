@@ -163,7 +163,7 @@ class EndToEndDetectionTest extends AbstractE2E {
             assertThat(json(list).get("items")).hasSize(1);
         });
         ResponseEntity<String> list = get("/internal/detection/blocks?activeOnly=true", adminHeaders(ci));
-        long id = json(list).get("items").get(0).get("blockId").asLong();
+        String id = json(list).get("items").get(0).get("blockId").asText();
 
         HttpHeaders admin = adminHeaders(null);
         ResponseEntity<String> rel = post("/internal/detection/blocks/" + id + "/release", admin,

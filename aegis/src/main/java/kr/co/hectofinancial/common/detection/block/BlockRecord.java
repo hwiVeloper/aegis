@@ -5,9 +5,12 @@ import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.Stage;
 import java.time.Instant;
 
-/** One row of the BLOCK table. Null {@code expiresAt} means the block has no end; null {@code causeRule} = manual. */
+/**
+ * One row of the BLOCK table. Null {@code expiresAt} means the block has no end; null {@code causeRule} = manual; null
+ * {@code blockId} = not stored yet (the key comes from {@code aegis.jdbc.id} on insert).
+ */
 public record BlockRecord(
-        long blockId,
+        String blockId,
         Dimension dimension,
         String subjectHash,
         Stage blockType,
