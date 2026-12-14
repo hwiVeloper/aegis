@@ -40,7 +40,7 @@ class IdFormatTest {
 
     @Test
     void rejectsBadValues() {
-        assertThatThrownBy(() -> IdFormat.of("aegis.jdbc.id.prefix", "A B", "", 10, "S"))
+        assertThatThrownBy(() -> IdFormat.of("aegis.jdbc.id", "A B", "", 10, "S"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("aegis.jdbc.id.prefix");
         assertThatThrownBy(() -> IdFormat.of("x", "", "yyyy-MM", 10, "S"))
                 .isInstanceOf(IllegalArgumentException.class);

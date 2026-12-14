@@ -34,7 +34,8 @@ public record IdFormat(String prefix, String dateFormat, int digits, String sequ
     /**
      * Validates the parts.
      *
-     * @param property named at the start of every error message, e.g. {@code aegis.jdbc.id.tables.block}
+     * @param property base of the property named in every error message, e.g. {@code aegis.jdbc.id.tables.block}
+     *        gives {@code aegis.jdbc.id.tables.block.prefix}
      * @throws IllegalArgumentException when a part is invalid or the key would exceed {@value #MAX_ID_LENGTH}
      */
     public static IdFormat of(String property, String prefix, String dateFormat, int digits, String sequence) {
@@ -46,18 +47,18 @@ public record IdFormat(String prefix, String dateFormat, int digits, String sequ
 
     private static void validate(String property, String p, String d, int digits, String sequence) {
         if (!PREFIX.matcher(p).matches()) {
-            throw new IllegalArgumentException(property + ": prefix '" + p
+            throw new IllegalArgumentException(property + ".prefix '" + p
                     + "' must match [A-Za-z0-9_-] and be at most 20 characters");
         }
         if (!DATE.matcher(d).matches()) {
-            throw new IllegalArgumentException(property + ": date-format '" + d
+            throw new IllegalArgumentException(property + ".date-format '" + d
                     + "' may only combine yyyy, yy, MM, dd, HH, mm and ss");
         }
         if (digits < 1 || digits > MAX_DIGITS) {
-            throw new IllegalArgumentException(property + ": digits must be 1 to " + MAX_DIGITS + " but was " + digits);
+            throw new IllegalArgumentException(property + ".digits must be 1 to " + MAX_DIGITS + " but was " + digits);
         }
         if (sequence == null || !SEQUENCE.matcher(sequence).matches()) {
-            throw new IllegalArgumentException(property + ": sequence '" + sequence
+            throw new IllegalArgumentException(property + ".sequence '" + sequence
                     + "' must be an identifier [A-Za-z][A-Za-z0-9_$#]* of at most 30 characters");
         }
         int length = p.length() + d.length() + digits;

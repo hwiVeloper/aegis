@@ -244,6 +244,8 @@ public class DetectionProperties implements InitializingBean {
          * 테이블이 있으면 재확인을 멈추고, 없으면 재기동 전까지 비활성이 된다. 1 미만이면 기동에 실패한다.
          */
         private long schemaRecheckMs = 60_000;
+        /** BLOCK, RULE_HIST, ADMIN_AUDIT 키 채번 형식(시퀀스). */
+        private Id id = new Id();
 
         public String getTablePrefix() { return tablePrefix; }
         public void setTablePrefix(String v) { this.tablePrefix = v; }
@@ -253,6 +255,77 @@ public class DetectionProperties implements InitializingBean {
         public void setDataSource(String v) { this.dataSource = v; }
         public long getSchemaRecheckMs() { return schemaRecheckMs; }
         public void setSchemaRecheckMs(long v) { this.schemaRecheckMs = v; }
+        public Id getId() { return id; }
+        public void setId(Id v) { this.id = v; }
+
+        /**
+         * 키 채번 형식({@code aegis.jdbc.id.*}). 키는 {@code 접두어 + 날짜 + 0 채운 시퀀스 번호}(예: {@code ABC20261214} +
+         * {@code 0000000123})이고 길이는 40자 이하여야 한다. 여기 값이 공통 기본이고 {@code tables.<테이블>} 에서 테이블별로
+         * 덮어쓴다. 잘못된 값이면 기동에 실패한다. 앱이 {@code DetectionIdGenerator} 빈을 등록하면 이 설정은 쓰지 않는다.
+         */
+        public static class Id {
+            /** 키 앞에 붙일 고정 문자열({@code [A-Za-z0-9_-]}, 20자 이하). 비우면 없음. */
+            private String prefix = "";
+            /**
+             * 접두어 뒤에 붙일 날짜 형식. {@code yyyy yy MM dd HH mm ss} 의 조합(예: {@code yyyyMMdd})이고 비우면 날짜 없음.
+             * 앱 시계의 한국 시간 기준.
+             */
+            private String dateFormat = "";
+            /** 시퀀스 번호 자리수(1~18). 왼쪽을 0 으로 채우고, 번호가 자리수를 넘으면 그 INSERT 는 실패한다. */
+            private int digits = 10;
+            /** 테이블별 덮어쓰기. */
+            private IdTables tables = new IdTables();
+
+            public String getPrefix() { return prefix; }
+            public void setPrefix(String v) { this.prefix = v; }
+            public String getDateFormat() { return dateFormat; }
+            public void setDateFormat(String v) { this.dateFormat = v; }
+            public int getDigits() { return digits; }
+            public void setDigits(int v) { this.digits = v; }
+            public IdTables getTables() { return tables; }
+            public void setTables(IdTables v) { this.tables = v; }
+        }
+
+        /** 테이블별 키 형식. 적지 않은 항목은 {@code aegis.jdbc.id} 의 공통값을 쓴다. */
+        public static class IdTables {
+            /** BLOCK 테이블 키(BLOCK_ID). 기본 시퀀스 {@code <접두어>BL_SQ}. */
+            private IdOverride block = new IdOverride();
+            /** RULE_HIST 테이블 키(HIST_ID). 기본 시퀀스 {@code <접두어>RH_SQ}. */
+            private IdOverride ruleHist = new IdOverride();
+            /** ADMIN_AUDIT 테이블 키(AUDIT_ID). 기본 시퀀스 {@code <접두어>AA_SQ}. */
+            private IdOverride adminAudit = new IdOverride();
+
+            public IdOverride getBlock() { return block; }
+            public void setBlock(IdOverride v) { this.block = v; }
+            public IdOverride getRuleHist() { return ruleHist; }
+            public void setRuleHist(IdOverride v) { this.ruleHist = v; }
+            public IdOverride getAdminAudit() { return adminAudit; }
+            public void setAdminAudit(IdOverride v) { this.adminAudit = v; }
+        }
+
+        /** 한 테이블의 키 형식. 비워 두면(null) 공통값. */
+        public static class IdOverride {
+            /** 이 테이블 키의 접두어. 빈 문자열이면 접두어 없음. */
+            private String prefix;
+            /** 이 테이블 키의 날짜 형식. 빈 문자열이면 날짜 없음. */
+            private String dateFormat;
+            /** 이 테이블 키의 시퀀스 번호 자리수(1~18). */
+            private Integer digits;
+            /**
+             * 이 테이블이 쓸 시퀀스 이름(스키마 없이, {@code [A-Za-z][A-Za-z0-9_$#]*}, 30자 이하). 스키마는
+             * {@code aegis.jdbc.schema} 를 따른다. 비우면 {@code <테이블 접두어>BL_SQ}·{@code RH_SQ}·{@code AA_SQ}.
+             */
+            private String sequence;
+
+            public String getPrefix() { return prefix; }
+            public void setPrefix(String v) { this.prefix = v; }
+            public String getDateFormat() { return dateFormat; }
+            public void setDateFormat(String v) { this.dateFormat = v; }
+            public Integer getDigits() { return digits; }
+            public void setDigits(Integer v) { this.digits = v; }
+            public String getSequence() { return sequence; }
+            public void setSequence(String v) { this.sequence = v; }
+        }
     }
 
     public static class Identity {

@@ -1,14 +1,21 @@
 package kr.co.hectofinancial.common.detection.config;
 
 import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
+import kr.co.hectofinancial.common.detection.evidence.DetectionIdGenerator;
 import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
+import kr.co.hectofinancial.common.detection.evidence.IdFormat;
+import kr.co.hectofinancial.common.detection.evidence.IdTable;
+import kr.co.hectofinancial.common.detection.evidence.SequenceIdGenerator;
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.CompositeAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
 import kr.co.hectofinancial.common.detection.ops.DetectionSchemaCheck;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import kr.co.hectofinancial.common.detection.ops.LoggingAlertNotifier;
+import java.time.Clock;
 import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.Map;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.BeanNotOfRequiredTypeException;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -52,14 +59,48 @@ import org.springframework.context.annotation.Bean;
 public class DetectionJdbcAutoConfiguration {
 
     static final String DATA_SOURCE_PROPERTY = "aegis.jdbc.data-source";
+    static final String ID_PROPERTY = "aegis.jdbc.id";
 
     @Bean
     @ConditionalOnMissingBean
     DetectionDatabase detectionDatabase(ListableBeanFactory beans, ObjectProvider<DataSource> dataSources,
-            DetectionProperties props) {
+            DetectionProperties props, ObjectProvider<DetectionIdGenerator> appIds, ObjectProvider<Clock> clock) {
         DetectionProperties.Jdbc jdbc = props.getJdbc();
         DetectionTables tables = DetectionTables.of(jdbc.getSchema(), jdbc.getTablePrefix());
-        return new DetectionDatabase(select(beans, dataSources, jdbc.getDataSource()), tables);
+        DataSource ds = select(beans, dataSources, jdbc.getDataSource());
+        DetectionIdGenerator ids = appIds.getIfAvailable(() -> new SequenceIdGenerator(ds,
+                idFormats(tables, jdbc.getId()), clock.getIfAvailable(Clock::systemUTC)));
+        return new DetectionDatabase(ds, tables, ids);
+    }
+
+    /**
+     * Resolves {@code aegis.jdbc.id} into one format per table: a table's own value where set, else the common one; an
+     * own {@code sequence} gets the schema of the tables. Common values are validated first, so an error names the
+     * property that holds the bad value.
+     *
+     * @throws IllegalArgumentException naming the {@code aegis.jdbc.id...} property
+     */
+    static Map<IdTable, IdFormat> idFormats(DetectionTables tables, DetectionProperties.Jdbc.Id id) {
+        IdFormat.of(ID_PROPERTY, id.getPrefix(), id.getDateFormat(), id.getDigits(), tables.sequence(IdTable.BLOCK));
+        Map<IdTable, IdFormat> formats = new EnumMap<>(IdTable.class);
+        for (IdTable t : IdTable.values()) {
+            DetectionProperties.Jdbc.IdOverride o = override(id.getTables(), t);
+            String sequence = o.getSequence() == null || o.getSequence().isBlank() ? tables.sequence(t)
+                    : tables.qualify(o.getSequence());
+            formats.put(t, IdFormat.of(ID_PROPERTY + ".tables." + t.propertyName(),
+                    o.getPrefix() != null ? o.getPrefix() : id.getPrefix(),
+                    o.getDateFormat() != null ? o.getDateFormat() : id.getDateFormat(),
+                    o.getDigits() != null ? o.getDigits() : id.getDigits(), sequence));
+        }
+        return formats;
+    }
+
+    private static DetectionProperties.Jdbc.IdOverride override(DetectionProperties.Jdbc.IdTables t, IdTable table) {
+        return switch (table) {
+            case BLOCK -> t.getBlock();
+            case RULE_HIST -> t.getRuleHist();
+            case ADMIN_AUDIT -> t.getAdminAudit();
+        };
     }
 
     @Bean

@@ -38,6 +38,8 @@ class ConfigurationMetadataTest {
                 "aegis.redis.write-connection-factories", "aegis.redis.key-prefix",
                 "aegis.jdbc.table-prefix", "aegis.jdbc.schema", "aegis.jdbc.data-source",
                 "aegis.jdbc.schema-recheck-ms",
+                "aegis.jdbc.id.prefix", "aegis.jdbc.id.date-format", "aegis.jdbc.id.digits",
+                "aegis.jdbc.id.tables.block.sequence", "aegis.jdbc.id.tables.admin-audit.prefix",
                 "aegis.identity.device-id-header", "aegis.identity.required-headers",
                 "aegis.identity.evidence-headers", "aegis.identity.encrypted-ci-attribute",
                 "aegis.web.defer-device-throttle");

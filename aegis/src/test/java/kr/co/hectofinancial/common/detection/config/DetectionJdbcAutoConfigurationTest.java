@@ -11,7 +11,11 @@ import kr.co.hectofinancial.common.detection.engine.DetectionEventSink;
 import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
 import kr.co.hectofinancial.common.detection.evidence.AsyncEvidenceWriter;
 import kr.co.hectofinancial.common.detection.evidence.DetectionDatabase;
+import kr.co.hectofinancial.common.detection.evidence.DetectionIdGenerator;
 import kr.co.hectofinancial.common.detection.evidence.DetectionTables;
+import kr.co.hectofinancial.common.detection.evidence.IdFormat;
+import kr.co.hectofinancial.common.detection.evidence.IdTable;
+import java.util.Map;
 import kr.co.hectofinancial.common.detection.evidence.EvidenceJdbcRepository;
 import kr.co.hectofinancial.common.detection.support.DbTestSupport;
 import java.nio.file.Path;
@@ -354,5 +358,52 @@ class DetectionJdbcAutoConfigurationTest {
         assertThat(jdbc.getSchema()).isEmpty();
         assertThat(jdbc.getDataSource()).isEmpty();
         assertThat(jdbc.getSchemaRecheckMs()).isEqualTo(60_000L);
+    }
+
+    @Test
+    void idOverridesApplyPerTable() {
+        runner().withUserConfiguration(One.class).withPropertyValues("aegis.jdbc.id.prefix=ABC",
+                "aegis.jdbc.id.tables.block.prefix=BLK", "aegis.jdbc.id.tables.admin-audit.date-format=yyyyMMdd")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    Map<IdTable, IdFormat> f = DetectionJdbcAutoConfiguration.idFormats(DetectionTables.of("", "DTC_"),
+                            ctx.getBean(DetectionProperties.class).getJdbc().getId());
+                    assertThat(f.get(IdTable.BLOCK).prefix()).isEqualTo("BLK");
+                    assertThat(f.get(IdTable.RULE_HIST).prefix()).isEqualTo("ABC");
+                    assertThat(f.get(IdTable.ADMIN_AUDIT).prefix()).isEqualTo("ABC");
+                    assertThat(f.get(IdTable.ADMIN_AUDIT).dateFormat()).isEqualTo("yyyyMMdd");
+                    assertThat(f.get(IdTable.BLOCK).sequence()).isEqualTo("DTC_BL_SQ");
+                    assertThat(ctx.getBean(DetectionDatabase.class).ids().next(IdTable.BLOCK)).matches("BLK\\d{10}");
+                });
+    }
+
+    @Test
+    void idOverrideSequenceGetsSchema() {
+        DetectionProperties.Jdbc.Id id = new DetectionProperties.Jdbc.Id();
+        id.getTables().getBlock().setSequence("SQ_BLOCK");
+        id.getTables().getRuleHist().setDigits(12);
+        Map<IdTable, IdFormat> f = DetectionJdbcAutoConfiguration.idFormats(DetectionTables.of("OWNER", "DTC_"), id);
+        assertThat(f.get(IdTable.BLOCK).sequence()).isEqualTo("OWNER.SQ_BLOCK");
+        assertThat(f.get(IdTable.RULE_HIST).sequence()).isEqualTo("OWNER.DTC_RH_SQ");
+        assertThat(f.get(IdTable.RULE_HIST).digits()).isEqualTo(12);
+        assertThat(f.get(IdTable.BLOCK).digits()).isEqualTo(10);
+    }
+
+    @Test
+    void invalidIdSetting_failsStartupNamingTheProperty() {
+        runner().withUserConfiguration(One.class).withPropertyValues("aegis.jdbc.id.tables.rule-hist.prefix=A B")
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(ctx.getStartupFailure()).rootCause()
+                            .hasMessageContaining("aegis.jdbc.id.tables.rule-hist.prefix");
+                });
+        runner().withUserConfiguration(One.class).withPropertyValues("aegis.jdbc.id.digits=0")
+                .run(ctx -> assertThat(ctx.getStartupFailure()).rootCause().hasMessageContaining("aegis.jdbc.id.digits"));
+    }
+
+    @Test
+    void applicationIdGenerator_isUsed() {
+        runner().withUserConfiguration(One.class).withBean(DetectionIdGenerator.class, () -> t -> "X1")
+                .run(ctx -> assertThat(ctx.getBean(DetectionDatabase.class).ids().next(IdTable.BLOCK)).isEqualTo("X1"));
     }
 }
