@@ -1,6 +1,8 @@
 # rroundpay aegis POC 공격 스크립트
 
-라운드페이 테스트 환경에 붙인 aegis(봇·자동화 공격 탐지)가 룰별로 공격을 잡는지, 우회가 되는지 확인하는 bash 스크립트 묶음입니다.
+라운드페이 테스트 환경에 붙인 aegis(봇·자동화 공격 탐지)가 룰별로 공격을 잡는지, 우회가 되는지 확인하는 스크립트 묶음입니다.
+같은 시험을 **bash(`*.sh`)** 와 **PowerShell(`*.ps1`)** 두 가지로 제공합니다. Git Bash 가 없는 Windows PC 에서는 `*.ps1` 을 쓰세요.
+설정 파일(`rroundpay.env`), 케이스 ID, 판정, 로그 위치는 두 판이 같습니다.
 공격 하나하나를 "케이스"로 만들어 보내고, 운영 API(`/internal/detection/events`)에서 그 케이스가 남긴 증적을 찾아 판정합니다.
 
 ## 1. 시작 전에 꼭 확인
@@ -16,13 +18,23 @@
 
 ## 2. 준비
 
-- Git Bash(Windows) 또는 Linux/Mac 의 bash 4 이상, curl 7.84 이상. jq·python 은 필요 없습니다.
+- bash 판: Git Bash(Windows) 또는 Linux/Mac 의 bash 4 이상, curl 7.84 이상. jq·python 은 필요 없습니다.
+- PowerShell 판: Windows PowerShell 5.1 이상(Windows 10/11 기본), curl.exe 7.84 이상.
+  Windows 10/11 에 들어 있는 `C:\Windows\System32\curl.exe` 를 쓰고, 버전이 낮으면 Git 의 curl 을 찾습니다.
+  다른 curl 을 쓰려면 환경 변수 `RR_CURL` 에 경로를 지정합니다. 추가 모듈은 필요 없습니다.
 - 설정 파일을 만듭니다.
 
   ```bash
   cd rroundpay/scripts
   cp rroundpay.env.example rroundpay.env
   ```
+
+  ```powershell
+  cd rroundpay\scripts
+  Copy-Item rroundpay.env.example rroundpay.env
+  ```
+
+  메모장으로 고칠 때는 UTF-8 로 저장하세요.
 
   | 항목 | 뜻 |
   |---|---|
@@ -53,6 +65,17 @@ bash release-blocks.sh                  # 6) 시험으로 생긴 차단 해제
 bash tune-rules.sh restore              # 7) 룰 원복
 ```
 
+PowerShell 판은 같은 순서를 `.\` 로 실행합니다(`bash tune-rules.sh save` → `.\tune-rules.ps1 save`).
+스크립트 실행이 막혀 있는 PC(실행 정책)라면 PowerShell 창에서 한 번만 다음을 실행하고 같은 창에서 돌립니다.
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\tune-rules.ps1 save
+.\run-all.ps1 --skip-r04
+```
+
+또는 `powershell -ExecutionPolicy Bypass -File .\run-all.ps1 -y --quick` 처럼 실행합니다. 스크립트를 `. .\파일.ps1` 로 dot-source 하지 마세요(끝날 때 창이 닫힘).
+
 R04 주의: R04 는 하루 창에서 "기준값+1 번째" 요청 때만 증적을 남깁니다. 계정 A·B 가 그날 다른 시험으로 이미 새 기준값보다 많이
 조회한 뒤에 기준값을 낮추면 그날은 R04 증적이 남지 않습니다(`API_PATH` 가 R04 경로에 들어 있으면 다른 시험도 사용량에 들어감).
 그래서 R04 를 그날 가장 먼저 돌립니다. 실제 운영에서도 하루 중간에 기준값을 낮추면 이미 넘은 계정은 그날 기록되지 않는다는 뜻이니 참고하세요.
@@ -61,7 +84,8 @@ R04 주의: R04 는 하루 창에서 "기준값+1 번째" 요청 때만 증적�
 
 ## 4. 스크립트
 
-모든 시험 스크립트는 같은 옵션을 받습니다: `-y`(확인 안 묻기), `-l`(케이스 목록), `-c 파일`(다른 설정), 케이스 ID(그 케이스만, 예: `bash r01-burst.sh R01-03`).
+모든 시험 스크립트는 같은 옵션을 받습니다: `-y`(확인 안 묻기), `-l`(케이스 목록), `-c 파일`(다른 설정), 케이스 ID(그 케이스만, 예: `bash r01-burst.sh R01-03`, `.\r01-burst.ps1 R01-03`).
+표의 `.sh` 마다 이름이 같은 `.ps1` 이 있습니다(`lib.sh` ↔ `lib.ps1`).
 
 | 파일 | 내용 | 걸리는 시간(대략) |
 |---|---|---|
@@ -79,7 +103,13 @@ R04 주의: R04 는 하루 창에서 "기준값+1 번째" 요청 때만 증적�
 | `run-all.sh` | 위를 차례로 실행하고 한 표로 요약 (`--quick` 은 R02·R03·R04 제외, `--escalation` 은 마지막에 단계 상승 추가) | 25분 |
 | `release-blocks.sh` | 최근 N분 활성 차단을 보여 주고 확인 뒤 해제 (`-m 30`, `-l`) | |
 | `tune-rules.sh` | 룰 `show` / `save` / `set R04 threshold=50` / `restore` | |
-| `lib.sh` | 공통 라이브러리 (직접 실행하지 않음) | |
+| `lib.sh`, `lib.ps1` | 공통 라이브러리 (직접 실행하지 않음) | |
+
+PowerShell 판의 차이:
+
+- `logsafety.ps1` 은 증적의 텍스트 칸(UA, 경로, detail, 헤더 이름·값)을 JSON 으로 읽은 뒤 문자 단위로 검사합니다. bash 판은 JSON 원문에서 이스케이프를 찾습니다.
+  그래서 PowerShell 판은 C1 제어 문자(U+0080~U+009F)와 U+2029·U+202D 도 찾아냅니다.
+- 같은 PC 에서 bash 판과 PowerShell 판을 동시에 돌리지 마세요. 같은 IP·같은 계정의 카운트가 섞입니다.
 
 ## 5. 판정
 
@@ -102,7 +132,7 @@ R04 주의: R04 는 하루 창에서 "기준값+1 번째" 요청 때만 증적�
 - `results.tsv`: 케이스, 룰, 기대, 판정, 보낸 수, 응답 코드, 이벤트, 비고
 - `requests.log`: 요청마다 시각(KST), 케이스, 응답 코드, 소요 시간, 메서드, 경로 (헤더·토큰 없음)
 - `stop_events.log`, `waf_blocks.log`: 가드로 멈춘 이유
-- `logs/rules-backup-*.json`: `tune-rules.sh save` 저장본, `logs/<날짜>/tools/tools.log`: 룰 변경·차단 해제 기록
+- `logs/rules-backup-*.json`: `tune-rules.sh save`·`tune-rules.ps1 save` 저장본(두 판이 서로의 저장본으로 `restore` 가능), `logs/<날짜>/tools/tools.log`: 룰 변경·차단 해제 기록
 
 ## 7. 알려진 한계 (로컬 데모에서 LIMIT 로 확인된 것)
 
@@ -118,3 +148,4 @@ R04 주의: R04 는 하루 창에서 "기준값+1 번째" 요청 때만 증적�
 | R07-09 | User-Agent 헤더 없음 | `aegis.identity.required-headers` 에 `User-Agent` 를 넣으면 누락으로 잡음 |
 
 R07 IP 기준 기록(디바이스 헤더 없음)은 같은 IP·사유로 60초에 1건만 남으므로, 1분 안에 같은 케이스를 다시 돌리면 FAIL 로 보일 수 있습니다.
+R01-08 과 R07-14 가 둘 다 이 기록을 쓰므로 `run-all` 은 R01 을 R07 보다 먼저 돌립니다. 따로 돌릴 때도 둘 사이에 1분을 두세요.

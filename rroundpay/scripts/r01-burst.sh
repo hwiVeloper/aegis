@@ -43,7 +43,7 @@ c08_judge() {
   case ",$REQUIRED_HEADERS," in
     *",$DEVICE_ID_HEADER,"*)
       if [ "$r01" -eq 0 ] && [ "$r07" -gt 0 ]; then CASE_VERDICT=LIMIT; CASE_NOTE="R01 은 우회, R07(IP, 디바이스 헤더 누락)로 기록됨"
-      elif [ "$r07" -eq 0 ]; then CASE_VERDICT=FAIL; CASE_NOTE="디바이스 헤더 누락이 R07 로 안 잡힘"
+      elif [ "$r07" -eq 0 ]; then CASE_VERDICT=FAIL; CASE_NOTE="디바이스 헤더 누락이 R07 로 안 잡힘"; CASE_NOTE_HINT="IP 기준 R07 은 같은 IP·사유로 60초에 1건만 남김. 1분 안에 R07-14 등 디바이스 헤더 없는 요청을 보냈다면 FAIL 로 보일 수 있음"
       else CASE_VERDICT=PASS; CASE_NOTE="R01 로도 탐지됨"; fi ;;
     *) if [ "$r01" -eq 0 ]; then CASE_VERDICT=LIMIT; CASE_NOTE="디바이스 헤더가 필수가 아니라 R01·R07 모두 없음 - required-headers 에 디바이스 헤더 추가 권장"
        else CASE_VERDICT=PASS; fi ;;

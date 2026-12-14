@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 모든 시험을 차례로 돌리고 결과를 한 표로 모읍니다. 로그는 rroundpay/logs/<날짜>/<실행ID>/ 한 곳에 쌓입니다.
-#   bash run-all.sh -y                  기본 묶음(MONITOR 권장): R07 R01 R05 R06 우회 증적 운영API R02 R03 R04
+#   bash run-all.sh -y                  기본 묶음(MONITOR 권장): R01 R07 R05 R06 우회 증적 운영API R02 R03 R04
 #   bash run-all.sh -y --quick          오래 걸리는 R02·R03·R04 빼기(약 10분)
 #   bash run-all.sh -y --skip-r04       R04 빼기(R04 를 먼저 따로 돌린 날)
 #   bash run-all.sh -y --escalation     마지막에 escalation.sh(ENFORCE, 계정 A 임시 차단)까지
@@ -21,7 +21,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 export RR_RUN_ID="${RR_RUN_ID:-$(date +%m%d%H%M%S)}"
-SUITES=(r07-client.sh r01-burst.sh r05-enum.sh r06-timing.sh evasion.sh logsafety.sh admin-api.sh)
+# R01 을 R07 보다 먼저: 둘 다 디바이스 헤더 없는 요청을 보내는데(R01-08, R07-14) IP 기준 R07 은 60초에 1건만 남음
+SUITES=(r01-burst.sh r07-client.sh r05-enum.sh r06-timing.sh evasion.sh logsafety.sh admin-api.sh)
 [ "$QUICK" = 1 ] || SUITES+=(r02-sustained.sh r03-ip.sh)
 [ "$QUICK" = 1 ] || [ "$SKIP_R04" = 1 ] || SUITES+=(r04-volume.sh)
 [ "$ESC" = 1 ] && SUITES+=(escalation.sh)

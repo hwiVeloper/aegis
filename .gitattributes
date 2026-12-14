@@ -4,3 +4,4 @@ tools/poc/*.ps1 text eol=crlf
 tools/poc/*.bat text eol=crlf
 rroundpay/scripts/*.sh text eol=lf
 rroundpay/scripts/*.example text eol=lf
+rroundpay/scripts/*.ps1 text eol=crlf
