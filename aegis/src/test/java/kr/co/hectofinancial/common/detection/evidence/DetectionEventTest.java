@@ -36,6 +36,39 @@ class DetectionEventTest {
         assertThat(s).doesNotContain("\nFORGED").contains("xFORGEDline[31m");
     }
 
+    /** 1.1.0: the stored evidence (DB, fallback file, admin API) is as clean as the log line, not only toString. */
+    @Test
+    void fields_areSanitisedAtConstruction() {
+        DetectionEvent e = hostile("UA\tpython" + EVIL);
+        for (String v : new String[] {e.userAgent(), e.path(), e.detail()}) {
+            assertThat(v.codePoints().filter(DetectionEventTest::unsafe).toArray()).as(v).isEmpty();
+        }
+        assertThat(e.userAgent()).isEqualTo("UApythonxFORGEDline[31m");
+        assertThat(e.path()).isEqualTo("/pxFORGEDline[31m");
+        assertThat(e.clientHeaders()).containsEntry("X-App-Version", "xFORGEDline[31m");
+    }
+
+    @Test
+    void fields_areCappedAtTheirColumnWidth() {
+        DetectionEvent e = hostile("u".repeat(2000));
+        assertThat(e.userAgent().getBytes(StandardCharsets.UTF_8)).hasSize(512);
+        DetectionEvent p = EvidenceTestData.withLong("l", "ua", "/" + "p".repeat(900), "d".repeat(600));
+        assertThat(p.path().getBytes(StandardCharsets.UTF_8)).hasSize(512);
+        assertThat(p.detail().getBytes(StandardCharsets.UTF_8)).hasSize(256);
+    }
+
+    @Test
+    void nullFieldsStayNull() {
+        DetectionEvent e = EvidenceTestData.event("n");
+        DetectionEvent n = new DetectionEvent(e.eventId(), e.occurredAt(), e.serverId(), e.dimension(), e.subjectHash(),
+                null, null, null, null, e.method(), e.path(), e.ruleId(), e.ruleMode(), e.observed(), e.threshold(),
+                e.prevStage(), e.newStage(), e.action(), e.wouldBeAction(), null, null);
+        assertThat(n.clientIp()).isNull();
+        assertThat(n.userAgent()).isNull();
+        assertThat(n.traceId()).isNull();
+        assertThat(n.detail()).isNull();
+    }
+
     @Test
     void toString_keepsEveryFieldInNameValueForm() {
         String s = EvidenceTestData.event("ev-2").toString();

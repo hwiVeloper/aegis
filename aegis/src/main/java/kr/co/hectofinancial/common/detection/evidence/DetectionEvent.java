@@ -36,10 +36,37 @@ public record DetectionEvent(
         String traceId,
         String detail) {
 
-    /** Header values captured per {@code aegis.identity.evidence-headers}, in that order; null when none. */
+    /**
+     * Every text field is cleaned here, once, with {@link SafeText#of} (control, line-separator and format characters
+     * removed) and capped at its evidence-column width in UTF-8 bytes, so the stored row (DB, fallback file, admin
+     * API, any {@link kr.co.hectofinancial.common.detection.engine.DetectionEventSink}) is as safe as the log line. Header names and values are cleaned the same way
+     * ({@link ClientHeaders#sanitize}); {@code clientHeaders} is null when none.
+     */
     public DetectionEvent {
-        clientHeaders = clientHeaders == null || clientHeaders.isEmpty() ? null
-                : Collections.unmodifiableMap(new LinkedHashMap<>(clientHeaders));
+        eventId = SafeText.of(eventId, 36);
+        serverId = SafeText.of(serverId, 64);
+        subjectHash = SafeText.of(subjectHash, 64);
+        clientIp = SafeText.of(clientIp, 45);
+        deviceHash = SafeText.of(deviceHash, 64);
+        clientHeaders = cleanHeaders(clientHeaders);
+        userAgent = SafeText.of(userAgent, 512);
+        method = SafeText.of(method, 10);
+        path = SafeText.of(path, 512);
+        traceId = SafeText.of(traceId, 64);
+        detail = SafeText.of(detail, 256);
+    }
+
+    private static Map<String, String> cleanHeaders(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return null;
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        headers.forEach((k, v) -> {
+            if (k != null && v != null) {
+                out.put(SafeText.of(k, Integer.MAX_VALUE), ClientHeaders.sanitize(v));
+            }
+        });
+        return out.isEmpty() ? null : Collections.unmodifiableMap(out);
     }
 
     /**
