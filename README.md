@@ -258,7 +258,7 @@ aegis:
     data-source: dataSource                # 선택. DataSource 가 여러 개이고 @Primary 가 없을 때만
 
   identity:
-    trusted-proxies: [10.10.0.0/16]        # WebtoB/L4 대역. 없으면 전 고객이 프록시 IP 로 보입니다
+    trusted-proxies: [10.10.1.11, 10.10.1.12, 10.20.5.0/24]   # WebtoB·L4 주소만 (4.4 참고). 비우면 전 고객이 프록시 IP 로 보입니다
     device-id-header: X-Device-Id          # 해시로만 저장
     required-headers: [X-App-Version, X-Device-Os, X-Device-Id]   # 하나라도 없으면 R07 위반
     evidence-headers: [X-App-Version, X-Device-Os, X-Os-Version]  # 값이 증적에 남는 헤더
@@ -357,6 +357,22 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 | `aegis.server-id` | (빈 값 = 호스트명) | 증적의 서버 ID, 폴백 파일 이름에 쓰임 |
 | `aegis.hmac-secret` | (없음) | CI·디바이스 ID HMAC 키. 탐지가 켜져 있으면 필수(없으면 기동 실패). 바꾸면 기존 이력과 해시가 이어지지 않음 |
 
+#### `hmac-secret` 정하기
+
+CI·디바이스 ID 를 `HMAC-SHA256(키, 값)` 으로 바꿔 Redis 키·증적·차단 이력에 씁니다. 값은 문자열 그대로(UTF-8 바이트) 키가 됩니다. 길이 검사는 없지만 **32바이트 이상 랜덤 값**을 쓰세요.
+
+- 만들기 — PowerShell:
+
+  ```powershell
+  $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+  ```
+
+  Linux: `openssl rand -base64 32`. 나온 44자 문자열을 그대로 넣습니다(Base64 를 풀지 않음).
+- **한 서비스의 모든 서버(JEUS 1·2호기)는 같은 값**이어야 합니다. 다르면 같은 고객이 서버마다 다른 해시가 되어 카운트가 갈라지고, 차단이 다른 서버에서 안 맞습니다.
+- 운영·개발은 다른 값을 씁니다. 서비스끼리 같은 값을 쓰면 서비스를 넘나들며 같은 고객의 해시를 대조할 수 있고, 다르게 쓰면 서로 대조할 수 없습니다. 필요에 맞게 정합니다.
+- 한 번 정하면 바꾸지 않습니다. 바꾸면 진행 중인 차단(`DTC_BLOCK`)·제외 목록(`aegis.exclusions.subject-hashes`)·이력의 해시가 새 해시와 맞지 않습니다.
+- 파일·레포에 쓰지 않습니다. 환경변수 `AEGIS_HMAC_SECRET` 이나 사내 비밀 저장소로 주입합니다. JVM `-D` 옵션은 프로세스 목록(`ps`)에 보이므로 환경변수를 권장합니다.
+
 ### 4.2 `aegis.redis.*`
 
 | 키 | 기본값 | 설명 |
@@ -386,9 +402,39 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 | `aegis.identity.device-id-header` | `X-Device-Id` | DEVICE 차원 기준 헤더. 값은 해시로만 저장. 요청에 없으면 DEVICE 차원을 건너뜀 |
 | `aegis.identity.required-headers` | `[]` | R07 필수 헤더. 하나라도 없거나 비면 위반(사유 `MISSING_HEADER:<이름>`). 값은 저장하지 않음. 비면 R07 은 User-Agent 만 검사(INFO) |
 | `aegis.identity.evidence-headers` | `[]` | 값을 증적 `CLIENT_HEADERS`(JSON)에 남길 헤더. 값은 제어 문자·줄 구분 문자(U+2028 등)·서식 문자(방향 제어·폭 없는 문자 등) 제거, 64바이트로 자름. JSON 전체 1000바이트 초과 시 뒤 항목부터 버리고 `"_truncated":"true"` 추가. `Authorization`·`Cookie`·`Set-Cookie`·`Proxy-Authorization`·`device-id-header` 와 예약어 `_truncated` 는 넣을 수 없음(기동 실패) |
-| `aegis.identity.trusted-proxies` | `[]` | 신뢰 프록시 CIDR. 이 대역에서 온 요청만 `X-Forwarded-For` 를 오른쪽부터 읽어 신뢰 프록시가 아닌 첫 IP 를 클라이언트 IP 로 씀. 비면 소켓 주소 사용 |
+| `aegis.identity.trusted-proxies` | `[]` | 신뢰 프록시 IP 또는 CIDR. 이 대역에서 온 요청만 `X-Forwarded-For` 를 오른쪽부터 읽어 신뢰 프록시가 아닌 첫 IP 를 클라이언트 IP 로 씀. 비면 소켓 주소 사용 |
 
 헤더 이름은 HTTP 토큰 문자만 됩니다(공백 불가). 틀리면 기동 실패합니다.
+
+#### 신뢰 프록시(`trusted-proxies`) 정하기
+
+고객과 JEUS 사이에서 요청을 넘겨주는 장비의 주소를 적습니다. L4·로드밸런서(SNAT 를 쓰면 SNAT 주소), WebtoB, WAF·리버스 프록시입니다. 가장 확실한 방법은 JEUS 가 보는 접속 주소(`request.getRemoteAddr()` 또는 JEUS 접근 로그의 클라이언트 IP)를 확인해 그 주소를 넣는 것입니다.
+
+```yaml
+aegis:
+  identity:
+    trusted-proxies:
+      - 10.10.1.11        # WebtoB 1호기 (IP 하나 = /32)
+      - 10.10.1.12        # WebtoB 2호기
+      - 10.20.5.0/24      # L4 SNAT 대역
+```
+
+- 한 줄로 `[10.10.1.11, 10.10.1.12, 10.20.5.0/24]`, JVM 옵션으로 `-Daegis.identity.trusted-proxies=10.10.1.11,10.10.1.12,10.20.5.0/24` 도 됩니다.
+- IPv6 도 됩니다. IPv4 대역은 IPv6 주소와 맞지 않습니다(`10.0.0.0/8` 은 `::ffff:10.1.2.3` 과 다름).
+- 형식이 틀리면 `Invalid trusted proxy CIDR: ...` 로 기동 실패합니다.
+
+판정 방법:
+
+1. 직접 접속한 주소가 목록에 없으면 `X-Forwarded-For` 를 무시하고 그 주소를 씁니다.
+2. 목록에 있으면 `X-Forwarded-For` 를 **오른쪽부터** 읽어, 목록에 없는 첫 IP 를 고객 IP 로 씁니다. 예: WebtoB(10.10.1.11)가 `X-Forwarded-For: 203.0.113.7, 10.20.5.3` 을 보내면 `10.20.5.3`(L4)은 건너뛰고 `203.0.113.7` 이 고객 IP 입니다.
+
+주의:
+
+- 비워 두면 모든 고객이 WebtoB·L4 IP 하나로 보여 R03(IP 단위) 같은 룰에 전체가 함께 걸립니다.
+- 너무 넓게 잡지 않습니다(`10.0.0.0/8`, `0.0.0.0/0` 등). 그 안의 누구든 `X-Forwarded-For` 를 위조해 다른 IP 로 위장할 수 있습니다. 실제 프록시 장비만 넣습니다.
+- aegis 는 `X-Forwarded-For` 만 읽습니다(`X-Real-IP`, `Proxy-Client-IP` 등은 보지 않음). WebtoB·L4 가 `X-Forwarded-For` 에 포트 없이 IP 만 덧붙이게 설정합니다.
+- 서비스나 JEUS 가 이미 접속 주소를 고객 IP 로 바꿔 준다면(Spring `ForwardedHeaderFilter`, `server.forward-headers-strategy` 등) 비워 둡니다. 이때 aegis 가 받는 접속 주소가 이미 고객 IP 입니다.
+- 설정 후 탐지 로그나 `DTC_EVENT` 의 IP 가 실제 고객 IP 로 나오는지 확인합니다.
 
 ### 4.5 `aegis.escalation.*`
 
