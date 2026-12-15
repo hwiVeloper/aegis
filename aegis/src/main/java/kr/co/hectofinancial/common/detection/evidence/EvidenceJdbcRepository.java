@@ -218,10 +218,11 @@ public class EvidenceJdbcRepository {
         Long total = jdbc.query("SELECT COUNT(*) FROM " + tables.event() + where, ps -> bindAll(ps, args),
                 rs -> rs.next() ? rs.getLong(1) : 0L);
         List<Object> pageArgs = new ArrayList<>(args);
-        pageArgs.add((long) q.page() * size);
-        pageArgs.add(size);
-        List<DetectionEvent> items = jdbc.query("SELECT " + SELECT_COLUMNS + " FROM " + tables.event() + where
-                + " ORDER BY OCCURRED_AT DESC, EVENT_ID OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+        long offset = (long) q.page() * size;
+        pageArgs.add(offset + size);
+        pageArgs.add(offset);
+        List<DetectionEvent> items = jdbc.query(DetectionTables.page("SELECT " + SELECT_COLUMNS + " FROM "
+                + tables.event() + where + " ORDER BY OCCURRED_AT DESC, EVENT_ID"),
                 ps -> bindAll(ps, pageArgs), (rs, i) -> map(rs));
         return new PageResponse<>(items, q.page(), size, total == null ? 0 : total);
     }

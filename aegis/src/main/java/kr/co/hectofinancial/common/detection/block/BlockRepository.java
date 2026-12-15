@@ -146,11 +146,11 @@ public class BlockRepository {
         Long total = jdbc.query("SELECT COUNT(*) FROM " + table + where, ps -> bind(ps, args.toArray()),
                 rs -> rs.next() ? rs.getLong(1) : 0L);
         List<Object> pageArgs = new ArrayList<>(args);
-        pageArgs.add((long) q.page() * size);
-        pageArgs.add(size);
-        List<BlockRecord> items = query("SELECT " + SELECT_COLUMNS + " FROM " + table + where
-                + " ORDER BY STARTED_AT DESC, BLOCK_ID DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
-                pageArgs.toArray());
+        long offset = (long) q.page() * size;
+        pageArgs.add(offset + size);
+        pageArgs.add(offset);
+        List<BlockRecord> items = query(DetectionTables.page("SELECT " + SELECT_COLUMNS + " FROM " + table + where
+                + " ORDER BY STARTED_AT DESC, BLOCK_ID DESC"), pageArgs.toArray());
         return new PageResponse<>(items, q.page(), size, total == null ? 0 : total);
     }
 

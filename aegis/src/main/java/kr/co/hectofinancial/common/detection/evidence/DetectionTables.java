@@ -98,4 +98,15 @@ public record DetectionTables(String event, String block, String rule, String ru
         }
         return prefix;
     }
+
+    /**
+     * Wraps an ordered query for one page with ROWNUM, which every Oracle version accepts (the row-limiting clause
+     * {@code OFFSET .. FETCH NEXT ..} fails with ORA-00933 on 11g and on 12c with COMPATIBLE below 12). Bind, after
+     * the query's own parameters, the last row number of the page ({@code offset + size}) and then {@code offset}.
+     * The result has one extra column, {@code RN__}.
+     */
+    public static String page(String orderedQuery) {
+        return "SELECT * FROM (SELECT P__.*, ROWNUM RN__ FROM (" + orderedQuery + ") P__ WHERE ROWNUM <= ?)"
+                + " WHERE RN__ > ?";
+    }
 }
