@@ -9,12 +9,26 @@ function c01 { rr_align_second; rr_burst ($C.R01_THRESHOLD + 5) $C.API_PATH }
 function c02 { rr_align_second; rr_burst $C.R01_THRESHOLD $C.API_PATH }
 
 # 초 경계에 걸쳐 두 번 나눠 보내기: 1초 안에 기준값의 2배가 가도 각 1초 창에는 기준값 이하
+# 첫 묶음은 직전 묶음의 소요 시간(없으면 300ms)의 2배+100ms 만큼 경계 앞에서 시작해 그 초 안에 끝나게 한다.
+# 그래도 경계를 넘기면 둘째 묶음을 그다음 초로 미루고 비고에 남긴다(두 묶음이 한 창에 겹쳐 탐지되는 것을 막음).
 function c03 {
-  $t = rr_now_ms; rr_sleep_ms (1000 - $t % 1000 + 650)
+  $est = 300; if ($G.LastSendMs -gt 0) { $est = [long]$G.LastSendMs }
+  $lead = [Math]::Min(900, [Math]::Max(400, $est * 2 + 100))
+  $t = rr_now_ms; rr_sleep_ms (1000 - $t % 1000 + 1000 - $lead)
+  $s0 = rr_div (rr_now_ms) 1000
   rr_burst $C.R01_THRESHOLD $C.API_PATH
-  $t = rr_now_ms; if ($t % 1000 -gt 500) { rr_sleep_ms (1000 - $t % 1000 + 30) }
+  $first = [long]$G.LastSendMs
+  $t = rr_now_ms
+  $Case.Spill = ''
+  if ((rr_div $t 1000) -ne $s0) { $Case.Spill = "첫 묶음이 초 경계를 넘김(소요 ${first}ms) - 둘째 묶음을 다음 초로 미룸, 1초 안 2배 조건 미성립" }
+  rr_sleep_ms (1000 - $t % 1000 + 30)
   rr_burst $C.R01_THRESHOLD $C.API_PATH
   $Case.Hint = '고정 1초 창의 성질. 서버와 이 PC 의 시계 차이가 크면 같은 창에 들어가 탐지될 수 있음'
+  $Case.Custom = 'c03_judge'
+}
+function c03_judge {
+  rr_judge 'EVADE:R01'
+  if ($Case.Spill -ne '') { if ($Case.Note -ne '') { $Case.Note += '; ' }; $Case.Note += $Case.Spill }
 }
 
 # 기준값의 3배를 한꺼번에(고동시성)

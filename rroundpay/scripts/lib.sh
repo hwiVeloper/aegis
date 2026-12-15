@@ -302,7 +302,9 @@ rr_send() {
     rate) opts=(--rate "$arg") ;;
   esac
   # shellcheck disable=SC2086
+  local t0; t0=$(rr_now_ms)
   out="$(curl -K "$RR_XFER" ${opts[@]+"${opts[@]}"} $CURL_EXTRA 2>/dev/null)"
+  RR_LAST_SEND_MS=$(( $(rr_now_ms) - t0 ))   # 이 묶음을 다 보내고 응답까지 받는 데 걸린 시간(초 경계 맞추기용)
   RR_REQ_TOTAL=$((RR_REQ_TOTAL + n))
   local code t idx k fails=0 blocked=0 waf=0 logbuf=""
   local -a byidx=() tbyidx=()

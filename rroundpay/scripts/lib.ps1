@@ -286,7 +286,9 @@ function rr_send([string]$mode = 'serial', [string]$arg = '') {
   $xfer = "$($G.Tmp)/xfer.cfg"
   [IO.File]::WriteAllText($xfer, (($G.XBuf -join "`n") + "`n"), $RR_UTF8)
   $extra = @(rr_curl_extra)
+  $t0 = rr_now_ms
   $out = @(& $G.Curl -K $xfer @opts @extra 2>$null)
+  $G.LastSendMs = (rr_now_ms) - $t0   # 이 묶음을 다 보내고 응답까지 받는 데 걸린 시간(초 경계 맞추기용)
   Remove-Item -LiteralPath $xfer -Force -ErrorAction SilentlyContinue
   $G.ReqTotal = $G.ReqTotal + $n
   $byidx = @{}; $tbyidx = @{}
