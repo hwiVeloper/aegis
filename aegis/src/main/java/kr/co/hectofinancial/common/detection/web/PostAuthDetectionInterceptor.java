@@ -61,6 +61,7 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
         }
         Object pre = req.getAttribute(PreAuthDetectionFilter.ATTR_PRE_DECISION);
         Decision decision;
+        req.setAttribute(PreAuthDetectionFilter.ATTR_POST_AUTH_RAN, Boolean.TRUE);
         try {
             Object deferred = req.getAttribute(PreAuthDetectionFilter.ATTR_DEFERRED_R07);
             decision = engine.evaluatePostAuth(

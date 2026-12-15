@@ -43,6 +43,8 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
      * DEVICE-only throttle (R35). The interceptor combines it with its own decision.
      */
     public static final String ATTR_PRE_DECISION = "aegis.preDecision";
+    /** Set by the interceptor once it has run the post-auth evaluation, so the filter does not run it again. */
+    public static final String ATTR_POST_AUTH_RAN = "aegis.postAuthRan";
     static final String TRACE_HEADER = "X-Request-Id";
 
     private static final Pattern TRACE_ID_FORMAT = Pattern.compile("[A-Za-z0-9._-]{1,64}");
@@ -128,6 +130,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
             return;
         }
         Decision decision = Decision.allow();
+        ClientIdentity evaluated = null;
         try {
             String path = pathOf(req);
             String traceId = traceIdOf(req);
@@ -138,6 +141,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
                 if (isExcludedIp(id.clientIp())) {
                     req.setAttribute(ATTR_SKIP, Boolean.TRUE);
                 } else {
+                    evaluated = id;
                     AtomicReference<String> deferred = new AtomicReference<>();
                     decision = engine.evaluatePreAuth(new RequestInfo(req.getMethod(), path, traceId), id,
                             deferred::set);
@@ -163,7 +167,27 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
         try {
             chain.doFilter(req, res);
         } finally {
+            recordDeferredR07IfInterceptorDidNot(req, evaluated);
             countIfInterceptorDidNot(req);
+        }
+    }
+
+    /**
+     * A request without a device header carries its R07 reason to the interceptor, which records it on IP. When the
+     * interceptor never ran (the host's authentication answered 401/403 first, no handler matched) the reason would be
+     * lost, so a header-less flood rejected by the host left no evidence; it is evaluated here instead. The response
+     * is already written, so the decision only records the event.
+     */
+    private void recordDeferredR07IfInterceptorDidNot(HttpServletRequest req, ClientIdentity id) {
+        try {
+            if (id == null || req.getAttribute(ATTR_POST_AUTH_RAN) != null
+                    || !(req.getAttribute(ATTR_DEFERRED_R07) instanceof String reason)) {
+                return;
+            }
+            req.setAttribute(ATTR_POST_AUTH_RAN, Boolean.TRUE);
+            engine.evaluatePostAuth(new RequestInfo(req.getMethod(), pathOf(req), traceIdOf(req)), id, reason);
+        } catch (Throwable t) {
+            failLog.error("Deferred R07", t);
         }
     }
 

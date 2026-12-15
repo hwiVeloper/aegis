@@ -219,6 +219,47 @@ class DetectionWebTest {
         verify(engine).evaluatePostAuth(any(), any(), eq("BAD_UA:curl"));
     }
 
+    /** Host authentication that answers 403 itself, so the MVC interceptor never runs. */
+    static OncePerRequestFilter rejectingAuth() {
+        return new OncePerRequestFilter() {
+            @Override
+            protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain) {
+                res.setStatus(403);
+            }
+        };
+    }
+
+    @SuppressWarnings("unchecked")
+    private void preAuthDefers(String reason) {
+        when(engine.evaluatePreAuth(any(), any(), any())).thenAnswer(inv -> {
+            ((Consumer<String>) inv.getArgument(2)).accept(reason);
+            return Decision.allow();
+        });
+    }
+
+    @Test
+    void deferredR07_hostAuthAnswersFirst_stillEvaluatedOnce() throws Exception {
+        preAuthDefers("MISSING_HEADER:X-Device-Id");
+        mvc(rejectingAuth()).perform(get("/api/ping")).andExpect(status().isForbidden());
+        verify(engine).evaluatePostAuth(any(), any(), eq("MISSING_HEADER:X-Device-Id"));
+        org.junit.jupiter.api.Assertions.assertEquals(0, HITS.get());
+    }
+
+    @Test
+    void noDeferred_hostAuthAnswersFirst_noPostAuth() throws Exception {
+        mvc(rejectingAuth()).perform(get("/api/ping")).andExpect(status().isForbidden());
+        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+    }
+
+    @Test
+    void deferredR07_manualUserCheck_evaluatedOnceByInterceptor() throws Exception {
+        interceptor = new PostAuthDetectionInterceptor(engine, resolver, new DetectionResponseWriter(),
+                new kr.co.hectofinancial.common.detection.ops.DetectionActivation(), true);
+        preAuthDefers("BAD_UA:curl");
+        mvc().perform(get("/api/ping")).andExpect(status().isOk());
+        verify(engine).evaluatePostAuth(any(), any(), eq("BAD_UA:curl"));
+    }
+
     @Test
     void noDeferred_passesNull() throws Exception {
         mvc().perform(get("/api/ping")).andExpect(status().isOk());

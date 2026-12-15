@@ -80,7 +80,7 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 - 위반 횟수는 첫 위반 때 만든 카운터에 쌓이고, 카운터는 그때부터 `violation-window-seconds`(기본 1시간) 뒤 사라집니다.
 - **ENFORCE 룰 위반만 단계를 올립니다.** MONITOR 룰 위반은 별도 그림자 카운터에 쌓이고, "ENFORCE 였다면 받았을 조치"가 증적의 `WOULD_BE_ACTION` 에 남습니다.
 - 차원별 자동 상승 상한: USER 는 LONG_BLOCK, IP 는 TEMP_BLOCK(통신사 NAT 보호), DEVICE 는 THROTTLE(디바이스 ID 는 위조 가능). 수동 차단은 모든 차원에 됩니다.
-- R07 위반이 IP 만 있는 요청(디바이스 헤더·CI 없음)에서 나면 IP 단계를 올리지 않고 **그 요청만** 거절합니다(ENFORCE 일 때 403). 이 경우 증적은 서버마다 (IP, 사유) 조합당 윈도우에 1건만 남깁니다.
+- R07 위반이 IP 만 있는 요청(디바이스 헤더·CI 없음)에서 나면 IP 단계를 올리지 않고 **그 요청만** 거절합니다(ENFORCE 일 때 403). 이 경우 증적은 서버마다 (IP, 사유) 조합당 윈도우에 1건만 남깁니다. 기존 인증이 401/403 으로 먼저 응답해 인터셉터까지 오지 않은 요청도 이 증적은 남깁니다(응답은 이미 나갔으므로 기록만).
 - 응답 본문: `{"code": "RATE_LIMITED" | "TEMPORARILY_BLOCKED" | "BLOCKED", "message": "...", "retryAfterSeconds": n}`. 429 에는 `Retry-After` 헤더가 붙습니다.
 
 ### 1.4 요청 흐름
@@ -922,7 +922,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | `true` (기본) | 한 기기·한 계정 스크래핑이 USER 단계로 TEMP/LONG 차단까지 올라감 | 한 기기에서 계정 토큰을 바꿔 가며 기존 인증을 두드리는 **토큰 스터핑**은 401 로 끝나 DEVICE 제한이 안 걸림 → IP R03 만 남음 |
 | `false` | DEVICE THROTTLE 을 기존 인증 **앞에서** 429 로 끊어 단일 기기 토큰 스터핑을 막음 | 한 기기·한 계정 스크래핑은 USER 가 카운트되지 않아 THROTTLE 이상 안 올라감 |
 
-기존 인증이 계정·기기별 실패 횟수 제한을 이미 하고 있으면 `true`, 없으면 `false` 를 검토하세요. 보류된 거절과 IP 전용 R07 거절은 인증 후 인터셉터에 도달한 요청에만 적용됩니다(기존 인증 401, 매핑 없는 URL, DispatcherServlet 밖 엔드포인트는 제외).
+기존 인증이 계정·기기별 실패 횟수 제한을 이미 하고 있으면 `true`, 없으면 `false` 를 검토하세요. 보류된 거절과 IP 전용 R07 거절은 인증 후 인터셉터에 도달한 요청에만 적용됩니다(기존 인증 401, 매핑 없는 URL, DispatcherServlet 밖 엔드포인트는 제외). 이렇게 제외된 요청도 IP 전용 R07 증적은 필터가 응답 뒤에 남깁니다.
 
 ### 7.7 `Retry-After` 주의
 
