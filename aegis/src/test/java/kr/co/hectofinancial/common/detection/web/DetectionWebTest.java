@@ -92,8 +92,8 @@ class DetectionWebTest {
         filter = new PreAuthDetectionFilter(engine, resolver, matcher, props.getExclusions(), writer, null, true,
                 new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
         interceptor = new PostAuthDetectionInterceptor(engine, resolver, writer, new kr.co.hectofinancial.common.detection.ops.DetectionActivation());
-        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(Decision.allow());
-        when(engine.evaluatePostAuth(any(), any(), any())).thenReturn(Decision.allow());
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenReturn(Decision.allow());
+        when(engine.evaluatePostAuth(any(), any(), any(), any())).thenReturn(Decision.allow());
     }
 
     MockMvc mvc(jakarta.servlet.Filter... extra) {
@@ -112,7 +112,7 @@ class DetectionWebTest {
 
     @Test
     void preAuthThrottle_returns429WithRetryAfter() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any()))
+        when(engine.evaluatePreAuth(any(), any(), any(), any()))
                 .thenReturn(new Decision(Action.THROTTLE, ResponseCode.RATE_LIMITED, 60));
         mvc().perform(get("/api/ping"))
                 .andExpect(status().isTooManyRequests())
@@ -126,7 +126,7 @@ class DetectionWebTest {
 
     @Test
     void postAuthBlocked_returns403() throws Exception {
-        when(engine.evaluatePostAuth(any(), any(), any()))
+        when(engine.evaluatePostAuth(any(), any(), any(), any()))
                 .thenReturn(new Decision(Action.LONG_BLOCK, ResponseCode.BLOCKED, 0));
         mvc().perform(get("/api/ping"))
                 .andExpect(status().isForbidden())
@@ -138,7 +138,7 @@ class DetectionWebTest {
 
     @Test
     void temporarilyBlocked_message() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any()))
+        when(engine.evaluatePreAuth(any(), any(), any(), any()))
                 .thenReturn(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 600));
         mvc().perform(get("/api/ping"))
                 .andExpect(status().isTooManyRequests())
@@ -148,8 +148,8 @@ class DetectionWebTest {
 
     @Test
     void engineThrows_requestPasses() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenThrow(new RuntimeException("boom"));
-        when(engine.evaluatePostAuth(any(), any(), any())).thenThrow(new IllegalStateException("boom"));
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenThrow(new RuntimeException("boom"));
+        when(engine.evaluatePostAuth(any(), any(), any(), any())).thenThrow(new IllegalStateException("boom"));
         mvc().perform(get("/api/ping")).andExpect(status().isOk());
         org.junit.jupiter.api.Assertions.assertEquals(1, HITS.get());
     }
@@ -182,7 +182,7 @@ class DetectionWebTest {
     void contextPath_isStrippedFromEnginePath() throws Exception {
         mvc().perform(get("/app/api/ping?x=1").contextPath("/app")).andExpect(status().isOk());
         ArgumentCaptor<RequestInfo> cap = ArgumentCaptor.forClass(RequestInfo.class);
-        verify(engine).evaluatePreAuth(cap.capture(), any(), any());
+        verify(engine).evaluatePreAuth(cap.capture(), any(), any(), any());
         org.junit.jupiter.api.Assertions.assertEquals("/api/ping", cap.getValue().path());
         org.junit.jupiter.api.Assertions.assertEquals("GET", cap.getValue().method());
     }
@@ -202,7 +202,7 @@ class DetectionWebTest {
         mvc().perform(get("/api/ping").header("X-Request-Id", "abc-1")).andExpect(status().isOk());
         mvc().perform(get("/api/ping")).andExpect(status().isOk());
         ArgumentCaptor<RequestInfo> cap = ArgumentCaptor.forClass(RequestInfo.class);
-        verify(engine, org.mockito.Mockito.times(2)).evaluatePreAuth(cap.capture(), any(), any());
+        verify(engine, org.mockito.Mockito.times(2)).evaluatePreAuth(cap.capture(), any(), any(), any());
         org.junit.jupiter.api.Assertions.assertEquals("abc-1", cap.getAllValues().get(0).traceId());
         org.junit.jupiter.api.Assertions.assertNotNull(cap.getAllValues().get(1).traceId());
         org.junit.jupiter.api.Assertions.assertFalse(cap.getAllValues().get(1).traceId().isBlank());
@@ -211,12 +211,12 @@ class DetectionWebTest {
     @Test
     @SuppressWarnings("unchecked")
     void deferredR07_passedToPostAuth() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenAnswer(inv -> {
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenAnswer(inv -> {
             ((Consumer<String>) inv.getArgument(2)).accept("BAD_UA:curl");
             return Decision.allow();
         });
         mvc().perform(get("/api/ping")).andExpect(status().isOk());
-        verify(engine).evaluatePostAuth(any(), any(), eq("BAD_UA:curl"));
+        verify(engine).evaluatePostAuth(any(), any(), eq("BAD_UA:curl"), any());
     }
 
     /** Host authentication that answers 403 itself, so the MVC interceptor never runs. */
@@ -231,7 +231,7 @@ class DetectionWebTest {
 
     @SuppressWarnings("unchecked")
     private void preAuthDefers(String reason) {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenAnswer(inv -> {
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenAnswer(inv -> {
             ((Consumer<String>) inv.getArgument(2)).accept(reason);
             return Decision.allow();
         });
@@ -241,14 +241,14 @@ class DetectionWebTest {
     void deferredR07_hostAuthAnswersFirst_stillEvaluatedOnce() throws Exception {
         preAuthDefers("MISSING_HEADER:X-Device-Id");
         mvc(rejectingAuth()).perform(get("/api/ping")).andExpect(status().isForbidden());
-        verify(engine).evaluatePostAuth(any(), any(), eq("MISSING_HEADER:X-Device-Id"));
+        verify(engine).evaluatePostAuth(any(), any(), eq("MISSING_HEADER:X-Device-Id"), any());
         org.junit.jupiter.api.Assertions.assertEquals(0, HITS.get());
     }
 
     @Test
     void noDeferred_hostAuthAnswersFirst_noPostAuth() throws Exception {
         mvc(rejectingAuth()).perform(get("/api/ping")).andExpect(status().isForbidden());
-        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+        verify(engine, never()).evaluatePostAuth(any(), any(), any(), any());
     }
 
     @Test
@@ -257,13 +257,13 @@ class DetectionWebTest {
                 new kr.co.hectofinancial.common.detection.ops.DetectionActivation(), true);
         preAuthDefers("BAD_UA:curl");
         mvc().perform(get("/api/ping")).andExpect(status().isOk());
-        verify(engine).evaluatePostAuth(any(), any(), eq("BAD_UA:curl"));
+        verify(engine).evaluatePostAuth(any(), any(), eq("BAD_UA:curl"), any());
     }
 
     @Test
     void noDeferred_passesNull() throws Exception {
         mvc().perform(get("/api/ping")).andExpect(status().isOk());
-        verify(engine).evaluatePostAuth(any(), any(), isNull());
+        verify(engine).evaluatePostAuth(any(), any(), isNull(), any());
     }
 
     @Test
@@ -279,8 +279,8 @@ class DetectionWebTest {
         mvc(auth).perform(get("/api/ping")).andExpect(status().isOk());
         ArgumentCaptor<ClientIdentity> pre = ArgumentCaptor.forClass(ClientIdentity.class);
         ArgumentCaptor<ClientIdentity> post = ArgumentCaptor.forClass(ClientIdentity.class);
-        verify(engine).evaluatePreAuth(any(), pre.capture(), any());
-        verify(engine).evaluatePostAuth(any(), post.capture(), any());
+        verify(engine).evaluatePreAuth(any(), pre.capture(), any(), any());
+        verify(engine).evaluatePostAuth(any(), post.capture(), any(), any());
         org.junit.jupiter.api.Assertions.assertNull(pre.getValue().userHash());
         org.junit.jupiter.api.Assertions.assertNotNull(post.getValue().userHash());
     }
@@ -319,7 +319,7 @@ class DetectionWebTest {
         r.setAttribute(PreAuthDetectionFilter.ATTR_SKIP, true);
         org.junit.jupiter.api.Assertions.assertTrue(
                 interceptor.preHandle(r, new org.springframework.mock.web.MockHttpServletResponse(), new Object()));
-        verify(engine, never()).evaluatePostAuth(any(), any(), anyString());
+        verify(engine, never()).evaluatePostAuth(any(), any(), anyString(), any());
         verifyNoInteractions(engine);
     }
 
@@ -331,8 +331,8 @@ class DetectionWebTest {
                 .andReturn();
         m.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(result))
                 .andExpect(status().isOk());
-        verify(engine, org.mockito.Mockito.times(1)).evaluatePreAuth(any(), any(), any());
-        verify(engine, org.mockito.Mockito.times(1)).evaluatePostAuth(any(), any(), any());
+        verify(engine, org.mockito.Mockito.times(1)).evaluatePreAuth(any(), any(), any(), any());
+        verify(engine, org.mockito.Mockito.times(1)).evaluatePostAuth(any(), any(), any(), any());
     }
 
     @Test
@@ -351,7 +351,7 @@ class DetectionWebTest {
             org.mockito.Mockito.clearInvocations(engine);
             mvc().perform(get("/api/ping").header("X-Request-Id", bad)).andExpect(status().isOk());
             ArgumentCaptor<RequestInfo> cap = ArgumentCaptor.forClass(RequestInfo.class);
-            verify(engine).evaluatePreAuth(cap.capture(), any(), any());
+            verify(engine).evaluatePreAuth(cap.capture(), any(), any(), any());
             org.junit.jupiter.api.Assertions.assertNotEquals(bad, cap.getValue().traceId());
             org.junit.jupiter.api.Assertions.assertTrue(cap.getValue().traceId().matches("[A-Za-z0-9._-]{1,64}"));
         }
@@ -359,7 +359,7 @@ class DetectionWebTest {
         String ok = "a".repeat(64);
         mvc().perform(get("/api/ping").header("X-Request-Id", ok)).andExpect(status().isOk());
         ArgumentCaptor<RequestInfo> cap = ArgumentCaptor.forClass(RequestInfo.class);
-        verify(engine).evaluatePreAuth(cap.capture(), any(), any());
+        verify(engine).evaluatePreAuth(cap.capture(), any(), any(), any());
         org.junit.jupiter.api.Assertions.assertEquals(ok, cap.getValue().traceId());
     }
 
@@ -371,19 +371,19 @@ class DetectionWebTest {
 
     @Test
     void deferredDeviceThrottle_reachesPostAuthThenRejects429() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenReturn(pendingThrottle());
         mvc().perform(get("/api/ping"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "60"))
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
-        verify(engine).evaluatePostAuth(any(), any(), any());
+        verify(engine).evaluatePostAuth(any(), any(), any(), any());
         org.junit.jupiter.api.Assertions.assertEquals(0, HITS.get());
     }
 
     @Test
     void deferredDeviceThrottle_postAuthStricterWins() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
-        when(engine.evaluatePostAuth(any(), any(), any()))
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenReturn(pendingThrottle());
+        when(engine.evaluatePostAuth(any(), any(), any(), any()))
                 .thenReturn(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 600));
         mvc().perform(get("/api/ping"))
                 .andExpect(status().isTooManyRequests())
@@ -393,8 +393,8 @@ class DetectionWebTest {
 
     @Test
     void deferredDeviceThrottle_postAuthFailOpen_stillEnforcesPending() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
-        when(engine.evaluatePostAuth(any(), any(), any())).thenThrow(new IllegalStateException("boom"));
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenReturn(pendingThrottle());
+        when(engine.evaluatePostAuth(any(), any(), any(), any())).thenThrow(new IllegalStateException("boom"));
         mvc().perform(get("/api/ping"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
@@ -403,19 +403,19 @@ class DetectionWebTest {
 
     @Test
     void deferredDeviceThrottle_hostAuth401_pendingNotApplied() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenReturn(pendingThrottle());
         jakarta.servlet.Filter hostAuth = (req, res, chain) ->
                 ((HttpServletResponse) res).setStatus(401);
         mvc(hostAuth).perform(get("/api/ping")).andExpect(status().isUnauthorized());
-        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+        verify(engine, never()).evaluatePostAuth(any(), any(), any(), any());
     }
 
     @Test
     void nonDeferrableRejection_stillWrittenInFilter() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any()))
+        when(engine.evaluatePreAuth(any(), any(), any(), any()))
                 .thenReturn(new Decision(Action.THROTTLE, ResponseCode.RATE_LIMITED, 60));
         mvc().perform(get("/api/ping")).andExpect(status().isTooManyRequests());
-        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+        verify(engine, never()).evaluatePostAuth(any(), any(), any(), any());
     }
 
     // ---- R39: aegis.web.defer-device-throttle=false cuts DEVICE throttles before host auth ----------------
@@ -432,19 +432,19 @@ class DetectionWebTest {
 
     @Test
     void deferDisabled_deviceThrottleRejectedInFilter() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenReturn(pendingThrottle());
         mvcNoDefer().perform(get("/api/ping"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "60"))
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
-        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+        verify(engine, never()).evaluatePostAuth(any(), any(), any(), any());
         verify(engine).recordFinalDecision(pendingThrottle());
         org.junit.jupiter.api.Assertions.assertEquals(0, HITS.get());
     }
 
     @Test
     void deferDisabled_hostAuthNeverReached() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(pendingThrottle());
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenReturn(pendingThrottle());
         AtomicInteger hostAuthCalls = new AtomicInteger();
         jakarta.servlet.Filter hostAuth = (req, res, chain) -> {
             hostAuthCalls.incrementAndGet();
@@ -475,6 +475,6 @@ class DetectionWebTest {
             r.setRemoteAddr("10.10.0.1");
             return r;
         })).andExpect(status().isOk());
-        verify(engine).evaluatePreAuth(any(), any(), any());
+        verify(engine).evaluatePreAuth(any(), any(), any(), any());
     }
 }

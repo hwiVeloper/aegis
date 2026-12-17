@@ -68,7 +68,9 @@ public class PostAuthDetectionInterceptor implements HandlerInterceptor {
                     new RequestInfo(req.getMethod(), PreAuthDetectionFilter.pathOf(req),
                             PreAuthDetectionFilter.traceIdOf(req)),
                     manualUserCheck ? resolver.resolvePreAuth(req) : resolver.resolve(req),
-                    deferred instanceof String s ? s : null);
+                    deferred instanceof String s ? s : null,
+                    // manual: USER is decided by AegisUserCheck, so only DEVICE/IP alerts can come from here
+                    d -> resolver.rawSubject(req, d));
         } catch (Throwable t) {
             failLog.error("Post-auth detection", t);
             // fail-open for the post-auth phase only; a parked pre-auth rejection (R35) is still enforced

@@ -144,7 +144,7 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
                     evaluated = id;
                     AtomicReference<String> deferred = new AtomicReference<>();
                     decision = engine.evaluatePreAuth(new RequestInfo(req.getMethod(), path, traceId), id,
-                            deferred::set);
+                            deferred::set, d -> resolver.rawSubject(req, d));
                     if (deferred.get() != null) {
                         req.setAttribute(ATTR_DEFERRED_R07, deferred.get());
                     }
@@ -185,7 +185,8 @@ public class PreAuthDetectionFilter extends OncePerRequestFilter {
                 return;
             }
             req.setAttribute(ATTR_POST_AUTH_RAN, Boolean.TRUE);
-            engine.evaluatePostAuth(new RequestInfo(req.getMethod(), pathOf(req), traceIdOf(req)), id, reason);
+            engine.evaluatePostAuth(new RequestInfo(req.getMethod(), pathOf(req), traceIdOf(req)), id, reason,
+                    d -> resolver.rawSubject(req, d));
         } catch (Throwable t) {
             failLog.error("Deferred R07", t);
         }

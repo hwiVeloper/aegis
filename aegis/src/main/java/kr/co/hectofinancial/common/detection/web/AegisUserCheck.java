@@ -1,5 +1,6 @@
 package kr.co.hectofinancial.common.detection.web;
 
+import kr.co.hectofinancial.common.detection.core.Dimension;
 import kr.co.hectofinancial.common.detection.engine.Decision;
 import kr.co.hectofinancial.common.detection.engine.DecisionPolicy;
 import kr.co.hectofinancial.common.detection.engine.DetectionEngine;
@@ -112,7 +113,8 @@ public class AegisUserCheck {
                     base.clientHeaders(), base.missingHeaders(), base.userAgent());
             Object deferred = req.getAttribute(PreAuthDetectionFilter.ATTR_DEFERRED_R07);
             post = engine.evaluatePostAuth(new RequestInfo(req.getMethod(), PreAuthDetectionFilter.pathOf(req),
-                    PreAuthDetectionFilter.traceIdOf(req)), id, deferred instanceof String s ? s : null);
+                    PreAuthDetectionFilter.traceIdOf(req)), id, deferred instanceof String s ? s : null,
+                    d -> d == Dimension.USER ? encryptedCi : resolver.rawSubject(req, d));
         } catch (Throwable t) {
             // class name only: a host or driver message may carry the CI
             warn("failed", "AegisUserCheck failed (" + t.getClass().getName() + "), customer check skipped");

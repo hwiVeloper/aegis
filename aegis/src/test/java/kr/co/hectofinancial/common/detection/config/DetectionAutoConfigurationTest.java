@@ -59,6 +59,32 @@ class DetectionAutoConfigurationTest {
         });
     }
 
+    @Configuration(proxyBeanMethods = false)
+    static class HostLabeler {
+        static final kr.co.hectofinancial.common.detection.identity.SubjectLabeler LABELER = (d, v) -> "L:" + v;
+
+        @Bean
+        kr.co.hectofinancial.common.detection.identity.SubjectLabeler hostLabeler() {
+            return LABELER;
+        }
+    }
+
+    @Test
+    void subjectLabelerBean_isUsedByTheEngine() {
+        base.withUserConfiguration(NodesConfig.class, HostLabeler.class).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            assertThat(org.springframework.test.util.ReflectionTestUtils.getField(ctx.getBean(DetectionEngine.class),
+                    "labeler")).isSameAs(HostLabeler.LABELER);
+        });
+    }
+
+    @Test
+    void noSubjectLabelerBean_engineHasNoLabeler() {
+        base.withUserConfiguration(NodesConfig.class).run(ctx -> assertThat(
+                org.springframework.test.util.ReflectionTestUtils.getField(ctx.getBean(DetectionEngine.class),
+                        "labeler")).isNull());
+    }
+
     @Test
     void withNodes_servlet_createsFilterAndInterceptor() {
         web.withUserConfiguration(NodesConfig.class).run(ctx -> {
