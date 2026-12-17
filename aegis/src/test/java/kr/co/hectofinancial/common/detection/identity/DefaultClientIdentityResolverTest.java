@@ -45,6 +45,36 @@ class DefaultClientIdentityResolverTest {
         assertThat(id.hasDevice()).isFalse();
         assertThat(id.subjectKey(Dimension.USER)).isEmpty();
     }
+    @Test void rawSubject_device_isHeaderValue() {
+        var r = base();
+        r.addHeader("X-Device-Id", "dev1");
+        assertThat(resolver.rawSubject(r, Dimension.DEVICE)).isEqualTo("dev1");
+    }
+
+    @Test void rawSubject_user_isResolverValue() {
+        var r = base();
+        r.setAttribute(props.getEncryptedCiAttribute(), "enc-ci");
+        assertThat(resolver.rawSubject(r, Dimension.USER)).isEqualTo("enc-ci");
+    }
+
+    @Test void rawSubject_userResolverThrows_isNull(CapturedOutput out) {
+        var throwing = new DefaultClientIdentityResolver(hasher, new ClientIpResolver(java.util.List.of()), props,
+                req -> { throw new IllegalStateException("leak-ci-123"); });
+        assertThat(throwing.rawSubject(base(), Dimension.USER)).isNull();
+        assertThat(out.getAll()).doesNotContain("leak-ci-123");
+    }
+
+    @Test void rawSubject_ip_isNull() {
+        assertThat(resolver.rawSubject(base(), Dimension.IP)).isNull();
+    }
+
+    @Test void rawSubject_defaultOfTheInterface_isNull() {
+        ClientIdentityResolver custom = req -> resolver.resolve(req);
+        var r = base();
+        r.addHeader("X-Device-Id", "dev1");
+        assertThat(custom.rawSubject(r, Dimension.DEVICE)).isNull();
+    }
+
     @Test void subjectKey_prefixes() {
         var r = base();
         r.setAttribute(props.getEncryptedCiAttribute(), "enc-ci");

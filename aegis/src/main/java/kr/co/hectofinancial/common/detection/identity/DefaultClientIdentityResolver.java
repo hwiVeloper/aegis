@@ -1,6 +1,7 @@
 package kr.co.hectofinancial.common.detection.identity;
 
 import kr.co.hectofinancial.common.detection.config.DetectionProperties;
+import kr.co.hectofinancial.common.detection.core.Dimension;
 import jakarta.servlet.http.HttpServletRequest;
 import kr.co.hectofinancial.common.detection.ops.LogThrottle;
 import org.slf4j.Logger;
@@ -43,6 +44,24 @@ public class DefaultClientIdentityResolver implements ClientIdentityResolver {
     @Override
     public ClientIdentity resolvePreAuth(HttpServletRequest req) {
         return identity(req, null);
+    }
+
+    /** DEVICE: the device id header; USER: what the {@link EncryptedCiResolver} returns (null if it throws). */
+    @Override
+    public String rawSubject(HttpServletRequest req, Dimension d) {
+        return switch (d) {
+            case DEVICE -> req.getHeader(props.getDeviceIdHeader());
+            case USER -> rawCi(req);
+            case IP -> null;
+        };
+    }
+
+    private String rawCi(HttpServletRequest req) {
+        try {
+            return ciResolver.resolve(req);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private ClientIdentity identity(HttpServletRequest req, String userHash) {
