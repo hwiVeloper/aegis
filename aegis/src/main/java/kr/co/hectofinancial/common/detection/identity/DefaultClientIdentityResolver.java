@@ -50,7 +50,7 @@ public class DefaultClientIdentityResolver implements ClientIdentityResolver {
     @Override
     public String rawSubject(HttpServletRequest req, Dimension d) {
         return switch (d) {
-            case DEVICE -> req.getHeader(props.getDeviceIdHeader());
+            case DEVICE -> deviceId(req);
             case USER -> rawCi(req);
             case IP -> null;
         };
@@ -65,7 +65,7 @@ public class DefaultClientIdentityResolver implements ClientIdentityResolver {
     }
 
     private ClientIdentity identity(HttpServletRequest req, String userHash) {
-        String deviceHash = hasher.hash(req.getHeader(props.getDeviceIdHeader()));
+        String deviceHash = hasher.hash(deviceId(req));
         return new ClientIdentity(ipResolver.resolve(req), userHash, deviceHash, evidenceHeaders(req),
                 missingHeaders(req), req.getHeader("User-Agent"));
     }
@@ -100,17 +100,36 @@ public class DefaultClientIdentityResolver implements ClientIdentityResolver {
         return out;
     }
 
+    /** The value of the first configured device-id header that has one (headers differ per channel: app, web view). */
+    private String deviceId(HttpServletRequest req) {
+        List<String> names = props.getDeviceIdHeader();
+        if (names == null) {
+            return null;
+        }
+        for (String name : names) {
+            String v = req.getHeader(name);
+            if (v != null && !v.isBlank()) {
+                return v;
+            }
+        }
+        return null;
+    }
+
     private List<String> missingHeaders(HttpServletRequest req) {
         List<String> names = props.getRequiredHeaders();
-        if (names == null || names.isEmpty()) {
+        boolean deviceMissing = props.isRequireDeviceId() && deviceId(req) == null;
+        if ((names == null || names.isEmpty()) && !deviceMissing) {
             return List.of();
         }
         List<String> out = new ArrayList<>();
-        for (String name : names) {
+        for (String name : names == null ? List.<String>of() : names) {
             String v = req.getHeader(name);
             if (v == null || v.isBlank()) {
                 out.add(name);
             }
+        }
+        if (deviceMissing) {
+            out.add(String.join("|", props.getDeviceIdHeader()));
         }
         return out;
     }

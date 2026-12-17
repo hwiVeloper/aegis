@@ -157,7 +157,8 @@ class DetectionPropertiesTest {
     void headerDefaults() {
         runner().withPropertyValues("aegis.hmac-secret=s").run(ctx -> {
             DetectionProperties.Identity i = ctx.getBean(DetectionProperties.class).getIdentity();
-            assertThat(i.getDeviceIdHeader()).isEqualTo("X-Device-Id");
+            assertThat(i.getDeviceIdHeader()).containsExactly("X-Device-Id");
+            assertThat(i.isRequireDeviceId()).isFalse();
             assertThat(i.getRequiredHeaders()).isEmpty();
             assertThat(i.getEvidenceHeaders()).isEmpty();
         });
@@ -195,6 +196,37 @@ class DetectionPropertiesTest {
                     assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
                             .contains("x-dev");
                 });
+    }
+
+    @Test
+    void deviceIdHeader_bindsACommaSeparatedList_andRequireFlag() {
+        runner().withPropertyValues("aegis.hmac-secret=s",
+                "aegis.identity.device-id-header=HF-App-Device-Id, X-Web-Device-Id",
+                "aegis.identity.require-device-id=true").run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    DetectionProperties.Identity i = ctx.getBean(DetectionProperties.class).getIdentity();
+                    assertThat(i.getDeviceIdHeader()).containsExactly("HF-App-Device-Id", "X-Web-Device-Id");
+                    assertThat(i.isRequireDeviceId()).isTrue();
+                });
+    }
+
+    @Test
+    void evidenceHeaders_forbiddenIsComparedAgainstEveryDeviceHeader() {
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.identity.device-id-header=X-App,X-Web",
+                "aegis.identity.evidence-headers=x-web").run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
+                            .contains("x-web").contains("evidence-headers");
+                });
+    }
+
+    @Test
+    void deviceIdHeader_empty_failsStartupNamingTheProperty() {
+        runner().withPropertyValues("aegis.hmac-secret=s", "aegis.identity.device-id-header=").run(ctx -> {
+            assertThat(ctx).hasFailed();
+            assertThat(NestedExceptionUtils.getMostSpecificCause(ctx.getStartupFailure()).getMessage())
+                    .contains("aegis.identity.device-id-header");
+        });
     }
 
     @org.junit.jupiter.params.ParameterizedTest

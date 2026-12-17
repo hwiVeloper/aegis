@@ -45,6 +45,48 @@ class DefaultClientIdentityResolverTest {
         assertThat(id.hasDevice()).isFalse();
         assertThat(id.subjectKey(Dimension.USER)).isEmpty();
     }
+    @Test void deviceHeaders_firstOneWithAValueWins() {
+        props.setDeviceIdHeader(java.util.List.of("HF-App-Device-Id", "X-Web-Device-Id"));
+        var web = base();
+        web.addHeader("X-Web-Device-Id", "web-1");
+        assertThat(resolver.resolve(web).deviceHash()).isEqualTo(hasher.hash("web-1"));
+        assertThat(resolver.rawSubject(web, Dimension.DEVICE)).isEqualTo("web-1");
+        var both = base();
+        both.addHeader("HF-App-Device-Id", "app-1");
+        both.addHeader("X-Web-Device-Id", "web-1");
+        assertThat(resolver.resolve(both).deviceHash()).isEqualTo(hasher.hash("app-1"));
+        assertThat(resolver.rawSubject(both, Dimension.DEVICE)).isEqualTo("app-1");
+        var blankFirst = base();
+        blankFirst.addHeader("HF-App-Device-Id", " ");
+        blankFirst.addHeader("X-Web-Device-Id", "web-2");
+        assertThat(resolver.resolve(blankFirst).deviceHash()).isEqualTo(hasher.hash("web-2"));
+        assertThat(resolver.rawSubject(blankFirst, Dimension.DEVICE)).isEqualTo("web-2");
+        assertThat(resolver.resolve(base()).deviceHash()).isNull();
+    }
+
+    @Test void requireDeviceId_noneOfTheHeaders_isMissingUnderTheJoinedNames() {
+        props.setDeviceIdHeader(java.util.List.of("HF-App-Device-Id", "X-Web-Device-Id"));
+        props.setRequireDeviceId(true);
+        assertThat(resolver.resolve(base()).missingHeaders()).containsExactly("HF-App-Device-Id|X-Web-Device-Id");
+        var web = base();
+        web.addHeader("X-Web-Device-Id", "w");
+        assertThat(resolver.resolve(web).missingHeaders()).isEmpty();
+        var blank = base();
+        blank.addHeader("HF-App-Device-Id", " ");
+        assertThat(resolver.resolve(blank).missingHeaders()).containsExactly("HF-App-Device-Id|X-Web-Device-Id");
+    }
+
+    @Test void requireDeviceId_listedAfterRequiredHeaders() {
+        props.setRequiredHeaders(java.util.List.of("X-App-Version"));
+        props.setRequireDeviceId(true);
+        assertThat(resolver.resolve(base()).missingHeaders()).containsExactly("X-App-Version", "X-Device-Id");
+    }
+
+    @Test void requireDeviceId_offByDefault() {
+        assertThat(props.isRequireDeviceId()).isFalse();
+        assertThat(resolver.resolve(base()).missingHeaders()).isEmpty();
+    }
+
     @Test void rawSubject_device_isHeaderValue() {
         var r = base();
         r.addHeader("X-Device-Id", "dev1");

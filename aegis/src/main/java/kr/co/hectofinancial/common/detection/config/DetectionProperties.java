@@ -90,15 +90,22 @@ public class DetectionProperties implements InitializingBean {
      * value must only ever exist as a hash), nor the reserved {@link ClientHeaders#TRUNCATED_KEY} key. Required headers are only checked for presence, so they are unrestricted.
      */
     private void validateHeaders() {
-        String device = identity.getDeviceIdHeader();
-        checkToken("aegis.identity.device-id-header", device);
+        List<String> devices = nullSafe(identity.getDeviceIdHeader());
+        if (devices.isEmpty()) {
+            throw new IllegalStateException("aegis.identity.device-id-header must name at least one header");
+        }
+        java.util.Set<String> deviceLower = new java.util.HashSet<>();
+        for (String d : devices) {
+            checkToken("aegis.identity.device-id-header", d);
+            deviceLower.add(d.toLowerCase(java.util.Locale.ROOT));
+        }
         for (String h : nullSafe(identity.getRequiredHeaders())) {
             checkToken("aegis.identity.required-headers", h);
         }
         for (String h : nullSafe(identity.getEvidenceHeaders())) {
             checkToken("aegis.identity.evidence-headers", h);
             String lower = h.toLowerCase(java.util.Locale.ROOT);
-            if (SENSITIVE_HEADERS.contains(lower) || lower.equals(device.toLowerCase(java.util.Locale.ROOT))) {
+            if (SENSITIVE_HEADERS.contains(lower) || deviceLower.contains(lower)) {
                 throw new IllegalStateException("aegis.identity.evidence-headers must not contain '" + h
                         + "' (credential or device-id header; its value would be stored in clear)");
             }
@@ -108,7 +115,9 @@ public class DetectionProperties implements InitializingBean {
             }
         }
         if (nullSafe(identity.getRequiredHeaders()).isEmpty()) {
-            LOG.info("aegis.identity.required-headers is empty: R07 checks the User-Agent only");
+            LOG.info(identity.isRequireDeviceId()
+                    ? "aegis.identity.required-headers is empty: R07 checks the User-Agent and the device-id header only"
+                    : "aegis.identity.required-headers is empty: R07 checks the User-Agent only");
         }
     }
 
@@ -331,8 +340,17 @@ public class DetectionProperties implements InitializingBean {
     public static class Identity {
         /** 암호화된 CI 를 담고 있는 HttpServletRequest 속성 이름. 호스트(인증 단계)가 이 속성에 넣어 주면 인증 후에 HMAC 해시로 변환해 사용한다. */
         private String encryptedCiAttribute = "aegis.encryptedCi";
-        /** 디바이스 ID 를 담은 요청 헤더 이름. 값은 HMAC 해시로만 쓰고 원문은 어디에도 남기지 않는다. */
-        private String deviceIdHeader = "X-Device-Id";
+        /**
+         * 디바이스 ID 를 담은 요청 헤더 이름. 채널마다 헤더가 다르면(앱·웹뷰 등) 여러 개를 쉼표로 적는다. 요청마다 적은 순서대로
+         * 보고 값이 있는 첫 헤더를 쓴다. 값은 HMAC 해시로만 쓰고 원문은 어디에도 남기지 않는다.
+         */
+        private List<String> deviceIdHeader = new ArrayList<>(List.of("X-Device-Id"));
+        /**
+         * true 면 device-id-header 중 값이 있는 헤더가 하나도 없는 요청을 R07 위반으로 본다(사유
+         * {@code MISSING_HEADER:<헤더1>|<헤더2>...}). 채널마다 헤더가 달라 required-headers 에 디바이스 헤더를 넣을 수 없을 때
+         * 쓴다. 헤더를 빼서 DEVICE 판정을 피하는 요청을 잡는다.
+         */
+        private boolean requireDeviceId = false;
         /**
          * R07 필수 헤더. 하나라도 없거나 비어 있으면 R07 위반(사유 {@code MISSING_HEADER:<이름>}). 있는지만 보고 값은
          * 저장하지 않는다. 비어 있으면(기본값) R07 은 User-Agent 만 검사한다.
@@ -352,8 +370,10 @@ public class DetectionProperties implements InitializingBean {
         public void setRequiredHeaders(List<String> v) { this.requiredHeaders = v; }
         public List<String> getEvidenceHeaders() { return evidenceHeaders; }
         public void setEvidenceHeaders(List<String> v) { this.evidenceHeaders = v; }
-        public String getDeviceIdHeader() { return deviceIdHeader; }
-        public void setDeviceIdHeader(String v) { this.deviceIdHeader = v; }
+        public List<String> getDeviceIdHeader() { return deviceIdHeader; }
+        public void setDeviceIdHeader(List<String> v) { this.deviceIdHeader = v; }
+        public boolean isRequireDeviceId() { return requireDeviceId; }
+        public void setRequireDeviceId(boolean v) { this.requireDeviceId = v; }
         public List<String> getTrustedProxies() { return trustedProxies; }
         public void setTrustedProxies(List<String> v) { this.trustedProxies = v; }
     }
