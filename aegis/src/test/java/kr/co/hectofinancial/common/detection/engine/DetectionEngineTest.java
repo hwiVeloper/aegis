@@ -75,6 +75,18 @@ class DetectionEngineTest {
     }
 
     private DetectionEngine engine(boolean forceMonitor, Set<String> excluded) {
+        return new DetectionEngine(provider(), matcher, new ClientAnomalyRule(matcher), evaluator, P, events::add,
+                recorder, alert, clock, "srv-1", forceMonitor, excluded);
+    }
+
+    private DetectionEngine labelling(kr.co.hectofinancial.common.detection.identity.SubjectLabeler labeler) {
+        return new DetectionEngine(provider(), matcher, new ClientAnomalyRule(matcher), evaluator, P, events::add,
+                recorder, alert, clock, "srv-1", false, Set.of(),
+                new kr.co.hectofinancial.common.detection.ops.DetectionMetrics(
+                        new io.micrometer.core.instrument.simple.SimpleMeterRegistry()), labeler);
+    }
+
+    private RuleProvider provider() {
         RuleProvider provider = new RuleProvider() {
             @Override public RuleDefinition get(RuleId id) {
                 return ruleList.stream().filter(r -> r.id() == id).findFirst().orElse(null);
@@ -84,8 +96,7 @@ class DetectionEngineTest {
                 return ruleList;
             }
         };
-        return new DetectionEngine(provider, matcher, new ClientAnomalyRule(matcher), evaluator, P, events::add,
-                recorder, alert, clock, "srv-1", forceMonitor, excluded);
+        return provider;
     }
 
     private DetectionEngine engine() {
@@ -264,7 +275,7 @@ class DetectionEngineTest {
         Decision d = engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
         assertThat(d.action()).isEqualTo(Action.THROTTLE);
         assertThat(events).isEmpty();
-        verify(alert, never()).detected(any());
+        verify(alert, never()).detected(any(), any());
     }
 
     @Test void monitorFirstCrossing_raisesDetectedOnce_withHashedEvent_noRawDeviceId() {
@@ -275,7 +286,7 @@ class DetectionEngineTest {
         engine().evaluatePostAuth(REQ, id("u1", "device-hash-1", "okhttp"), null);
 
         ArgumentCaptor<DetectionEvent> cap = ArgumentCaptor.forClass(DetectionEvent.class);
-        verify(alert, times(1)).detected(cap.capture());
+        verify(alert, times(1)).detected(cap.capture(), any());
         assertThat(cap.getValue()).isSameAs(events.get(0));
         assertThat(cap.getValue().ruleMode()).isEqualTo(RuleMode.MONITOR);
         assertThat(cap.getValue().subjectHash()).isEqualTo("u1");
@@ -289,14 +300,14 @@ class DetectionEngineTest {
         evaluatorReturns(repeat);
         engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
         assertThat(events).isEmpty();
-        verify(alert, never()).detected(any());
+        verify(alert, never()).detected(any(), any());
     }
 
     @Test void detectedAlertFailure_neverBreaksTheRequest() {
         ruleList = rules(RuleMode.MONITOR, RuleMode.MONITOR);
         evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL, Stage.THROTTLE,
                 List.of(new Violation(RuleId.R01, false, true, 11, 10))));
-        org.mockito.Mockito.doThrow(new IllegalStateException("boom")).when(alert).detected(any());
+        org.mockito.Mockito.doThrow(new IllegalStateException("boom")).when(alert).detected(any(), any());
         assertThat(engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null)).isEqualTo(Decision.allow());
         assertThat(events).hasSize(1);
     }
@@ -319,7 +330,109 @@ class DetectionEngineTest {
         Decision d = engine().evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { });
         assertThat(d).isEqualTo(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 600));
         verify(recorder).recordSystemBlock(Dimension.DEVICE, "dev1", Stage.TEMP_BLOCK, RuleId.R01, 600_000L);
-        verify(alert).blockStarted(Dimension.DEVICE, "dev1", Stage.TEMP_BLOCK, RuleId.R01);
+        verify(alert).blockStarted(Dimension.DEVICE, "dev1", Stage.TEMP_BLOCK, RuleId.R01, null);
+    }
+
+    // ---- subject labels for alerts (SubjectLabeler) -----------------------------------------------------
+
+    private static java.util.function.Function<Dimension, String> raw(String user, String device) {
+        return d -> d == Dimension.USER ? user : d == Dimension.DEVICE ? device : "9.9.9.9";
+    }
+
+    private void userCrossing() {
+        ruleList = rules(RuleMode.MONITOR, RuleMode.MONITOR);
+        evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL, Stage.THROTTLE,
+                List.of(new Violation(RuleId.R01, false, true, 11, 10))));
+    }
+
+    @Test void detected_carriesLabelFromRawValue_eventStaysHashed() {
+        userCrossing();
+        labelling((d, v) -> d + ":" + v).evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null, raw("cust-1", "dv"));
+        ArgumentCaptor<DetectionEvent> cap = ArgumentCaptor.forClass(DetectionEvent.class);
+        verify(alert).detected(cap.capture(), eq("USER:cust-1"));
+        assertThat(cap.getValue().toString()).doesNotContain("cust-1");
+        assertThat(events.get(0).toString()).doesNotContain("cust-1");
+    }
+
+    @Test void blockStarted_carriesLabel() {
+        evaluatorReturns(clean("I:9.9.9.9"), new SubjectResult("D:dev1", Stage.NORMAL, 0, Stage.THROTTLE,
+                Stage.TEMP_BLOCK, Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R01, true, true, 11, 10)),
+                Stage.TEMP_BLOCK));
+        labelling((d, v) -> d + ":" + v).evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { },
+                raw(null, "raw-dev"));
+        verify(alert).blockStarted(Dimension.DEVICE, "dev1", Stage.TEMP_BLOCK, RuleId.R01, "DEVICE:raw-dev");
+        verify(alert).detected(any(), eq("DEVICE:raw-dev"));
+    }
+
+    @Test void ipSubject_neverCallsLabeler() {
+        List<Dimension> asked = new ArrayList<>();
+        evaluatorReturns(new SubjectResult("I:9.9.9.9", Stage.NORMAL, 0, Stage.TEMP_BLOCK, Stage.TEMP_BLOCK,
+                Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R03, true, true, 601, 600)), Stage.TEMP_BLOCK));
+        labelling((d, v) -> { asked.add(d); return "x"; })
+                .evaluatePreAuth(REQ, id("u1", null, "okhttp"), s -> { }, raw("cust-1", "dv"));
+        verify(alert).blockStarted(Dimension.IP, "9.9.9.9", Stage.TEMP_BLOCK, RuleId.R03, null);
+        assertThat(asked).isEmpty();
+    }
+
+    @Test void unknownRawValue_neverCallsLabeler() {
+        List<Dimension> asked = new ArrayList<>();
+        userCrossing();
+        labelling((d, v) -> { asked.add(d); return "x"; })
+                .evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null, raw("  ", null));
+        verify(alert).detected(any(), org.mockito.ArgumentMatchers.isNull());
+        assertThat(asked).isEmpty();
+    }
+
+    @Test void label_stripsLineBreaksAndControlCharacters_andIsCapped() {
+        userCrossing();
+        labelling((d, v) -> v + "x".repeat(300))
+                .evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null, raw("cust\n[AEGIS] fake\u0007", null));
+        ArgumentCaptor<String> label = ArgumentCaptor.forClass(String.class);
+        verify(alert).detected(any(), label.capture());
+        assertThat(label.getValue()).startsWith("cust[AEGIS] fake").doesNotContain("\n").doesNotContain("\u0007");
+        assertThat(label.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8)).hasSizeLessThanOrEqualTo(128);
+    }
+
+    @Test void labelerThrows_alertWithoutLabel_decisionUnchanged_messageNotLogged() {
+        ch.qos.logback.classic.Logger log = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+                .getLogger(DetectionEngine.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> app =
+                new ch.qos.logback.core.read.ListAppender<>();
+        app.start();
+        log.addAppender(app);
+        try {
+            userCrossing();
+            Decision d = labelling((dim, v) -> { throw new IllegalStateException("secret-raw " + v); })
+                    .evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null, raw("cust-1", null));
+            assertThat(d).isEqualTo(Decision.allow());
+            verify(alert).detected(any(), org.mockito.ArgumentMatchers.isNull());
+            assertThat(app.list).anySatisfy(e -> assertThat(e.getFormattedMessage())
+                    .contains("IllegalStateException"));
+            assertThat(app.list).noneSatisfy(e -> assertThat(e.getFormattedMessage() + e.getThrowableProxy())
+                    .contains("secret-raw"));
+            assertThat(app.list).noneSatisfy(e -> assertThat(e.getFormattedMessage() + e.getThrowableProxy())
+                    .contains("cust-1"));
+        } finally {
+            log.detachAppender(app);
+        }
+    }
+
+    @Test void labelComputedOncePerSubjectAndRequest() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        ruleList = rules(RuleMode.MONITOR, RuleMode.MONITOR);
+        evaluatorReturns(new SubjectResult("U:u1", Stage.NORMAL, 0, Stage.NORMAL, Stage.NORMAL, Stage.THROTTLE,
+                List.of(new Violation(RuleId.R01, false, true, 11, 10),
+                        new Violation(RuleId.R02, false, true, 301, 300))));
+        labelling((d, v) -> "L" + calls.incrementAndGet())
+                .evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null, raw("cust-1", null));
+        verify(alert, times(2)).detected(any(), eq("L1"));
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test void noLabeler_labelIsNull_evenWithRawValues() {
+        userCrossing();
+        labelling(null).evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null, raw("cust-1", null));
+        verify(alert).detected(any(), org.mockito.ArgumentMatchers.isNull());
     }
 
     @Test void reBlockAfterTempExpiry_recordsBlockAgain() {
@@ -327,7 +440,7 @@ class DetectionEngineTest {
                 Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R03, true, true, 601, 600)), Stage.TEMP_BLOCK));
         engine().evaluatePreAuth(REQ, id("u1", null, "okhttp"), s -> { });
         verify(recorder).recordSystemBlock(Dimension.IP, "9.9.9.9", Stage.TEMP_BLOCK, RuleId.R03, 600_000L);
-        verify(alert).blockStarted(Dimension.IP, "9.9.9.9", Stage.TEMP_BLOCK, RuleId.R03);
+        verify(alert).blockStarted(Dimension.IP, "9.9.9.9", Stage.TEMP_BLOCK, RuleId.R03, null);
     }
 
     @Test void alreadyBlocked_doesNotRecordAgain() {
@@ -352,7 +465,7 @@ class DetectionEngineTest {
         Decision d = engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
         assertThat(d.code()).isEqualTo(ResponseCode.BLOCKED);
         verify(recorder, never()).recordSystemBlock(any(), any(), any(), any(), anyLong());
-        verify(alert, never()).blockStarted(any(), any(), any(), any());
+        verify(alert, never()).blockStarted(any(), any(), any(), any(), any());
     }
 
     @Test void tempBlockOnOneNode_freshViolationOnOther_recordsNothing() {
@@ -375,7 +488,7 @@ class DetectionEngineTest {
                 new NodeResult("B", List.of(nodeB)))).get(0));
         engine().evaluatePostAuth(REQ, id("u1", "d", "okhttp"), null);
         verify(recorder).recordSystemBlock(Dimension.USER, "u1", Stage.TEMP_BLOCK, RuleId.R01, 600_000L);
-        verify(alert).blockStarted(Dimension.USER, "u1", Stage.TEMP_BLOCK, RuleId.R01);
+        verify(alert).blockStarted(Dimension.USER, "u1", Stage.TEMP_BLOCK, RuleId.R01, null);
     }
 
     @Test void createdLong_recordsLongWithLongTtl() {
