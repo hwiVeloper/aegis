@@ -417,6 +417,30 @@ class DetectionEngineTest {
         }
     }
 
+    @Test void labelerThrowsError_alertWithoutLabel_blockStillRecorded_messageNotLogged() {
+        ch.qos.logback.classic.Logger log = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+                .getLogger(DetectionEngine.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> app =
+                new ch.qos.logback.core.read.ListAppender<>();
+        app.start();
+        log.addAppender(app);
+        try {
+            evaluatorReturns(clean("I:9.9.9.9"), new SubjectResult("D:dev1", Stage.NORMAL, 0, Stage.THROTTLE,
+                    Stage.TEMP_BLOCK, Stage.TEMP_BLOCK, List.of(new Violation(RuleId.R01, true, true, 11, 10)),
+                    Stage.TEMP_BLOCK));
+            Decision d = labelling((dim, v) -> { throw new AssertionError("secret-raw " + v); })
+                    .evaluatePreAuth(REQ, id("u1", "dev1", "okhttp"), s -> { }, raw(null, "raw-dev-9"));
+            assertThat(d).isEqualTo(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 600));
+            verify(recorder).recordSystemBlock(Dimension.DEVICE, "dev1", Stage.TEMP_BLOCK, RuleId.R01, 600_000L);
+            verify(alert).blockStarted(Dimension.DEVICE, "dev1", Stage.TEMP_BLOCK, RuleId.R01, null);
+            assertThat(app.list).anySatisfy(e -> assertThat(e.getFormattedMessage()).contains("AssertionError"));
+            assertThat(app.list).noneSatisfy(e -> assertThat(e.getFormattedMessage() + e.getThrowableProxy())
+                    .contains("raw-dev-9"));
+        } finally {
+            log.detachAppender(app);
+        }
+    }
+
     @Test void labelComputedOncePerSubjectAndRequest() {
         java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
         ruleList = rules(RuleMode.MONITOR, RuleMode.MONITOR);

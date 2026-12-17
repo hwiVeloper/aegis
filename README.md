@@ -921,18 +921,21 @@ public class CustSubjectLabeler implements SubjectLabeler {
 }
 ```
 
-알림 구현체는 라벨이 붙은 메서드를 재정의합니다.
+알림 구현체는 라벨이 붙은 메서드를 재정의합니다. 라벨 메서드를 재정의하면 aegis 는 그 메서드만 부르고 라벨 없는 메서드(`detected(event)` 등)는 부르지 않으므로, 두 메서드에 같은 내용을 나눠 넣지 마세요.
 
 ```java
 @Override
 public void detected(DetectionEvent e, String subjectLabel) {
-    send("[AEGIS] 탐지 이벤트", "차원: " + e.dimension() + " / 대상: "
-            + (subjectLabel != null ? subjectLabel + " (해시 " + e.subjectHash().substring(0, 12) + "…)" : e.subjectHash()));
+    if (e.ruleMode() != RuleMode.ENFORCE) {       // MONITOR 까지 보내면 메신저가 넘침(6.2 참고). 룰로 골라도 됨
+        return;
+    }
+    send("[aegis] 탐지", e.ruleId() + " " + e.dimension() + " 대상: "
+            + (subjectLabel != null ? subjectLabel + " / " : "") + e.subjectHash());
 }
 
 @Override
 public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause, String subjectLabel) {
-    send("[AEGIS] 자동 차단", d + " " + stage + " (원인 " + cause + ") "
+    send("[aegis] 자동 차단", d + " " + stage + " (원인 " + cause + ") "
             + (subjectLabel != null ? subjectLabel + " / " : "") + subjectHash);
 }
 ```
@@ -942,9 +945,11 @@ public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId ca
 - USER·DEVICE 의 `detected`·`blockStarted` 에만 붙습니다. IP 는 원래 IP 가 그대로 나가므로 부르지 않습니다.
 - 운영 API 수동 차단(`manualBlockChanged`)과 다른 서버에서 동기화된 차단에는 요청이 없어 라벨이 없습니다.
 - 탐지·차단 알림이 날 때만, 요청 스레드에서 대상·요청당 한 번 부릅니다. 원래 값이 없거나 빈 값이면 부르지 않습니다. 원격 호출처럼 느린 일은 하지 마세요.
+- 인터셉터 방식(방법 A·B)에서 USER 원래 값은 `EncryptedCiResolver` 를 한 번 더 불러 얻습니다(알림이 날 때만). 해석기가 무겁거나 부를 때마다 값이 바뀌면 manual(방법 C)처럼 `check()` 에 넘긴 값을 쓰는 방식이 낫습니다.
+- `SubjectLabeler` 빈은 하나만 두세요. 둘 이상이면 기동이 실패합니다.
 - 결과는 서비스 알림 구현체에만 갑니다. 증적 DB·Redis·`aegis.alert` 로그에는 남지 않습니다.
 - 제어·줄바꿈·서식 문자를 지우고 128바이트로 자릅니다. 디바이스 ID 는 클라이언트가 정하는 값이라, 헤더에 줄바꿈을 넣어 알림 메시지를 꾸며 내는 시도를 막기 위해서입니다.
-- 빈이 예외를 던지면 라벨 없이(`null`) 알림이 나가고, WARN 에는 예외 클래스 이름만 남습니다.
+- 빈이 예외(`Error` 포함, `OutOfMemoryError` 제외)를 던지면 라벨 없이(`null`) 알림이 나가고, WARN 에는 예외 클래스 이름만 남습니다. 판정·차단은 그대로입니다.
 - **해시도 함께 보내세요.** 운영 API 로 이벤트를 조회하거나 차단을 풀 때는 해시·차단 ID 가 필요합니다.
 - 메신저에 원문 고객 식별값이 대화 기록으로 남습니다. 개인정보 반출 여부를 보안 담당과 정하고, 필요하면 `label` 에서 마스킹하세요.
 - `ClientIdentityResolver` 를 직접 구현했다면([5.4](#54-clientidentityresolver-를-직접-구현할-때)) `rawSubject(request, dimension)` 도 재정의해야 원래 값이 전달됩니다(기본은 `null`).

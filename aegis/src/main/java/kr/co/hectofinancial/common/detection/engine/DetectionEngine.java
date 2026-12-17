@@ -376,7 +376,11 @@ public class DetectionEngine {
                 }
                 String label = SafeText.of(labeler.label(d, value), LABEL_MAX_BYTES);
                 return label == null || label.isBlank() ? null : label;
-            } catch (RuntimeException e) {
+            } catch (OutOfMemoryError e) {
+                throw e;
+            } catch (Throwable e) {
+                // Errors too (AssertionError, ExceptionInInitializerError ...): the host's code must not change the
+                // decision, and its message may carry the raw value, which the web layer would log in full.
                 long suppressed = labelFailures.tryAcquire("subject-labeler");
                 if (suppressed >= 0) {
                     LOG.warn("SubjectLabeler failed ({}), alert sent without a label{}", e.getClass().getName(),
