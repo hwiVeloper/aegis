@@ -3,7 +3,7 @@
 aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이브러리**입니다.
 이 문서만 보고 서비스에 적용할 수 있도록 썼습니다. 처음이라면 [2. 빠른 시작](#2-빠른-시작)부터 따라 하세요.
 
-- 의존성: `kr.co.hectofinancial.common:aegis:1.1.3`
+- 의존성: `kr.co.hectofinancial.common:aegis:1.2.0`
 - 패키지: `kr.co.hectofinancial.common.detection`
 - 설정 접두어: `aegis.*` (yml 최상위 키는 `aegis:`). 로거(`aegis.alert`)·메트릭(`aegis.*`)·요청 attribute(`aegis.encryptedCi`) 이름도 `aegis` 로 시작합니다.
 - 요구 사항: **Java 21 이상**(라이브러리가 Java 21 바이트코드), Spring Boot 3.5.x, 서블릿 Spring MVC, Oracle 12c 이상, Lettuce Redis
@@ -111,7 +111,7 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 
 다섯 단계입니다. 각 단계의 자세한 설명은 링크를 따라가세요.
 
-1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.1.3` ([3.1](#31-의존성))
+1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.2.0` ([3.1](#31-의존성))
 2. **테이블 생성·권한 부여** — DDL 템플릿을 테이블 접두어로 치환해 DBA 에게 적용을 요청하고, 소유 스키마가 접속 계정과 다르면 접속 계정에 GRANT ([3.2](#32-테이블-생성-ddl))
 3. **yml 설정** — Redis 쓰기 연결 빈 이름, 테이블 접두어, HMAC 비밀키, 헤더, 신뢰 프록시, 운영 API 키 ([3.3](#33-yml-설정-전체-예시))
 4. **인증 연동** — `EncryptedCiResolver` 빈 1개, 또는 기존 인증 코드에서 요청 attribute 1줄 ([5](#5-인증-연동))
@@ -142,7 +142,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'kr.co.hectofinancial.common:aegis:1.1.3'
+    implementation 'kr.co.hectofinancial.common:aegis:1.2.0'
 }
 ```
 
@@ -160,7 +160,7 @@ Maven:
   <dependency>
     <groupId>kr.co.hectofinancial.common</groupId>
     <artifactId>aegis</artifactId>
-    <version>1.1.3</version>
+    <version>1.2.0</version>
   </dependency>
 </dependencies>
 ```
@@ -190,7 +190,7 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 1. 템플릿을 꺼냅니다(jar 에서 꺼낼 때):
 
    ```bash
-   jar xf aegis-1.1.3.jar detection/schema-oracle.sql
+   jar xf aegis-1.2.0.jar detection/schema-oracle.sql
    ```
 
 2. 치환합니다. 아래는 접두어 `TB_DTC_`, 스키마 없음입니다.
@@ -354,7 +354,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 - Oracle `oracle.jdbc.ReadTimeout` 과 커넥션 풀 대기 시간을 꼭 설정하세요. 기동 때 DB 에 못 붙으면 테이블 확인·룰 초기값 넣기·룰 읽기가 차례로 연결을 기다려 **풀의 연결 대기 시간의 약 3배**만큼 기동이 늦어집니다(Hikari 기본 30초면 약 90초 → 예: `spring.datasource.hikari.connection-timeout: 5000` 이면 약 15초).
 - 탐지 필터는 `REQUEST` 디스패치에만 걸립니다. `ERROR` 디스패치로 다시 들어와도 중복 카운트하지 않습니다.
 - `X-Forwarded-For` 에 포트가 붙은 값(`1.2.3.4:5678`)은 IP 로 인정하지 않습니다. 프록시가 IP 만 넣게 설정하세요.
-- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.1.3-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
+- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.2.0-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
 
 ---
 
@@ -735,12 +735,69 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 - 디바이스 헤더가 없는 요청의 R07 은 인터셉터가 IP 기준으로 한 번, `check()` 가 고객 기준으로 한 번 셉니다(인터셉터 방식은 고객 기준만).
 - 웹뷰처럼 인증 헤더가 다른 공통 클래스가 따로 있으면 그쪽 검증 지점에도 같은 3줄을 넣으세요.
 
+#### 거절 응답 — 전용 예외로 aegis 형식 그대로 (권장)
+
+IP·DEVICE 거절은 aegis 필터가 직접 `429/403` 과 `{"code": ..., "message": ..., "retryAfterSeconds": n}`([1.3](#13-어떻게-대응하나-단계)) 으로 응답합니다. 고객(USER) 거절도 같은 형식으로 내보내면 앱은 차단 응답을 한 가지 방식으로만 처리하면 됩니다. 서비스 공통 예외에 메시지만 실으면 `code`·상태 코드가 빠져서, 앱이 "잠시 후 재시도(`RATE_LIMITED`)"와 "차단(`TEMPORARILY_BLOCKED`·`BLOCKED`)"을 구분할 수 없습니다.
+
+서비스에 예외 하나와 예외 처리기 하나를 추가합니다.
+
+```java
+public class AegisRejectedException extends RuntimeException {
+    private final AegisResult result;
+
+    public AegisRejectedException(AegisResult result) {
+        // 스택 트레이스 생략: 공격 트래픽에서 대량으로 던져져도 비용이 작게
+        super(result.code(), null, false, false);
+        this.result = result;
+    }
+
+    public AegisResult result() { return result; }
+}
+```
+
+```java
+@RestControllerAdvice
+@Order(Ordered.HIGHEST_PRECEDENCE)   // 서비스의 공통 예외 처리기(Exception.class 등)보다 먼저
+public class AegisRejectedHandler {
+
+    @ExceptionHandler(AegisRejectedException.class)
+    public ResponseEntity<Map<String, Object>> handle(AegisRejectedException e) {
+        AegisResult r = e.result();
+        ResponseEntity.BodyBuilder b = ResponseEntity.status(r.httpStatus())
+                .contentType(MediaType.APPLICATION_JSON);
+        if (r.retryAfterSeconds() > 0) {
+            b.header(HttpHeaders.RETRY_AFTER, String.valueOf(r.retryAfterSeconds()));
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", r.code());
+        body.put("message", r.message());
+        body.put("retryAfterSeconds", r.retryAfterSeconds());
+        return b.body(body);
+    }
+}
+```
+
+검증 지점에서는 이렇게 던집니다.
+
+```java
+AegisResult r = aegisUserCheck.check(custInfo.getEncryptedCi());
+if (r.rejected()) {
+    throw new AegisRejectedException(r);
+}
+```
+
+- `@ControllerAdvice` 가 여러 개면 다른 처리기가 `RuntimeException`·`Exception` 으로 먼저 잡아 서비스 형식으로 바꿀 수 있습니다. 위처럼 우선순위를 가장 높게 두세요.
+- 앱이 필터 거절 응답(429 + `code`)을 이미 처리하는지 앱 담당과 확인하세요. 서비스 공통 응답 형식만 읽는 앱이라면 필터 거절까지 포함해 앱 쪽 처리가 필요합니다.
+- `Retry-After` 는 R04 로 제한되면 `86400` 입니다([7.7](#77-retry-after-주의)). 앱이 그대로 대기 시간으로 보여 주지 않게 하세요.
+- 서비스 형식을 꼭 지켜야 하면 위 2번 예시처럼 서비스 예외를 쓰되, `r.httpStatus()` 와 `r.code()` 는 반드시 응답에 실으세요.
+
 ### 5.4 `ClientIdentityResolver` 를 직접 구현할 때
 
 보통은 필요 없습니다. IP·헤더·CI 해석 전체를 바꾸려고 `ClientIdentityResolver` 빈을 정의한다면 **`resolvePreAuth` 도 반드시 재정의**하세요.
 
 - 기본 `resolvePreAuth` 는 서비스의 `resolve` 를 **인증 전에** 호출하고 USER 해시만 버립니다.
 - 위조 차단은 생기지 않지만, 서비스 코드(CI 조회 등)가 인증 전에 실행됩니다.
+- 알림에 대상 원문을 붙이려면([6.3](#63-대상-원문-표시-subjectlabeler)) `rawSubject(request, dimension)` 도 재정의하세요. 기본은 `null`(라벨 없음)입니다.
 
 ---
 
@@ -763,7 +820,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 | 메서드 | 언제 |
 |---|---|
 | `detected(DetectionEvent event)` | 증적 이벤트가 기록될 때마다 (MONITOR 포함, 양이 많을 수 있음) |
+| `detected(DetectionEvent event, String subjectLabel)` | 위와 같음, 대상 표시 문자열 포함([6.3](#63-대상-원문-표시-subjectlabeler)). 기본 구현은 위 메서드를 부름 |
 | `blockStarted(Dimension, String subjectHash, Stage, RuleId cause)` | 시스템 차단(TEMP_BLOCK·LONG_BLOCK) 시작 |
+| `blockStarted(Dimension, String subjectHash, Stage, RuleId cause, String subjectLabel)` | 위와 같음, 대상 표시 문자열 포함. 기본 구현은 위 메서드를 부름 |
 | `manualBlockChanged(BlockRecord record, boolean released, String operator)` | 운영 API 로 수동 차단(`released=false`)·해제(`true`) |
 | `ruleChanged(RuleId, String operator)` | 운영 API 로 룰 변경 |
 | `redisUnavailable(String detail)` | Redis 노드 판정 실패 |
@@ -771,7 +830,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 | `adminAuditFailed(String detail)` | 운영자 작업 기록 실패 |
 | `detectionInactive(String reason)` | 테이블·컬럼이 없어 aegis 비활성 |
 
-알림에 CI·디바이스는 해시로만 들어 있고 원문 CI·디바이스 ID 는 없습니다(`detected` 의 `DetectionEvent` 에는 클라이언트 IP·User-Agent·경로 등 요청 정보도 들어 있음).
+알림에 CI·디바이스는 해시로만 들어 있고 원문 CI·디바이스 ID 는 없습니다(`detected` 의 `DetectionEvent` 에는 클라이언트 IP·User-Agent·경로 등 요청 정보도 들어 있음). 예외는 서비스가 `SubjectLabeler` 로 직접 만든 `subjectLabel` 뿐입니다([6.3](#63-대상-원문-표시-subjectlabeler)).
 
 주의:
 
@@ -843,6 +902,52 @@ public class AlertApiNotifier implements DetectionAlertNotifier {
 - 타임아웃을 꼭 거세요. 응답이 늦으면 알림 스레드가 밀리고, 대기열이 차면 알림이 버려집니다.
 - 예외 처리는 필요 없습니다. aegis 가 잡아서 로그로 남깁니다.
 - `detected` 는 MONITOR 이벤트까지 모두 오므로, 메신저로 그대로 보내지 말고 필요한 룰·조치만 고르세요.
+
+### 6.3 대상 원문 표시 (`SubjectLabeler`)
+
+알림의 대상은 HMAC 해시라 되돌릴 수 없습니다. 운영자가 알림만 보고 "어느 고객·디바이스인지" 알아야 하면 `SubjectLabeler` 빈을 둡니다. 탐지 순간에는 요청 안에 원래 값이 있으므로, aegis 가 그때 이 빈을 불러 표시 문자열을 만들고 알림에만 실어 보냅니다.
+
+```java
+import kr.co.hectofinancial.common.detection.core.Dimension;
+import kr.co.hectofinancial.common.detection.identity.SubjectLabeler;
+
+@Component
+public class CustSubjectLabeler implements SubjectLabeler {
+    @Override
+    public String label(Dimension dimension, String rawValue) {
+        // USER: check() 에 넘긴 값(또는 EncryptedCiResolver 가 돌려준 값), DEVICE: 디바이스 ID 헤더 값
+        return rawValue;                       // 원문 그대로. 마스킹하려면 여기서
+    }
+}
+```
+
+알림 구현체는 라벨이 붙은 메서드를 재정의합니다.
+
+```java
+@Override
+public void detected(DetectionEvent e, String subjectLabel) {
+    send("[AEGIS] 탐지 이벤트", "차원: " + e.dimension() + " / 대상: "
+            + (subjectLabel != null ? subjectLabel + " (해시 " + e.subjectHash().substring(0, 12) + "…)" : e.subjectHash()));
+}
+
+@Override
+public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause, String subjectLabel) {
+    send("[AEGIS] 자동 차단", d + " " + stage + " (원인 " + cause + ") "
+            + (subjectLabel != null ? subjectLabel + " / " : "") + subjectHash);
+}
+```
+
+동작:
+
+- USER·DEVICE 의 `detected`·`blockStarted` 에만 붙습니다. IP 는 원래 IP 가 그대로 나가므로 부르지 않습니다.
+- 운영 API 수동 차단(`manualBlockChanged`)과 다른 서버에서 동기화된 차단에는 요청이 없어 라벨이 없습니다.
+- 탐지·차단 알림이 날 때만, 요청 스레드에서 대상·요청당 한 번 부릅니다. 원래 값이 없거나 빈 값이면 부르지 않습니다. 원격 호출처럼 느린 일은 하지 마세요.
+- 결과는 서비스 알림 구현체에만 갑니다. 증적 DB·Redis·`aegis.alert` 로그에는 남지 않습니다.
+- 제어·줄바꿈·서식 문자를 지우고 128바이트로 자릅니다. 디바이스 ID 는 클라이언트가 정하는 값이라, 헤더에 줄바꿈을 넣어 알림 메시지를 꾸며 내는 시도를 막기 위해서입니다.
+- 빈이 예외를 던지면 라벨 없이(`null`) 알림이 나가고, WARN 에는 예외 클래스 이름만 남습니다.
+- **해시도 함께 보내세요.** 운영 API 로 이벤트를 조회하거나 차단을 풀 때는 해시·차단 ID 가 필요합니다.
+- 메신저에 원문 고객 식별값이 대화 기록으로 남습니다. 개인정보 반출 여부를 보안 담당과 정하고, 필요하면 `label` 에서 마스킹하세요.
+- `ClientIdentityResolver` 를 직접 구현했다면([5.4](#54-clientidentityresolver-를-직접-구현할-때)) `rawSubject(request, dimension)` 도 재정의해야 원래 값이 전달됩니다(기본은 `null`).
 
 ---
 
@@ -1119,7 +1224,7 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 
 ## 11. 라이브러리 배포
 
-버전은 `gradle.properties` 의 `version` 입니다(현재 `1.1.3`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
+버전은 `gradle.properties` 의 `version` 입니다(현재 `1.2.0`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
 
 1. 로컬 확인 (로컬 Maven 저장소에 설치 후 POM·파일 검사). `check`·`test` 에는 들어 있지 않으므로 **`publish` 전에 반드시 따로 실행**합니다:
 
