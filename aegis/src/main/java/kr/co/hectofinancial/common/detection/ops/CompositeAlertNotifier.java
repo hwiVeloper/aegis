@@ -131,7 +131,14 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
 
     @Override
     public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
-        fan("blockStarted", n -> n.blockStarted(d, subjectHash, stage, cause));
+        blockStarted(d, subjectHash, stage, cause, null);
+    }
+
+    /** The label goes to service notifiers only; the logging notifier gets the unlabelled call. */
+    @Override
+    public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause, String subjectLabel) {
+        fan("blockStarted", n -> n.blockStarted(d, subjectHash, stage, cause),
+                n -> n.blockStarted(d, subjectHash, stage, cause, subjectLabel));
     }
 
     @Override
@@ -161,7 +168,13 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
 
     @Override
     public void detected(DetectionEvent event) {
-        fan("detected", n -> n.detected(event));
+        detected(event, null);
+    }
+
+    /** The label goes to service notifiers only; the logging notifier gets the unlabelled call. */
+    @Override
+    public void detected(DetectionEvent event, String subjectLabel) {
+        fan("detected", n -> n.detected(event), n -> n.detected(event, subjectLabel));
     }
 
     @Override
@@ -170,8 +183,13 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
     }
 
     private void fan(String type, Consumer<DetectionAlertNotifier> call) {
+        fan(type, call, call);
+    }
+
+    /** {@code logCall} on the logging notifier (synchronously), {@code hostCall} on every service notifier. */
+    private void fan(String type, Consumer<DetectionAlertNotifier> logCall, Consumer<DetectionAlertNotifier> hostCall) {
         try {
-            call.accept(logging);
+            logCall.accept(logging);
         } catch (RuntimeException e) {
             LOG.warn("alert {} logging failed: {}", type, e.toString());
         }
@@ -182,7 +200,7 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
             dispatcher.submit(type, () -> {
                 for (DetectionAlertNotifier host : hosts(type)) {
                     try {
-                        call.accept(host);
+                        hostCall.accept(host);
                     } catch (Throwable t) {
                         dispatcher.failed(type, host, t);
                     }

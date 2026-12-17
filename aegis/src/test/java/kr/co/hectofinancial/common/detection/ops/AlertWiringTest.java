@@ -66,6 +66,28 @@ class AlertWiringTest {
         }
     }
 
+    static final List<String> LABELS_SEEN = new CopyOnWriteArrayList<>();
+
+    /** A service notifier that overrides only the labelled methods. */
+    @Configuration(proxyBeanMethods = false)
+    static class LabelHost {
+        @Bean
+        DetectionAlertNotifier labelHost() {
+            return new DetectionAlertNotifier() {
+                @Override
+                public void detected(DetectionEvent event, String subjectLabel) {
+                    LABELS_SEEN.add("detected:" + event.eventId() + ":" + subjectLabel);
+                }
+
+                @Override
+                public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause,
+                        String subjectLabel) {
+                    LABELS_SEEN.add("block:" + subjectHash + ":" + subjectLabel);
+                }
+            };
+        }
+    }
+
     static final List<String> HOST_CREATED_ON = new CopyOnWriteArrayList<>();
     static final List<String> INACTIVE_SEEN = new CopyOnWriteArrayList<>();
     static final List<String> AFTER_DESTROY = new CopyOnWriteArrayList<>();
@@ -192,7 +214,8 @@ class AlertWiringTest {
         INACTIVE_SEEN.clear();
         AFTER_DESTROY.clear();
         PARENT_INACTIVE_SEEN.clear();
-        logger = (Logger) LoggerFactory.getLogger("aegis.alert");
+        LABELS_SEEN.clear();
+        logger =(Logger) LoggerFactory.getLogger("aegis.alert");
         appender.start();
         logger.addAppender(appender);
         logger.setLevel(Level.INFO);
@@ -247,6 +270,53 @@ class AlertWiringTest {
             assertThat(logs()).anySatisfy(m -> assertThat(m).contains("block started").contains("9.9.9.9"));
             // detected is DEBUG on the logging notifier (the evidence itself is persisted), so not on INFO
             assertThat(logs()).noneSatisfy(m -> assertThat(m).contains("detected rule=R01"));
+        });
+    }
+
+    @Test
+    void labelledAlerts_reachHostsThatOverrideTheNewMethods() {
+        runner.withUserConfiguration(LabelHost.class).run(ctx -> {
+            CompositeAlertNotifier alert = ctx.getBean(CompositeAlertNotifier.class);
+            alert.detected(event(), "cust-1");
+            alert.blockStarted(Dimension.USER, "h1", Stage.TEMP_BLOCK, RuleId.R01, "cust-1");
+            await().atMost(10, TimeUnit.SECONDS).until(() -> LABELS_SEEN.size() == 2);
+            assertThat(LABELS_SEEN).containsExactly("detected:e1:cust-1", "block:h1:cust-1");
+        });
+    }
+
+    @Test
+    void unlabelledAlerts_reachLabelHostsWithNullLabel() {
+        runner.withUserConfiguration(LabelHost.class).run(ctx -> {
+            CompositeAlertNotifier alert = ctx.getBean(CompositeAlertNotifier.class);
+            alert.detected(event());
+            alert.blockStarted(Dimension.USER, "h1", Stage.TEMP_BLOCK, RuleId.R01);
+            await().atMost(10, TimeUnit.SECONDS).until(() -> LABELS_SEEN.size() == 2);
+            assertThat(LABELS_SEEN).containsExactly("detected:e1:null", "block:h1:null");
+        });
+    }
+
+    @Test
+    void labelledAlerts_stillReachLegacyHosts() {
+        runner.withUserConfiguration(TwoHosts.class).run(ctx -> {
+            CompositeAlertNotifier alert = ctx.getBean(CompositeAlertNotifier.class);
+            alert.detected(event(), "cust-1");
+            alert.blockStarted(Dimension.IP, "9.9.9.9", Stage.LONG_BLOCK, RuleId.R02, "cust-1");
+            await().atMost(10, TimeUnit.SECONDS).until(() -> DETECTED_SEEN.size() == 1 && BLOCK_SEEN.size() == 1);
+            assertThat(DETECTED_SEEN).containsExactly("e1");
+            assertThat(BLOCK_SEEN).containsExactly("IP:9.9.9.9:LONG_BLOCK");
+        });
+    }
+
+    @Test
+    void labelledAlerts_neverReachTheAlertLog() {
+        logger.setLevel(Level.DEBUG);
+        runner.withUserConfiguration(LabelHost.class).run(ctx -> {
+            CompositeAlertNotifier alert = ctx.getBean(CompositeAlertNotifier.class);
+            alert.detected(event(), "cust-secret-1");
+            alert.blockStarted(Dimension.USER, "h1", Stage.TEMP_BLOCK, RuleId.R01, "cust-secret-1");
+            await().atMost(10, TimeUnit.SECONDS).until(() -> LABELS_SEEN.size() == 2);
+            assertThat(logs()).anySatisfy(m -> assertThat(m).contains("block started").contains("h1"));
+            assertThat(logs()).noneSatisfy(m -> assertThat(m).contains("cust-secret-1"));
         });
     }
 
