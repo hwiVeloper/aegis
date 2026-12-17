@@ -97,8 +97,8 @@ class AegisUserCheckTest {
         hasher = new SubjectHasher("secret");
         resolver = new DefaultClientIdentityResolver(hasher, new ClientIpResolver(List.of()), props.getIdentity());
         activation = new DetectionActivation();
-        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(Decision.allow());
-        when(engine.evaluatePostAuth(any(), any(), any())).thenReturn(Decision.allow());
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenReturn(Decision.allow());
+        when(engine.evaluatePostAuth(any(), any(), any(), any())).thenReturn(Decision.allow());
         check = new AegisUserCheck(engine, resolver, hasher, activation, true);
     }
 
@@ -114,40 +114,67 @@ class AegisUserCheckTest {
     @Test
     void manual_interceptorDecidesNoUser_evenWhenTheCiAttributeIsSet() throws Exception {
         mvc(true).perform(get("/api/public").requestAttr("ci.attr", "ENC-CI")).andExpect(status().isOk());
-        verify(engine).evaluatePostAuth(any(), argThat(NO_USER), isNull());
-        verify(engine, never()).evaluatePostAuth(any(), argThat(WITH_USER), any());
+        verify(engine).evaluatePostAuth(any(), argThat(NO_USER), isNull(), any());
+        verify(engine, never()).evaluatePostAuth(any(), argThat(WITH_USER), any(), any());
         // the controller never called check: the filter counts the request once
         verify(engine, times(1)).recordFinalDecision(any());
     }
 
     @Test
     void manual_checkEvaluatesTheCustomer_andTheServiceAnswersInItsOwnFormat() throws Exception {
-        when(engine.evaluatePostAuth(any(), argThat(WITH_USER), any()))
+        when(engine.evaluatePostAuth(any(), argThat(WITH_USER), any(), any()))
                 .thenReturn(new Decision(Action.TEMP_BLOCK, ResponseCode.TEMPORARILY_BLOCKED, 600));
         mvc(true).perform(get("/api/acct").header("X-Test-Ci", "ENC-CI"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(content().string("svc:TEMPORARILY_BLOCKED:600"));
         verify(engine).evaluatePostAuth(any(),
-                argThat(id -> hasher.hash("ENC-CI").equals(id.userHash())), isNull());
+                argThat(id -> hasher.hash("ENC-CI").equals(id.userHash())), isNull(), any());
         verify(engine, times(1)).recordFinalDecision(
                 argThat(d -> d.code() == ResponseCode.TEMPORARILY_BLOCKED));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void manual_checkPassesTheGivenValueAsUserRaw_andTheDeviceHeaderAsDeviceRaw() throws Exception {
+        mvc(true).perform(get("/api/acct").header("X-Test-Ci", "CUST-42").header("X-Device-Id", "dev-raw-7")
+                        .requestAttr("ci.attr", "OTHER-ATTR-VALUE"))
+                .andExpect(status().isOk());
+        org.mockito.ArgumentCaptor<java.util.function.Function<kr.co.hectofinancial.common.detection.core.Dimension,
+                String>> raw = org.mockito.ArgumentCaptor.forClass(java.util.function.Function.class);
+        verify(engine).evaluatePostAuth(any(), argThat(WITH_USER), any(), raw.capture());
+        assertThat(raw.getValue().apply(kr.co.hectofinancial.common.detection.core.Dimension.USER))
+                .isEqualTo("CUST-42");
+        assertThat(raw.getValue().apply(kr.co.hectofinancial.common.detection.core.Dimension.DEVICE))
+                .isEqualTo("dev-raw-7");
+        assertThat(raw.getValue().apply(kr.co.hectofinancial.common.detection.core.Dimension.IP)).isNull();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void preAuthFilter_passesTheDeviceHeaderAsDeviceRaw() throws Exception {
+        mvc(true).perform(get("/api/public").header("X-Device-Id", "dev-raw-8")).andExpect(status().isOk());
+        org.mockito.ArgumentCaptor<java.util.function.Function<kr.co.hectofinancial.common.detection.core.Dimension,
+                String>> raw = org.mockito.ArgumentCaptor.forClass(java.util.function.Function.class);
+        verify(engine).evaluatePreAuth(any(), any(), any(), raw.capture());
+        assertThat(raw.getValue().apply(kr.co.hectofinancial.common.detection.core.Dimension.DEVICE))
+                .isEqualTo("dev-raw-8");
     }
 
     @Test
     void manual_checkAllows() throws Exception {
         mvc(true).perform(get("/api/acct").header("X-Test-Ci", "ENC-CI"))
                 .andExpect(status().isOk()).andExpect(content().string("ok"));
-        verify(engine, times(1)).evaluatePostAuth(any(), argThat(WITH_USER), any());
+        verify(engine, times(1)).evaluatePostAuth(any(), argThat(WITH_USER), any(), any());
         verify(engine, times(1)).recordFinalDecision(any());
     }
 
     @Test
     void manual_secondCallReturnsTheFirstResultWithoutEvaluatingAgain() throws Exception {
-        when(engine.evaluatePostAuth(any(), argThat(WITH_USER), any()))
+        when(engine.evaluatePostAuth(any(), argThat(WITH_USER), any(), any()))
                 .thenReturn(new Decision(Action.THROTTLE, ResponseCode.RATE_LIMITED, 30));
         mvc(true).perform(get("/api/twice").header("X-Test-Ci", "ENC-CI"))
                 .andExpect(content().string("RATE_LIMITED|RATE_LIMITED|true"));
-        verify(engine, times(1)).evaluatePostAuth(any(), argThat(WITH_USER), any());
+        verify(engine, times(1)).evaluatePostAuth(any(), argThat(WITH_USER), any(), any());
         verify(engine, times(1)).recordFinalDecision(any());
     }
 
@@ -155,50 +182,50 @@ class AegisUserCheckTest {
     void manual_blankCi_doesNothing() throws Exception {
         mvc(true).perform(get("/api/acct").header("X-Test-Ci", "  ")).andExpect(content().string("ok"));
         mvc(true).perform(get("/api/acct")).andExpect(content().string("ok"));
-        verify(engine, never()).evaluatePostAuth(any(), argThat(WITH_USER), any());
+        verify(engine, never()).evaluatePostAuth(any(), argThat(WITH_USER), any(), any());
     }
 
     @Test
     void manual_excludedPath_isAllowedWithoutEvaluation() throws Exception {
         mvc(true).perform(get("/actuator/info").header("X-Test-Ci", "ENC-CI")).andExpect(content().string("false"));
-        verify(engine, never()).evaluatePostAuth(any(), argThat(WITH_USER), any());
+        verify(engine, never()).evaluatePostAuth(any(), argThat(WITH_USER), any(), any());
     }
 
     @Test
     void manual_inactive_isAllowedWithoutEvaluation() throws Exception {
         activation.deactivate("tables missing");
         mvc(true).perform(get("/api/acct").header("X-Test-Ci", "ENC-CI")).andExpect(content().string("ok"));
-        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+        verify(engine, never()).evaluatePostAuth(any(), any(), any(), any());
     }
 
     /** A parked DEVICE throttle (R35) is enforced by the interceptor before the controller runs, as in 1.0.0. */
     @Test
     void manual_parkedDeviceThrottle_isEnforcedBeforeTheController() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any()))
+        when(engine.evaluatePreAuth(any(), any(), any(), any()))
                 .thenReturn(new Decision(Action.THROTTLE, ResponseCode.RATE_LIMITED, 5, true));
         mvc(true).perform(get("/api/acct").header("X-Test-Ci", "ENC-CI"))
                 .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("RATE_LIMITED"));
         assertThat(HITS.get()).isZero();
-        verify(engine, never()).evaluatePostAuth(any(), argThat(WITH_USER), any());
+        verify(engine, never()).evaluatePostAuth(any(), argThat(WITH_USER), any(), any());
         verify(engine, times(1)).recordFinalDecision(any());
     }
 
     /** Without a device header the interceptor still records R07 by IP; the check counts it on the customer too. */
     @Test
     void manual_deferredR07_goesToTheInterceptorAndTheCheck() throws Exception {
-        when(engine.evaluatePreAuth(any(), any(), any())).thenAnswer(inv -> {
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenAnswer(inv -> {
             java.util.function.Consumer<String> sink = inv.getArgument(2);
             sink.accept("BAD_UA:curl");
             return Decision.allow();
         });
         mvc(true).perform(get("/api/acct").header("X-Test-Ci", "ENC-CI")).andExpect(status().isOk());
-        verify(engine).evaluatePostAuth(any(), argThat(NO_USER), eq("BAD_UA:curl"));
-        verify(engine).evaluatePostAuth(any(), argThat(WITH_USER), eq("BAD_UA:curl"));
+        verify(engine).evaluatePostAuth(any(), argThat(NO_USER), eq("BAD_UA:curl"), any());
+        verify(engine).evaluatePostAuth(any(), argThat(WITH_USER), eq("BAD_UA:curl"), any());
     }
 
     @Test
     void manual_engineFailure_failsOpen() throws Exception {
-        when(engine.evaluatePostAuth(any(), argThat(WITH_USER), any())).thenThrow(new IllegalStateException("ENC-CI"));
+        when(engine.evaluatePostAuth(any(), argThat(WITH_USER), any(), any())).thenThrow(new IllegalStateException("ENC-CI"));
         mvc(true).perform(get("/api/acct").header("X-Test-Ci", "ENC-CI")).andExpect(content().string("ok"));
         verify(engine, times(1)).recordFinalDecision(any());
     }
@@ -208,7 +235,7 @@ class AegisUserCheckTest {
         check = new AegisUserCheck(engine, resolver, hasher, activation, false);
         mvc(false).perform(get("/api/acct").header("X-Test-Ci", "ENC-CI").requestAttr("ci.attr", "ENC-CI"))
                 .andExpect(content().string("ok"));
-        verify(engine, times(1)).evaluatePostAuth(any(), argThat(WITH_USER), any());
+        verify(engine, times(1)).evaluatePostAuth(any(), argThat(WITH_USER), any(), any());
         verify(engine, times(1)).recordFinalDecision(any());
     }
 

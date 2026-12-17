@@ -13,12 +13,24 @@ import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
  * <p>The library always logs on the {@code aegis.alert} logger itself. Service implementations are called
  * asynchronously on the single {@code aegis-alert} thread, never on a request thread, so they may block briefly; an
  * exception is caught and logged (throttled) and never reaches the request path. CI and device appear in payloads only
- * as hashes, never as a raw CI or device id.
+ * as hashes, never as a raw CI or device id; the one exception is the optional {@code subjectLabel} of
+ * {@link #detected(DetectionEvent, String)} and {@link #blockStarted(Dimension, String, Stage, RuleId, String)}, which
+ * the service's own {@link kr.co.hectofinancial.common.detection.identity.SubjectLabeler} produces and which the
+ * library never stores or logs.
  */
 public interface DetectionAlertNotifier {
 
     /** A subject was blocked by detection (or manually; see {@link #manualBlockChanged}). */
     default void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause) {
+    }
+
+    /**
+     * {@link #blockStarted(Dimension, String, Stage, RuleId)} with the display text the service's
+     * {@code SubjectLabeler} made for the subject ({@code null} when there is none: no labeler, IP, or the raw value
+     * was unknown). Defaults to the method without the label, so a notifier overrides only one of the two.
+     */
+    default void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause, String subjectLabel) {
+        blockStarted(d, subjectHash, stage, cause);
     }
 
     default void redisUnavailable(String detail) {
@@ -47,6 +59,15 @@ public interface DetectionAlertNotifier {
      * agent, path and the configured evidence headers are included as captured).
      */
     default void detected(DetectionEvent event) {
+    }
+
+    /**
+     * {@link #detected(DetectionEvent)} with the display text the service's {@code SubjectLabeler} made for the
+     * event's subject ({@code null} when there is none). The label is not part of the event (the evidence record).
+     * Defaults to the method without the label, so a notifier overrides only one of the two.
+     */
+    default void detected(DetectionEvent event, String subjectLabel) {
+        detected(event);
     }
 
     /** An operator blocked ({@code released == false}) or released ({@code released == true}) a subject by hand. */

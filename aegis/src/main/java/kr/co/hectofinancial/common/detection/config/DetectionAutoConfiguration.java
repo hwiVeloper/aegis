@@ -14,6 +14,7 @@ import kr.co.hectofinancial.common.detection.identity.EncryptedCiResolver;
 import kr.co.hectofinancial.common.detection.identity.ClientIpResolver;
 import kr.co.hectofinancial.common.detection.identity.DefaultClientIdentityResolver;
 import kr.co.hectofinancial.common.detection.identity.SubjectHasher;
+import kr.co.hectofinancial.common.detection.identity.SubjectLabeler;
 import kr.co.hectofinancial.common.detection.ops.DetectionActivation;
 import kr.co.hectofinancial.common.detection.ops.AsyncAlertDispatcher;
 import kr.co.hectofinancial.common.detection.ops.CompositeAlertNotifier;
@@ -206,10 +207,10 @@ public class DetectionAutoConfiguration {
         DetectionEngine detectionEngine(RuleProvider rules, RequestPathMatcher matcher, ClientAnomalyRule anomaly,
                 DualNodeEvaluator evaluator, EscalationPolicy policy, DetectionEventSink sink,
                 BlockRecorder blockRecorder, CompositeAlertNotifier alert, ObjectProvider<Clock> clock,
-                DetectionProperties props, DetectionMetrics metrics) {
+                DetectionProperties props, DetectionMetrics metrics, ObjectProvider<SubjectLabeler> labeler) {
             return new DetectionEngine(rules, matcher, anomaly, evaluator, policy, sink, blockRecorder, alert,
                     clock.getIfAvailable(Clock::systemUTC), serverId(props), props.isForceMonitor(),
-                    Set.copyOf(props.getExclusions().getSubjectHashes()), metrics);
+                    Set.copyOf(props.getExclusions().getSubjectHashes()), metrics, labeler.getIfAvailable());
         }
 
         @Bean

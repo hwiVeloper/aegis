@@ -71,8 +71,8 @@ class DetectionAdminControllerIT {
     void setUp() {
         DbTestSupport.truncateAll();
         RedisTestSupport.flushAll();
-        when(engine.evaluatePreAuth(any(), any(), any())).thenReturn(Decision.allow());
-        when(engine.evaluatePostAuth(any(), any(), any())).thenReturn(Decision.allow());
+        when(engine.evaluatePreAuth(any(), any(), any(), any())).thenReturn(Decision.allow());
+        when(engine.evaluatePostAuth(any(), any(), any(), any())).thenReturn(Decision.allow());
     }
 
     // ---- access control -------------------------------------------------------------------------------------
@@ -127,10 +127,10 @@ class DetectionAdminControllerIT {
         for (int i = 0; i < 5; i++) {
             mvc.perform(get("/rules")).andExpect(status().isOk());
         }
-        verify(engine, never()).evaluatePreAuth(any(), any(), any());
-        verify(engine, never()).evaluatePostAuth(any(), any(), any());
+        verify(engine, never()).evaluatePreAuth(any(), any(), any(), any());
+        verify(engine, never()).evaluatePostAuth(any(), any(), any(), any());
         mvc.perform(raw("/ping")).andExpect(status().isOk());
-        verify(engine, times(1)).evaluatePreAuth(any(), any(), any());
+        verify(engine, times(1)).evaluatePreAuth(any(), any(), any(), any());
     }
 
     @Test
