@@ -3,7 +3,7 @@
 aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이브러리**입니다.
 이 문서만 보고 서비스에 적용할 수 있도록 썼습니다. 처음이라면 [2. 빠른 시작](#2-빠른-시작)부터 따라 하세요.
 
-- 의존성: `kr.co.hectofinancial.common:aegis:1.2.0`
+- 의존성: `kr.co.hectofinancial.common:aegis:1.3.0`
 - 패키지: `kr.co.hectofinancial.common.detection`
 - 설정 접두어: `aegis.*` (yml 최상위 키는 `aegis:`). 로거(`aegis.alert`)·메트릭(`aegis.*`)·요청 attribute(`aegis.encryptedCi`) 이름도 `aegis` 로 시작합니다.
 - 요구 사항: **Java 21 이상**(라이브러리가 Java 21 바이트코드), Spring Boot 3.5.x, 서블릿 Spring MVC, Oracle 12c 이상, Lettuce Redis
@@ -111,7 +111,7 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 
 다섯 단계입니다. 각 단계의 자세한 설명은 링크를 따라가세요.
 
-1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.2.0` ([3.1](#31-의존성))
+1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.3.0` ([3.1](#31-의존성))
 2. **테이블 생성·권한 부여** — DDL 템플릿을 테이블 접두어로 치환해 DBA 에게 적용을 요청하고, 소유 스키마가 접속 계정과 다르면 접속 계정에 GRANT ([3.2](#32-테이블-생성-ddl))
 3. **yml 설정** — Redis 쓰기 연결 빈 이름, 테이블 접두어, HMAC 비밀키, 헤더, 신뢰 프록시, 운영 API 키 ([3.3](#33-yml-설정-전체-예시))
 4. **인증 연동** — `EncryptedCiResolver` 빈 1개, 또는 기존 인증 코드에서 요청 attribute 1줄 ([5](#5-인증-연동))
@@ -142,7 +142,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'kr.co.hectofinancial.common:aegis:1.2.0'
+    implementation 'kr.co.hectofinancial.common:aegis:1.3.0'
 }
 ```
 
@@ -160,7 +160,7 @@ Maven:
   <dependency>
     <groupId>kr.co.hectofinancial.common</groupId>
     <artifactId>aegis</artifactId>
-    <version>1.2.0</version>
+    <version>1.3.0</version>
   </dependency>
 </dependencies>
 ```
@@ -190,7 +190,7 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 1. 템플릿을 꺼냅니다(jar 에서 꺼낼 때):
 
    ```bash
-   jar xf aegis-1.2.0.jar detection/schema-oracle.sql
+   jar xf aegis-1.3.0.jar detection/schema-oracle.sql
    ```
 
 2. 치환합니다. 아래는 접두어 `TB_DTC_`, 스키마 없음입니다.
@@ -273,7 +273,7 @@ aegis:
 
   identity:
     trusted-proxies: [10.10.1.11, 10.10.1.12, 10.20.5.0/24]   # WebtoB·L4 주소만 (4.4 참고). 비우면 전 고객이 프록시 IP 로 보입니다
-    device-id-header: X-Device-Id          # 해시로만 저장
+    device-id-header: X-Device-Id          # 해시로만 저장. 채널마다 다르면 쉼표로 여러 개 (4.4 참고)
     required-headers: [X-App-Version, X-Device-Os, X-Device-Id]   # 하나라도 없으면 R07 위반
     evidence-headers: [X-App-Version, X-Device-Os, X-Os-Version]  # 값이 증적에 남는 헤더
 
@@ -342,7 +342,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 
 | 메시지 | 뜻 |
 |---|---|
-| `aegis.identity.required-headers is empty: R07 checks the User-Agent only` | 필수 헤더 미설정. R07 은 User-Agent 만 검사 |
+| `aegis.identity.required-headers is empty: R07 checks the User-Agent only` | 필수 헤더 미설정. R07 은 User-Agent 만 검사 (`require-device-id: true` 면 `... User-Agent and the device-id header only`) |
 | `호스트 DetectionRedisNodes 사용` / `호스트 DetectionRedisNodes 사용, aegis.redis.write-connection-factories 설정은 무시` | 서비스가 `DetectionRedisNodes` 빈을 직접 정의함 |
 | `aegis 테이블 확인 완료: 필요한 테이블·컬럼이 모두 있음 (재확인 중단)` | 기동 때 못 한 테이블 확인이 나중에 성공 |
 
@@ -354,7 +354,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 - Oracle `oracle.jdbc.ReadTimeout` 과 커넥션 풀 대기 시간을 꼭 설정하세요. 기동 때 DB 에 못 붙으면 테이블 확인·룰 초기값 넣기·룰 읽기가 차례로 연결을 기다려 **풀의 연결 대기 시간의 약 3배**만큼 기동이 늦어집니다(Hikari 기본 30초면 약 90초 → 예: `spring.datasource.hikari.connection-timeout: 5000` 이면 약 15초).
 - 탐지 필터는 `REQUEST` 디스패치에만 걸립니다. `ERROR` 디스패치로 다시 들어와도 중복 카운트하지 않습니다.
 - `X-Forwarded-For` 에 포트가 붙은 값(`1.2.3.4:5678`)은 IP 로 인정하지 않습니다. 프록시가 IP 만 넣게 설정하세요.
-- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.2.0-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
+- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.3.0-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
 
 ---
 
@@ -434,12 +434,31 @@ aegis:
 | 키 | 기본값 | 설명 |
 |---|---|---|
 | `aegis.identity.encrypted-ci-attribute` | `aegis.encryptedCi` | 기본 `EncryptedCiResolver` 가 암호화 CI 를 읽는 요청 attribute 이름 |
-| `aegis.identity.device-id-header` | `X-Device-Id` | DEVICE 차원 기준 헤더. 값은 해시로만 저장. 요청에 없으면 DEVICE 차원을 건너뜀 |
+| `aegis.identity.device-id-header` | `X-Device-Id` | DEVICE 차원 기준 헤더. 여러 개면 쉼표로(적은 순서대로 보고 값이 있는 첫 헤더 사용). 값은 해시로만 저장. 모두 없으면 DEVICE 차원을 건너뜀. 비우면 기동 실패 |
+| `aegis.identity.require-device-id` | `false` | `true` 면 `device-id-header` 가 하나도 없는 요청을 R07 위반으로 봄(사유 `MISSING_HEADER:<헤더1>\|<헤더2>`). 채널마다 디바이스 헤더가 달라 `required-headers` 에 넣을 수 없을 때 사용 |
 | `aegis.identity.required-headers` | `[]` | R07 필수 헤더. 하나라도 없거나 비면 위반(사유 `MISSING_HEADER:<이름>`). 값은 저장하지 않음. 비면 R07 은 User-Agent 만 검사(INFO) |
 | `aegis.identity.evidence-headers` | `[]` | 값을 증적 `CLIENT_HEADERS`(JSON)에 남길 헤더. 값은 제어 문자·줄 구분 문자(U+2028 등)·서식 문자(방향 제어·폭 없는 문자 등) 제거, 64바이트로 자름. JSON 전체 1000바이트 초과 시 뒤 항목부터 버리고 `"_truncated":"true"` 추가. `Authorization`·`Cookie`·`Set-Cookie`·`Proxy-Authorization`·`device-id-header` 와 예약어 `_truncated` 는 넣을 수 없음(기동 실패) |
 | `aegis.identity.trusted-proxies` | `[]` | 신뢰 프록시 IP 또는 CIDR. 이 대역에서 온 요청만 `X-Forwarded-For` 를 오른쪽부터 읽어 신뢰 프록시가 아닌 첫 IP 를 클라이언트 IP 로 씀. 비면 소켓 주소 사용 |
 
 헤더 이름은 HTTP 토큰 문자만 됩니다(공백 불가). 틀리면 기동 실패합니다.
+
+#### 채널마다 디바이스 헤더가 다를 때 (앱·웹뷰)
+
+앱과 웹뷰가 서로 다른 헤더로 디바이스 ID 를 보내면 둘 다 적고, `required-headers` 대신 `require-device-id` 로 디바이스 헤더를 필수로 합니다.
+
+```yaml
+aegis:
+  identity:
+    device-id-header: HF-App-Device-Id, X-Web-Device-Id   # 앞에서부터 보고 값이 있는 첫 헤더 사용
+    require-device-id: true                               # 둘 다 없으면 R07 위반
+    required-headers: []                                  # 두 채널이 공통으로 보내는 헤더만 (없으면 비움)
+```
+
+- **`require-device-id` 를 꼭 켜세요.** 디바이스 헤더가 없는 요청은 DEVICE 판정을 건너뜁니다. 필수 검사가 없으면 공격자가 디바이스 헤더만 빼고 보내 DEVICE 한도와 R07 을 모두 피합니다(IP·고객 한도만 남음).
+- 디바이스 헤더를 `required-headers` 에 넣으면 그 헤더를 보내지 않는 다른 채널 요청이 전부 R07 에 걸립니다. 여러 헤더를 쓸 때는 넣지 마세요.
+- 앱과 웹뷰가 같은 기기에서 서로 다른 ID 를 보내면 aegis 는 다른 디바이스로 셉니다. 같은 기기를 하나로 묶으려면 두 채널이 같은 ID 를 보내야 합니다.
+- 요청에 두 헤더가 다 있으면 앞에 적은 헤더를 씁니다.
+- 적은 디바이스 헤더는 모두 `evidence-headers` 에 넣을 수 없습니다(원문이 저장되므로 기동 실패).
 
 #### 신뢰 프록시(`trusted-proxies`) 정하기
 
@@ -1229,7 +1248,7 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 
 ## 11. 라이브러리 배포
 
-버전은 `gradle.properties` 의 `version` 입니다(현재 `1.2.0`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
+버전은 `gradle.properties` 의 `version` 입니다(현재 `1.3.0`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
 
 1. 로컬 확인 (로컬 Maven 저장소에 설치 후 POM·파일 검사). `check`·`test` 에는 들어 있지 않으므로 **`publish` 전에 반드시 따로 실행**합니다:
 

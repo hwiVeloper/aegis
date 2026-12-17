@@ -601,7 +601,7 @@ class DetectionEngineTest {
         MockHttpServletRequest http = new MockHttpServletRequest();
         http.setRemoteAddr("203.0.113.9");
         http.setAttribute(props.getEncryptedCiAttribute(), "enc-ci-raw");
-        http.addHeader(props.getDeviceIdHeader(), "raw-device-123");
+        http.addHeader(props.getDeviceIdHeader().get(0), "raw-device-123");
         http.addHeader("User-Agent", "okhttp");
         ClientIdentity ident = resolver.resolve(http);
         evaluatorReturns(
