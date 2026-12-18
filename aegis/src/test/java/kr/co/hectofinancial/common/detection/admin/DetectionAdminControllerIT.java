@@ -323,6 +323,42 @@ class DetectionAdminControllerIT {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void ruleUpdate_viaPost_sameAsPut_forNetworksThatOnlyAllowGetAndPost() throws Exception {
+        mvc.perform(post("/rules/R02", "{\"mode\":\"MONITOR\",\"threshold\":500,\"reason\":\"tune\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mode").value("MONITOR"))
+                .andExpect(jsonPath("$.threshold").value(500));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM DTC_RULE_HIST WHERE RULE_ID='R02' AND CHANGED_BY='op-kim'",
+                Long.class)).isEqualTo(1);
+        mvc.perform(get("/rules")).andExpect(jsonPath("$[?(@.id=='R02')].mode").value("MONITOR"));
+        mvc.perform(post("/rules/R02", "{\"threshold\":5}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/rules/R02", "{\"reason\":\"nothing\"}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/rules/R02", "{\"threshold\":5,\"reason\":\"x\"")) // unreadable body: fails before the controller
+                .andExpect(status().isBadRequest());
+        assertThat(auditRows(jdbc)).extracting(m -> m.get("ACTION_TYPE")).containsExactly("RULE_UPDATE",
+                "RULE_LIST", "RULE_UPDATE", "RULE_UPDATE", "RULE_UPDATE");
+        assertThat(auditRows(jdbc)).extracting(m -> m.get("RESULT")).containsExactly("OK", "OK", "INVALID",
+                "INVALID", "INVALID");
+    }
+
+    @Test
+    void ruleUpdate_viaPost_needsTheSameKeyOperatorAndIp() throws Exception {
+        String body = "{\"threshold\":5,\"reason\":\"x\"}";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(BASE + "/rules/R02")
+                .contentType("application/json").content(body).header("X-Admin-Api-Key", "wrong")
+                .header("X-Operator-Id", "op").with(r -> {
+                    r.setRemoteAddr("127.0.0.1");
+                    return r;
+                })).andExpect(status().isUnauthorized());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(BASE + "/rules/R02")
+                .contentType("application/json").content(body).header("X-Admin-Api-Key", KEY)
+                .header("X-Operator-Id", "op").with(r -> {
+                    r.setRemoteAddr("192.168.9.9");
+                    return r;
+                })).andExpect(status().isForbidden());
+        verify(ruleAdmin, never()).update(any(), any(), any(), any());
+    }
+
     // ---- other ----------------------------------------------------------------------------------------------
 
     @Test

@@ -1,4 +1,4 @@
-﻿# 시험을 위해 룰 설정을 바꾸고 원복하기(운영 API PUT /rules/{id}) - tune-rules.sh 의 PowerShell 판. 변경은 감사 기록(RULE_HIST, ADMIN_AUDIT)에 남고 30초 안에 반영됩니다.
+﻿# 시험을 위해 룰 설정을 바꾸고 원복하기(운영 API POST /rules/{id}, aegis 1.3.1 이상. PUT 과 같은 처리이며 GET/POST 만 통과하는 망에서도 됨) - tune-rules.sh 의 PowerShell 판. 변경은 감사 기록(RULE_HIST, ADMIN_AUDIT)에 남고 30초 안에 반영됩니다.
 #   .\tune-rules.ps1 show                         현재 룰
 #   .\tune-rules.ps1 save                         현재 룰을 logs\rules-backup-<시각>.json 에 저장
 #   .\tune-rules.ps1 set R04 threshold=50         R04 기준값 50 (먼저 자동 저장)
@@ -43,10 +43,10 @@ function save_rules {
   Write-Host "  저장: $f"
 }
 function put_rule([string]$id, [string]$body) {
-  rr_admin 'PUT' "/rules/$id" $body
+  rr_admin 'POST' "/rules/$id" $body
   Write-Host "  $id → $($G.AdminCode)"
   if ($G.AdminCode -ne '200') { $t = rr_admin_text; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }; Write-Host "    $t" }
-  rr_append (Join-Path $G.LogDir 'tools.log') "$(rr_kst)`tPUT $id`t$body`t$($G.AdminCode)`n"
+  rr_append (Join-Path $G.LogDir 'tools.log') "$(rr_kst)`tPOST $id`t$body`t$($G.AdminCode)`n"
 }
 
 try {
@@ -90,7 +90,7 @@ try {
       if ($f -eq '' -or -not (Test-Path -LiteralPath $f -PathType Leaf)) { rr_die '저장본이 없습니다' }
       Write-Host "  저장본: $f"; show_rules $f
       fetch_rules; Write-Host '  현재:'; show_rules
-      if (-not (rr_confirm '저장본으로 되돌릴까요? (다른 룰만 바뀐 경우에도 7개 모두 PUT)')) { Write-Host '  취소'; exit 1 }
+      if (-not (rr_confirm '저장본으로 되돌릴까요? (다른 룰만 바뀐 경우에도 7개 모두 다시 저장)')) { Write-Host '  취소'; exit 1 }
       foreach ($r in (rules_from $f)) {
         put_rule "$($r.id)" ('{"enabled":' + (bool_text $r.enabled) + ',"mode":"' + $r.mode + '","threshold":' + $r.threshold + `
           ',"windowSeconds":' + $r.windowSeconds + ',"reason":"aegis POC 시험 후 원복"}')

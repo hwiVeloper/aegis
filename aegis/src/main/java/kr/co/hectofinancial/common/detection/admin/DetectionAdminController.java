@@ -35,10 +35,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -182,7 +182,8 @@ public class DetectionAdminController {
         return audited(req, "RULE_LIST", "/rules", null, ctx -> require(ruleProvider, "rule list").all());
     }
 
-    @PutMapping("/rules/{ruleId}")
+    // POST does the same as PUT: some networks let only GET and POST through.
+    @RequestMapping(path = "/rules/{ruleId}", method = {RequestMethod.PUT, RequestMethod.POST})
     public RuleDefinition updateRule(HttpServletRequest req, @PathVariable("ruleId") RuleId ruleId,
             @RequestBody RuleUpdateRequest body) {
         String summary = summary("enabled", body.enabled(), "mode", body.mode(), "threshold", body.threshold(),

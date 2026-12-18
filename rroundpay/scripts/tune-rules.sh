@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 시험을 위해 룰 설정을 바꾸고 원복하기(운영 API PUT /rules/{id}). 변경은 감사 기록(RULE_HIST, ADMIN_AUDIT)에 남고 30초 안에 반영됩니다.
+# 시험을 위해 룰 설정을 바꾸고 원복하기(운영 API POST /rules/{id}, aegis 1.3.1 이상. PUT 과 같은 처리이며 GET/POST 만 통과하는 망에서도 됨). 변경은 감사 기록(RULE_HIST, ADMIN_AUDIT)에 남고 30초 안에 반영됩니다.
 #   bash tune-rules.sh show                         현재 룰
 #   bash tune-rules.sh save                         현재 룰을 logs/rules-backup-<시각>.json 에 저장
 #   bash tune-rules.sh set R04 threshold=50         R04 기준값 50 (먼저 자동 저장)
@@ -39,10 +39,10 @@ save() {
   echo "  저장: $f"
 }
 put_rule() { # put_rule 룰 JSON본문
-  rr_admin PUT "/rules/$1" "$2"
+  rr_admin POST "/rules/$1" "$2"
   echo "  $1 → $RR_ADMIN_CODE"
   [ "$RR_ADMIN_CODE" = 200 ] || echo "    $(head -c 300 "$RR_TMP/admin.json")"
-  printf '%s\t%s\t%s\t%s\n' "$(rr_kst)" "PUT $1" "$2" "$RR_ADMIN_CODE" >> "$RR_LOG_DIR/tools.log"
+  printf '%s\t%s\t%s\t%s\n' "$(rr_kst)" "POST $1" "$2" "$RR_ADMIN_CODE" >> "$RR_LOG_DIR/tools.log"
 }
 
 cmd="${ARGS[0]}"
@@ -77,7 +77,7 @@ case "$cmd" in
     [ -n "$f" ] && [ -f "$f" ] || rr_die "저장본이 없습니다"
     echo "  저장본: $f"; show "$f"
     fetch; echo "  현재:"; show
-    rr_confirm "저장본으로 되돌릴까요? (다른 룰만 바뀐 경우에도 7개 모두 PUT)" || { echo "  취소"; exit 1; }
+    rr_confirm "저장본으로 되돌릴까요? (다른 룰만 바뀐 경우에도 7개 모두 다시 저장)" || { echo "  취소"; exit 1; }
     while IFS= read -r rec; do
       id="$(rr_jget "$rec" id)"
       put_rule "$id" "{\"enabled\":$(rr_jget "$rec" enabled),\"mode\":\"$(rr_jget "$rec" mode)\",\"threshold\":$(rr_jget "$rec" threshold),\"windowSeconds\":$(rr_jget "$rec" windowSeconds),\"reason\":\"aegis POC 시험 후 원복\"}"
