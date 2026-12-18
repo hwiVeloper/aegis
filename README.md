@@ -3,7 +3,7 @@
 aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이브러리**입니다.
 이 문서만 보고 서비스에 적용할 수 있도록 썼습니다. 처음이라면 [2. 빠른 시작](#2-빠른-시작)부터 따라 하세요.
 
-- 의존성: `kr.co.hectofinancial.common:aegis:1.3.0`
+- 의존성: `kr.co.hectofinancial.common:aegis:1.3.1`
 - 패키지: `kr.co.hectofinancial.common.detection`
 - 설정 접두어: `aegis.*` (yml 최상위 키는 `aegis:`). 로거(`aegis.alert`)·메트릭(`aegis.*`)·요청 attribute(`aegis.encryptedCi`) 이름도 `aegis` 로 시작합니다.
 - 요구 사항: **Java 21 이상**(라이브러리가 Java 21 바이트코드), Spring Boot 3.5.x, 서블릿 Spring MVC, Oracle 12c 이상, Lettuce Redis
@@ -111,7 +111,7 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 
 다섯 단계입니다. 각 단계의 자세한 설명은 링크를 따라가세요.
 
-1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.3.0` ([3.1](#31-의존성))
+1. **의존성 추가** — `kr.co.hectofinancial.common:aegis:1.3.1` ([3.1](#31-의존성))
 2. **테이블 생성·권한 부여** — DDL 템플릿을 테이블 접두어로 치환해 DBA 에게 적용을 요청하고, 소유 스키마가 접속 계정과 다르면 접속 계정에 GRANT ([3.2](#32-테이블-생성-ddl))
 3. **yml 설정** — Redis 쓰기 연결 빈 이름, 테이블 접두어, HMAC 비밀키, 헤더, 신뢰 프록시, 운영 API 키 ([3.3](#33-yml-설정-전체-예시))
 4. **인증 연동** — `EncryptedCiResolver` 빈 1개, 또는 기존 인증 코드에서 요청 attribute 1줄 ([5](#5-인증-연동))
@@ -142,7 +142,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'kr.co.hectofinancial.common:aegis:1.3.0'
+    implementation 'kr.co.hectofinancial.common:aegis:1.3.1'
 }
 ```
 
@@ -160,7 +160,7 @@ Maven:
   <dependency>
     <groupId>kr.co.hectofinancial.common</groupId>
     <artifactId>aegis</artifactId>
-    <version>1.3.0</version>
+    <version>1.3.1</version>
   </dependency>
 </dependencies>
 ```
@@ -190,7 +190,7 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 1. 템플릿을 꺼냅니다(jar 에서 꺼낼 때):
 
    ```bash
-   jar xf aegis-1.3.0.jar detection/schema-oracle.sql
+   jar xf aegis-1.3.1.jar detection/schema-oracle.sql
    ```
 
 2. 치환합니다. 아래는 접두어 `TB_DTC_`, 스키마 없음입니다.
@@ -354,7 +354,7 @@ aegis 는 Redis 연결을 새로 만들지 않습니다. 이름으로 지정한 
 - Oracle `oracle.jdbc.ReadTimeout` 과 커넥션 풀 대기 시간을 꼭 설정하세요. 기동 때 DB 에 못 붙으면 테이블 확인·룰 초기값 넣기·룰 읽기가 차례로 연결을 기다려 **풀의 연결 대기 시간의 약 3배**만큼 기동이 늦어집니다(Hikari 기본 30초면 약 90초 → 예: `spring.datasource.hikari.connection-timeout: 5000` 이면 약 15초).
 - 탐지 필터는 `REQUEST` 디스패치에만 걸립니다. `ERROR` 디스패치로 다시 들어와도 중복 카운트하지 않습니다.
 - `X-Forwarded-For` 에 포트가 붙은 값(`1.2.3.4:5678`)은 IP 로 인정하지 않습니다. 프록시가 IP 만 넣게 설정하세요.
-- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.3.0-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
+- 데모의 `.\gradlew.bat :demo-app:war` 결과 `demo-app/build/libs/demo-app-1.3.1-plain.war` 가 JEUS 배포 형태의 예입니다(내장 톰캣·H2·임베디드 Redis 제외).
 
 ---
 
@@ -1005,10 +1005,11 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | 유효 차단 목록 / 차단 이력 | `GET /blocks?activeOnly=true` / `GET /blocks` |
 | 수동 차단 | `POST /blocks` |
 | 차단 해제 (사유 필수) | `POST /blocks/{id}/release` (`id` 는 `blockId` 문자열, `[A-Za-z0-9_-]` 1~40자가 아니면 400) |
-| 룰 목록 / 룰 변경 (사유 필수) | `GET /rules` / `PUT /rules/{ruleId}` |
+| 룰 목록 / 룰 변경 (사유 필수) | `GET /rules` / `PUT /rules/{ruleId}` 또는 `POST /rules/{ruleId}` (1.3.1부터, 본문·처리·감사 동일) |
 | 폴백 파일 재적재 (호출받은 서버의 파일만) | `POST /evidence/reimport` |
 
 - `X-Operator-Id` 는 UTF-8 로 보내면 한글 이름도 그대로 쓰입니다(컨테이너가 ISO-8859-1 로 읽은 값을 UTF-8 로 되돌립니다). 앞뒤 공백을 지운 값이 쓰이고, 비면 401 `OPERATOR_REQUIRED`, UTF-8 64바이트를 넘거나 제어·줄 구분·서식 문자(CR/LF, ESC, U+2028, 방향 제어 등)가 있으면 400 `INVALID_REQUEST` 입니다(이 값은 로그·알림·감사 행에 그대로 남기 때문).
+- 앞단(웹 서버·방화벽·사내 프록시)이 GET/POST 만 통과시키면 룰 변경은 `POST /rules/{ruleId}` 로 보냅니다. PUT 이 막히면 요청이 aegis 에 닿지 않아 아무것도 저장되지 않고 감사 기록도 남지 않습니다.
 - 접근 검사 순서: **허용 IP → API 키 → 운영자 ID**. 허용 IP 밖이면 키와 무관하게 403 이 먼저 나갑니다(403 이 401 보다 먼저).
 - 응답 코드: 403 `FORBIDDEN`(IP), 401 `ADMIN_KEY_NOT_CONFIGURED` / `UNAUTHORIZED` / `OPERATOR_REQUIRED`, 400 `INVALID_REQUEST`(운영자 ID 64바이트 초과, 운영자 ID 에 제어 문자·줄 구분 문자·서식 문자 포함 등).
 - 호출은 `<접두어>ADMIN_AUDIT` 에 남습니다. 단, 거부(`ACCESS_DENIED`)는 (클라이언트 IP, 사유) 조합당 10초에 1건만 남기고(요청 폭주로 DB 를 두드리지 않도록), aegis 비활성(테이블 없음) 중에는 아무것도 남기지 않습니다.
@@ -1248,7 +1249,7 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 
 ## 11. 라이브러리 배포
 
-버전은 `gradle.properties` 의 `version` 입니다(현재 `1.3.0`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
+버전은 `gradle.properties` 의 `version` 입니다(현재 `1.3.1`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
 
 1. 로컬 확인 (로컬 Maven 저장소에 설치 후 POM·파일 검사). `check`·`test` 에는 들어 있지 않으므로 **`publish` 전에 반드시 따로 실행**합니다:
 

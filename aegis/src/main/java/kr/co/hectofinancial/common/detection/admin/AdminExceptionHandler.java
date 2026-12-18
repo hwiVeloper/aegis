@@ -147,7 +147,7 @@ public class AdminExceptionHandler {
         if (get && rel.equals("/rules")) {
             return "RULE_LIST";
         }
-        if ("PUT".equals(method) && rel.startsWith("/rules/")) {
+        if (("PUT".equals(method) || post) && rel.startsWith("/rules/")) {
             return "RULE_UPDATE";
         }
         if (post && rel.equals("/evidence/reimport")) {
