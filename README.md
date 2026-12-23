@@ -2,6 +2,7 @@
 
 aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이브러리**입니다.
 이 문서만 보고 서비스에 적용할 수 있도록 썼습니다. 처음이라면 [2. 빠른 시작](#2-빠른-시작)부터 따라 하세요.
+이미 쓰고 있고 버전을 올린다면 [CHANGELOG.md](CHANGELOG.md) 에서 지금 버전 다음부터 올릴 버전까지의 **업그레이드할 때** 항목을 먼저 확인하세요.
 
 - 의존성: `kr.co.hectofinancial.common:aegis:1.4.1`
 - 패키지: `kr.co.hectofinancial.common.detection`
@@ -243,13 +244,13 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 - 접두어·스키마는 `[A-Za-z][A-Za-z0-9_$#]*` 이어야 합니다.
 - 접두어는 최대 19자입니다(가장 긴 `<접두어>ADMIN_AUDIT` 가 Oracle 12.1 한도 30바이트 이내). 스키마는 최대 30자입니다.
 - 어기면 기동이 실패합니다([9.1](#91-기동-실패-메시지)).
+- 시퀀스 번호는 INSERT 가 롤백돼도 돌아오지 않으므로 키에 빈 번호가 생깁니다(정상). `CYCLE` 시퀀스는 날짜가 없는 형식이거나 하루 안에 한 바퀴를 돌면 키가 겹쳐 ORA-00001 이 나므로 쓰지 마세요.
 - TIMESTAMP 컬럼에는 **UTC** 시각이 들어갑니다. 화면·리포트에서 KST 로 바꾸세요.
 - 테스트는 H2(Oracle 모드)로만 했습니다. 운영 투입 전 실제 Oracle 에서 "기동 → 이벤트 발생 → `<접두어>EVENT` 확인"과 운영 API 조회를 한 번씩 확인하세요.
 
 테이블이 없으면 서비스는 정상 기동하지만 **aegis 는 꺼집니다**([8.3](#83-테이블이-없을-때-aegis-비활성)).
 
 **이전 템플릿(1.1.0 까지)으로 만든 테이블**은 `BLOCK_ID`, `HIST_ID`, `AUDIT_ID` 가 NUMBER 라 그대로 쓸 수 없습니다. 기동 때 이를 찾아 aegis 를 끄고 ERROR `... column BLOCK_ID is NUMBER, not VARCHAR2 ...` 를 남깁니다. 테이블(5개)을 지우고 현재 템플릿으로 테이블·인덱스·시퀀스를 다시 만드세요(이력 이전 SQL 은 제공하지 않음).
-- 시퀀스 번호는 INSERT 가 롤백돼도 돌아오지 않으므로 키에 빈 번호가 생깁니다(정상). `CYCLE` 시퀀스는 날짜가 없는 형식이거나 하루 안에 한 바퀴를 돌면 키가 겹쳐 ORA-00001 이 나므로 쓰지 마세요.
 
 **EVENT 인덱스가 3개(`EV_IX1`~`EV_IX3`)인 테이블**은 그대로 써도 동작합니다. 현재 템플릿처럼 2개로 줄이려면 아래를 실행합니다(접두어 `TB_DTC_` 예). 컬럼 코멘트만 추가하려면 치환한 파일의 `COMMENT ON COLUMN` 줄만 실행하면 됩니다.
 
@@ -524,9 +525,25 @@ aegis:
 
 운영 API 경로(`aegis.admin.base-path`)는 자동으로 제외됩니다.
 
+브라우저나 웹뷰로 여는 화면이 있는 서비스라면 정적 파일을 제외하세요. 브라우저가 스스로 요청하는 `/favicon.ico` 에는 앱 헤더가 없어서 R07(필수 헤더 누락)에 계속 걸리고, 화면 하나를 열 때 함께 받는 CSS·JS·이미지도 R01 횟수에 들어갑니다.
+
+```yaml
+aegis:
+  exclusions:
+    paths:
+      - /actuator/**        # 기본값. 목록을 지정하면 기본값이 사라지므로 함께 적습니다
+      - /error              # 기본값
+      - /favicon.ico
+      - /css/**             # 서비스의 정적 파일 경로에 맞게
+      - /js/**
+```
+
+- 제외한 경로는 어떤 룰로도 세지 않고, 이미 차단된 대상의 요청도 통과합니다. 업무 API 경로는 넣지 마세요.
+- 앱 헤더가 없는 웹뷰 화면처럼 **필수 헤더 검사만** 빼려면 제외 경로 대신 R07 의 `headerExemptPaths` 를 씁니다([4.7](#47-aegisrules-룰-초기값)).
+
 ### 4.7 `aegis.rules.*` (룰 초기값)
 
-`aegis.rules` (키 형식 `aegis.rules.<R01~R07>.<항목>`, 기본값은 아래 표) 는 **룰 테이블에 그 룰의 행이 없을 때만** 넣는 초기값입니다. 행이 생긴 뒤에는 DB(운영 API)가 원본이고 yml 을 바꿔도 반영되지 않습니다. 일부 항목만 적으면 나머지는 기본값을 씁니다(파라미터 목록을 빈 목록으로 적어도 기본값 유지).
+`aegis.rules` (키 형식 `aegis.rules.<R01~R07>.<항목>`, 기본값은 아래 표) 는 **룰 테이블에 그 룰의 행이 없을 때만** 넣는 초기값입니다. 행이 생긴 뒤에는 DB(운영 API)가 원본이고 yml 을 바꿔도 반영되지 않습니다. 일부 항목만 적으면 나머지는 기본값을 씁니다(파라미터 목록을 빈 목록으로 적어도 기본값 유지. 운영 API 는 반대로 빈 목록이 "비움"입니다, [7.2](#72-운영-api)).
 
 | 항목 | 설명 |
 |---|---|
@@ -840,6 +857,7 @@ if (r.rejected()) {
 
 - `DetectionAlertNotifier` 인터페이스의 메서드는 모두 빈 `default` 구현입니다. 필요한 것만 재정의합니다.
 - aegis 는 서비스 구현과 별개로 `aegis.alert` 로거에 WARN 을 남깁니다(장애성 알림 `redisUnavailable`·`evidenceFallback`·`adminAuditFailed` 는 60초에 1회로 줄임). `detected` 는 DEBUG 입니다(증적 자체가 DB·폴백 파일에 남으므로). `detectionInactive` 는 테이블 확인이 직접 ERROR 로 남깁니다.
+- **60초에 1회로 줄이는 것은 aegis 로그뿐입니다.** 서비스 구현은 매번 호출됩니다. 예를 들어 Redis 쓰기 노드가 모두 죽으면 판정이 실패할 때마다(요청마다 1~2번) `redisUnavailable` 이 옵니다. 메신저로 보낼 때는 [6.2](#62-예시--restclient-로-사내-알림-api-호출) 처럼 구현에서 횟수를 줄이세요.
 - 서비스 구현이 하나도 없으면 알림 스레드를 만들지 않고 로그만 남깁니다.
 - 기동 중(테이블 확인 등)에 난 알림은 컨텍스트 기동이 끝나 구현 빈이 모두 만들어질 때까지(최대 30초) 기다렸다가 호출합니다. 구현 빈이 알림 스레드에서 만들어지는 일은 없습니다.
 - 서비스 구현 빈은 **요청 스레드가 아닌** `aegis-alert` 데몬 스레드 1개에서 **비동기로** 호출됩니다.
@@ -857,8 +875,8 @@ if (r.rejected()) {
 | `manualBlockChanged(BlockRecord record, boolean released, String operator)` | 운영 API 로 수동 차단(`released=false`)·해제(`true`) |
 | `ruleChanged(RuleId, String operator)` | 운영 API 로 룰 변경 |
 | `ruleChanged(RuleDefinition before, RuleDefinition after, String operator, String reason)` | 위와 같음, 변경 전후 룰과 변경 사유 포함(1.4.0부터). 값을 바꾸지 않고 저장하면 전후가 같음. 기본 구현은 위 메서드를 부름 |
-| `redisUnavailable(String detail)` | Redis 노드 판정 실패 |
-| `evidenceFallback(int count, String reason)` | 증적이 DB 대신 폴백 파일로 감 |
+| `redisUnavailable(String detail)` | Redis **쓰기 노드가 전부** 판정에 실패해 탐지 없이 통과시킴. 일부 노드만 실패하면 오지 않음([8.1](#81-redis)) |
+| `evidenceFallback(int count, String reason)` | 증적이 DB 대신 폴백 파일로 감. `reason`: `DB_ERROR`(DB 저장 실패), `QUEUE_FULL`(큐가 가득 참), `SYSTEM_BLOCK`(자동 차단 이력 저장 실패), `WRITER_STOPPED`·`WORKER_INTERRUPTED`(종료 중) |
 | `adminAuditFailed(String detail)` | 운영자 작업 기록 실패 |
 | `detectionInactive(String reason)` | 테이블·컬럼이 없어 aegis 비활성 |
 
@@ -880,6 +898,7 @@ import kr.co.hectofinancial.common.detection.core.Dimension;
 import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.Stage;
 import kr.co.hectofinancial.common.detection.ops.DetectionAlertNotifier;
+import kr.co.hectofinancial.common.detection.rule.RuleDefinition;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -889,7 +908,10 @@ import org.springframework.web.client.RestClient;
 @Component  // 빈 이름 alertApiNotifier (detectionAlertNotifier 는 쓰지 말 것)
 public class AlertApiNotifier implements DetectionAlertNotifier {
 
+    private static final long FAILURE_INTERVAL_NS = Duration.ofMinutes(1).toNanos();
+
     private final RestClient client;
+    private final Map<String, Long> lastSent = new HashMap<>();   // 알림 스레드는 1개라 동기화가 필요 없음
 
     public AlertApiNotifier(@Value("${alert-api.url}") String baseUrl) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
@@ -909,13 +931,39 @@ public class AlertApiNotifier implements DetectionAlertNotifier {
     }
 
     @Override
+    public void ruleChanged(RuleDefinition before, RuleDefinition after, String operator, String reason) {
+        send("[aegis] 룰 변경 " + after.id(), "모드 " + before.mode() + " → " + after.mode() + ", 임계치 "
+                + before.threshold() + " → " + after.threshold() + " by " + operator + ", 사유: " + reason);
+    }
+
+    @Override
     public void redisUnavailable(String detail) {
-        send("[aegis] Redis 장애", detail);
+        if (due("redis")) {
+            send("[aegis] Redis 장애, 탐지 중단", detail);
+        }
+    }
+
+    @Override
+    public void evidenceFallback(int count, String reason) {
+        if (due("evidence")) {
+            send("[aegis] 증적 DB 저장 실패", reason);
+        }
     }
 
     @Override
     public void detectionInactive(String reason) {
         send("[aegis] 비활성화됨", reason);
+    }
+
+    /** 장애 알림은 계속 호출되므로 종류마다 1분에 한 번만 보냄 */
+    private boolean due(String type) {
+        long now = System.nanoTime();
+        Long last = lastSent.get(type);
+        if (last != null && now - last < FAILURE_INTERVAL_NS) {
+            return false;
+        }
+        lastSent.put(type, now);
+        return true;
     }
 
     private void send(String title, String message) {
@@ -931,6 +979,7 @@ public class AlertApiNotifier implements DetectionAlertNotifier {
 }
 ```
 
+- 장애 알림(`redisUnavailable`·`evidenceFallback`·`adminAuditFailed`)은 위 `due` 처럼 횟수를 줄여 보내세요. 줄이지 않으면 장애 동안 같은 메시지가 쏟아지고, 대기열이 차서 차단 같은 다른 알림도 버려집니다.
 - 타임아웃을 꼭 거세요. 응답이 늦으면 알림 스레드가 밀리고, 대기열이 차면 알림이 버려집니다.
 - 예외 처리는 필요 없습니다. aegis 가 잡아서 로그로 남깁니다.
 - `detected` 는 MONITOR 이벤트까지 모두 오므로, 메신저로 그대로 보내지 말고 필요한 룰·조치만 고르세요.
@@ -994,7 +1043,7 @@ public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId ca
 
 1. 처음에는 모든 룰을 `MONITOR` 로 둡니다(기본값). 차단 없이 이벤트만 남습니다.
 2. 1~2주 동안 이벤트를 봅니다. `WOULD_BE_ACTION` 이 "ENFORCE 였다면 받았을 조치"입니다.
-3. 오탐이면 임계치·경로를 조정합니다(`PUT /rules/{ruleId}`).
+3. 오탐이면 임계치·경로를 조정합니다(`PUT` 또는 `POST /rules/{ruleId}`, [7.2](#72-운영-api)).
 4. 오탐이 없는 룰부터 하나씩 `ENFORCE` 로 바꿉니다.
 5. 변경은 `aegis.schedule.rule-refresh-ms`(기본 30초) 안에 모든 서버에 반영되고, `<접두어>RULE_HIST` 에 이력이 남습니다.
 
@@ -1024,7 +1073,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 - `X-Operator-Id` 는 UTF-8 로 보내면 한글 이름도 그대로 쓰입니다(컨테이너가 ISO-8859-1 로 읽은 값을 UTF-8 로 되돌립니다). 앞뒤 공백을 지운 값이 쓰이고, 비면 401 `OPERATOR_REQUIRED`, UTF-8 64바이트를 넘거나 제어·줄 구분·서식 문자(CR/LF, ESC, U+2028, 방향 제어 등)가 있으면 400 `INVALID_REQUEST` 입니다(이 값은 로그·알림·감사 행에 그대로 남기 때문).
 - 앞단(웹 서버·방화벽·사내 프록시)이 GET/POST 만 통과시키면 룰 변경은 `POST /rules/{ruleId}` 로 보냅니다. PUT 이 막히면 요청이 aegis 에 닿지 않아 아무것도 저장되지 않고 감사 기록도 남지 않습니다.
 - 접근 검사 순서: **허용 IP → API 키 → 운영자 ID**. 허용 IP 밖이면 키와 무관하게 403 이 먼저 나갑니다(403 이 401 보다 먼저).
-- 응답 코드: 403 `FORBIDDEN`(IP), 401 `ADMIN_KEY_NOT_CONFIGURED` / `UNAUTHORIZED` / `OPERATOR_REQUIRED`, 400 `INVALID_REQUEST`(운영자 ID 64바이트 초과, 운영자 ID 에 제어 문자·줄 구분 문자·서식 문자 포함 등).
+- 실패 응답은 `{"code": "...", "message": "..."}` 이고 코드는 [아래 표](#운영-api-실패-응답)와 같습니다.
 - 호출은 `<접두어>ADMIN_AUDIT` 에 남습니다. 단, 거부(`ACCESS_DENIED`)는 (클라이언트 IP, 사유) 조합당 10초에 1건만 남기고(요청 폭주로 DB 를 두드리지 않도록), aegis 비활성(테이블 없음) 중에는 아무것도 남기지 않습니다.
 - 특정 고객 조회는 암호화 CI 를 **헤더 `X-Encrypted-Ci`** 로 보냅니다. URL 쿼리에 넣으면 400 입니다(접근 로그에 남기 때문). 서버가 해시로 바꿔 조회하고 원문은 저장·응답하지 않습니다.
 - 수동 차단 본문: `{"dimension":"USER","encryptedCi":"...","durationMinutes":60,"reason":"..."}`. USER 는 `encryptedCi` 또는 `subjectHash`, DEVICE 는 `subjectHash`, IP 는 `ip`. `durationMinutes` 를 빼면 해제할 때까지.
@@ -1032,11 +1081,50 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 - 이벤트 조회 제약: 기간 최대 31일, `page * size` 최대 10,000, 한 페이지 최대 200건.
 - 운영 API 는 사내망에만 노출하고, WebtoB 에서 외부 경로를 막으세요. 이 경로는 탐지 대상에서 제외됩니다.
 
+#### 룰 변경 본문
+
+```json
+{
+  "enabled": true,
+  "mode": "ENFORCE",
+  "threshold": 20,
+  "windowSeconds": 1,
+  "params": { "userAgentPatterns": ["curl", "python-requests", "MyBot"] },
+  "reason": "변경 사유 (필수)"
+}
+```
+
+- **바꿀 항목만 보냅니다.** 빼거나 `null` 로 보낸 항목은 지금 값이 유지됩니다. `params` 안의 항목도 하나씩 같은 규칙입니다. 바꿀 항목이 하나도 없으면 400 입니다.
+- **목록(`pathPatterns`·`userAgentPatterns`·`headerExemptPaths`)은 통째로 바뀝니다.** 하나만 추가할 때도 `GET /rules` 로 지금 목록을 읽어 기존 값까지 모두 보내세요. 새 값만 보내면 나머지가 지워집니다.
+- **빈 목록 `[]` 은 "모두 비움"입니다.** R04·R05 의 `pathPatterns` 를 비우면 그 룰은 동작하지 않습니다.
+- `params` 의 항목 이름과 룰별 의미, `threshold`·`windowSeconds` 의 의미는 [4.7](#47-aegisrules-룰-초기값) 과 같습니다.
+- 사유는 UTF-8 512바이트까지, `params` 는 JSON 으로 4,000바이트까지입니다. 경로 문법이 틀렸거나 값이 범위를 벗어나면 저장하지 않고 400 을 줍니다.
+
+```bash
+# R07: 봇 User-Agent 목록에 MyBot 추가 (기존 목록까지 모두 보냄)
+curl -X POST -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type: application/json" \
+  -d '{"params":{"userAgentPatterns":["curl","python-requests","python-urllib","Go-http-client","Java-http-client","Apache-HttpClient","HeadlessChrome","Selenium","Playwright","Puppeteer","PhantomJS","wget","Scrapy","MyBot"]},"reason":"MyBot 차단"}' \
+  http://<서버>/internal/detection/rules/R07
+```
+
+#### 운영 API 실패 응답
+
+| 상태 | `code` | 원인 |
+|---|---|---|
+| 400 | `INVALID_REQUEST` | 값이 잘못됨. 무엇이 틀렸는지 `message` 에 나옴(사유 누락, 룰 ID·경로 문법 오류, 기간 초과, 운영자 ID 의 길이·문자 위반 등) |
+| 400 | `INVALID_REQUEST`, `message` 가 `request body is missing or malformed` | 본문이 비었거나 JSON 으로 읽을 수 없음. JSON 문법, `mode`·`dimension` 의 값(대문자), 숫자 자리에 문자가 들어갔는지 확인 |
+| 401 | `ADMIN_KEY_NOT_CONFIGURED` / `UNAUTHORIZED` / `OPERATOR_REQUIRED` | 서버에 키가 없음 / 키가 다름 / `X-Operator-Id` 가 없음 |
+| 403 | `FORBIDDEN` | 허용 IP 가 아님 |
+| 404 | `NOT_FOUND` | 그 `blockId` 의 차단이 없음 |
+| 409 | `CONFLICT` | 이미 해제된 차단을 다시 해제함 |
+| 500 | `INTERNAL_ERROR` | DB 오류 등. 상세는 서버 로그의 `Admin API request failed unexpectedly` 에만 남음 |
+| 503 | `DETECTION_INACTIVE` / `FEATURE_UNAVAILABLE` | 테이블이 없어 aegis 가 꺼짐([8.3](#83-테이블이-없을-때-aegis-비활성)) / 그 기능에 필요한 구성(Redis 쓰기 노드 등)이 없음 |
+
 ### 7.3 비상 스위치
 
 | 상황 | 조치 | 효과 |
 |---|---|---|
-| 오탐으로 차단이 퍼짐 | `PUT /rules/{ruleId}` 로 해당 룰 `MONITOR` | 30초 안에 반영, 재기동 없음 |
+| 오탐으로 차단이 퍼짐 | `PUT` 또는 `POST /rules/{ruleId}` 로 해당 룰 `MONITOR` | 30초 안에 반영, 재기동 없음 |
 | 전체를 즉시 기록만 하게 | `aegis.force-monitor=true` 후 재기동 | 새 제한·차단만 막음. **이미 걸린 차단은 유지**되므로 `POST /blocks/{id}/release` 로 해제 |
 | aegis 완전히 끄기 | `aegis.enabled=false` 후 재기동 | 필터·인터셉터·운영 API 미등록. 다시 켤 때 남은 차단이 살아나지 않도록 먼저 해제 |
 
@@ -1079,9 +1167,11 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 
 | 상황 | 동작 |
 |---|---|
-| 쓰기 노드 1대 장애·타임아웃 | 남은 노드 결과로 판정. 노드별 WARN·메트릭 `aegis.redis.node.errors`·알림 `redisUnavailable` |
-| 쓰기 노드 전부 장애 | 요청 통과(fail-open) + 로그·알림 |
+| 쓰기 노드 1대 장애·타임아웃 | 남은 노드 결과로 판정하고 탐지·차단은 계속됨. 노드별 WARN 과 메트릭 `aegis.redis.node.errors` 만 남고 **알림은 가지 않음** |
+| 쓰기 노드 전부 장애 | 요청 통과(fail-open) + WARN + 알림 `redisUnavailable` |
 | 노드 재시작으로 차단 키 유실 | 장기·수동 차단은 DB 가 원본이라 차단 동기화(기본 60초)가 다시 씀 |
+
+1대가 죽은 채로 두면 나머지 1대까지 죽는 순간 탐지가 멈춥니다. `aegis.redis.node.errors` 메트릭(tag `node`)이나 WARN `Detection evaluation failed on Redis node` 를 모니터링에 걸어 두세요.
 
 ### 8.2 DB (Oracle)
 
@@ -1135,7 +1225,7 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | `aegis.evidence.retention-days must be >= 1 but was ...` | 보관 일수 0 이하 | 1 이상 |
 | `aegis.admin.base-path '<값>' must ... (or set aegis.admin.enabled=false)` | 운영 API 경로 형식 | `/` 로 시작, `/` 로 끝나지 않게 |
 | `aegis.jdbc.schema-recheck-ms must be >= 1 but was ...` | 재확인 주기 0 이하 | 1 이상 |
-| `NoUniqueBeanDefinitionException ... EncryptedCiResolver` | `EncryptedCiResolver` 빈이 2개 | 1개만 남김 |
+| `NoUniqueBeanDefinitionException ... EncryptedCiResolver` / `... SubjectLabeler` | 그 타입의 빈이 2개 | 1개만 남김 |
 
 ### 9.2 기동·운영 로그 메시지
 
@@ -1163,6 +1253,9 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | WARN | `alert <종류> failed in <클래스>: <예외 클래스>` | 알림 구현 예외 | 알림 코드·대상 API 확인 |
 | WARN | `알림 대기열이 가득 차 버린 알림 N건 (aegis.alert.queue-capacity=1000)` | 알림 구현이 느림 | 타임아웃 단축, `detected` 필터링 |
 | ERROR | `Evidence batch insert failed (N events), writing to fallback file` | DB 쓰기 실패 | DB 확인. 폴백 파일은 자동 재적재 |
+| ERROR | `EVIDENCE_LOST_FALLBACK_FAILED reason=... event=...` | 증적을 DB 와 폴백 파일 **둘 다에** 쓰지 못함. 그 증적은 이 로그 줄에만 남음 | 로그를 보존하고 폴백 파일 경로의 권한·디스크 여유, DB 를 확인. 자동 재적재되지 않음 |
+| ERROR | `SYSTEM_BLOCK_ROW_LOST reason=... dimension=... subject=...` | 자동 차단 이력을 DB 와 폴백 파일 둘 다에 쓰지 못함(차단 자체는 Redis 에서 동작) | 위와 같음 |
+| ERROR | `Admin audit write failed (action=... operator=... client=...)` | 운영자 작업 기록(감사 행) 저장 실패. 작업 자체는 취소되지 않음 | DB·시퀀스 권한 확인([3.2](#32-테이블-생성-ddl)) |
 | WARN | `rule refresh failed, keeping last known rules: ...` | 룰 테이블 조회 실패 | DB 확인 |
 | WARN | `ignoring invalid <테이블> row <룰> (...), keeping previous value` | 룰 행 값 오류 | 운영 API 로 수정 |
 | WARN | `Rule <룰> skipped: invalid path pattern [...] (...)` | 경로 패턴 문법 오류 | `PathPattern` 문법으로 수정 |
@@ -1174,7 +1267,9 @@ curl -X PUT -H "X-Admin-Api-Key: $KEY" -H "X-Operator-Id: hong" -H "Content-Type
 | USER 이벤트가 전혀 없음 | [5](#5-인증-연동) 연동 여부. attribute 방식이면 인터셉터 순서 |
 | 모든 고객이 같은 IP 로 보임 | `aegis.identity.trusted-proxies`, `X-Forwarded-For` 에 포트가 붙었는지 |
 | 웹뷰 요청이 R07 로 막힘 | `aegis.rules.R07.params.headerExemptPaths` (이미 룰 행이 있으면 운영 API 로) |
-| yml 룰을 바꿨는데 반영 안 됨 | yml 은 행이 없을 때만 쓰임. 운영 API `PUT /rules/{ruleId}` |
+| yml 룰을 바꿨는데 반영 안 됨 | yml 은 행이 없을 때만 쓰임. 운영 API `PUT` 또는 `POST /rules/{ruleId}` |
+| `/favicon.ico` 나 정적 파일이 자꾸 탐지됨 | `aegis.exclusions.paths` 에 추가. 기본값도 함께 적음([4.6](#46-aegisexclusions)) |
+| Redis 1대가 죽었는데 알림이 없음 | 정상. 알림은 쓰기 노드가 전부 실패할 때만 감. 메트릭 `aegis.redis.node.errors` 로 감시([8.1](#81-redis)) |
 | R04·R05 이벤트가 없음 | `params.pathPatterns` 지정 여부 |
 | 운영 API 가 키를 맞게 줘도 403 | `allowed-ips` (IP 검사가 키보다 먼저) |
 
@@ -1231,7 +1326,7 @@ curl.exe -H "X-Admin-Api-Key: demo-admin-key" -H "X-Operator-Id: tester" "http:/
 
 Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 깨집니다. 한글 사유는 UTF-8 파일로 저장해 `--data-binary "@reason.json"` 으로 보내세요.
 
-### 10.2 테스트
+### 10.2 테스트 (라이브러리 개발자용)
 
 ```powershell
 .\gradlew.bat clean test :demo-app:war :aegis:verifyPublication
@@ -1242,9 +1337,9 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 - `demo-app` 의 E2E 테스트는 실제 HTTP 로 필터-인터셉터-Redis-증적 전 구간을 검증합니다. `vipFactoryUntouched` 는 VIP 연결 키스페이스에 `aegis:` 키가 하나도 없음을, `tablesArePrefixed` 는 `TB_DTC_*` 테이블만 쓰임을 확인합니다.
 - `:demo-app:war` 는 JEUS 용 `-plain.war` 를 만들고 내용(임베디드 Redis·H2 미포함)을 검사합니다(`plain WAR ok`).
 
-### 10.3 이 PC 에서의 문제 해결 (필수 아님)
+### 10.3 Windows 한글 사용자 경로 문제 (라이브러리 개발자용)
 
-본인 PC 에서 같은 오류가 날 때만 쓰세요. 프로젝트 파일에는 넣지 않았습니다.
+Windows 사용자 이름에 한글이 있어 빌드·테스트가 아래 오류로 실패할 때만 쓰세요. 프로젝트 파일에는 넣지 않았습니다.
 
 - JDK 21 GA 에서 사용자 경로에 한글이 있으면 Gradle 테스트 워커가 뜨지 않을 수 있습니다:
 
@@ -1261,6 +1356,8 @@ Windows PowerShell 5.1 의 `curl.exe` 에 한글 JSON 을 인자로 넘기면 �
 ---
 
 ## 11. 라이브러리 배포
+
+aegis 를 고쳐 사내 저장소에 올리는 사람을 위한 내용입니다. 서비스에 적용만 한다면 읽지 않아도 됩니다.
 
 버전은 `gradle.properties` 의 `version` 입니다(현재 `1.4.1`). `-SNAPSHOT` 같은 꼬리표 없이 `MAJOR.MINOR.PATCH` 만 씁니다. 다른 형식이면 `verifyPublication` 과 `publish` 가 실패합니다. 배포물은 jar, sources jar, POM 입니다(테스트 픽스처는 배포하지 않음). POM 에는 빌드한 Spring Boot(3.5.16) 기준 구체 버전이 들어가고 BOM 섹션은 없습니다. 서비스에서 실제로 쓰이는 버전은 [3.1](#31-의존성) 을 참고하세요.
 
