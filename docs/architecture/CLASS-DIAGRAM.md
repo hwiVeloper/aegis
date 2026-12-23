@@ -241,7 +241,7 @@ flowchart LR
 | `blockStarted` | 시스템 차단(TEMP_BLOCK·LONG_BLOCK) 시작 |
 | `manualBlockChanged` | 운영 API로 수동 차단·해제 |
 | `ruleChanged` | 운영 API로 룰 변경 |
-| `redisUnavailable` | Redis 노드 판정 실패 |
+| `redisUnavailable` | Redis 쓰기 노드 전부 판정 실패(일부만 실패하면 로그·메트릭만) |
 | `evidenceFallback` | 증적이 DB 대신 폴백 파일로 감 |
 | `adminAuditFailed` | 운영자 작업 기록 실패 |
 | `detectionInactive` | 테이블·컬럼이 없어 aegis 비활성 |
