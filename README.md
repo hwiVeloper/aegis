@@ -178,7 +178,7 @@ Maven:
 
 DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/schema-oracle.sql` 또는 jar 안의 `detection/schema-oracle.sql` 입니다.
 
-- 테이블 5개, 키용 **unique index** 5개(`<접두어>EV_PK`, `BL_PK`, `RU_PK`, `RH_PK`, `AA_PK`), **시퀀스** 3개(`<접두어>BL_SQ`, `RH_SQ`, `AA_SQ`)를 만듭니다. PK 제약은 쓰지 않습니다.
+- 테이블 5개, 키용 **unique index** 5개(`<접두어>EV_PK`, `BL_PK`, `RU_PK`, `RH_PK`, `AA_PK`), **시퀀스** 3개(`<접두어>BL_SQ`, `RH_SQ`, `AA_SQ`)를 만듭니다. PK 제약은 쓰지 않습니다. 모든 컬럼에 한글 논리명 코멘트가 붙습니다.
 - `BLOCK_ID`, `HIST_ID`, `AUDIT_ID` 는 `VARCHAR2(40)` 이고, aegis 가 시퀀스 번호로 `aegis.jdbc.id` 형식(접두어 + 날짜 + 0 채운 번호)의 값을 만들어 넣습니다([4.3](#43-aegisjdbc)). 시퀀스의 캐시는 기관 표준대로 바꿔도 됩니다(`CYCLE` 은 아래 주의).
 - 기관 표준의 시퀀스 이름이 따로 있으면 그 이름으로 만들고 `aegis.jdbc.id.tables.<테이블>.sequence` 에 적습니다.
 
@@ -198,7 +198,8 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
    PowerShell:
 
    ```powershell
-   (Get-Content schema-oracle.sql -Raw) -replace '\$\{SCHEMA\}', '' -replace '\$\{PREFIX\}', 'TB_DTC_' | Set-Content -Encoding ascii aegis-schema.sql
+   $ddl = [IO.File]::ReadAllText("$PWD\schema-oracle.sql") -replace '\$\{SCHEMA\}', '' -replace '\$\{PREFIX\}', 'TB_DTC_'
+   [IO.File]::WriteAllText("$PWD\aegis-schema.sql", $ddl)
    ```
 
    sh:
@@ -212,8 +213,11 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 3. DBA 에게 `aegis-schema.sql` 적용을 요청합니다. 직접 적용한다면:
 
    ```bash
+   export NLS_LANG=KOREAN_KOREA.AL32UTF8   # PowerShell: $env:NLS_LANG = 'KOREAN_KOREA.AL32UTF8'
    sqlplus <계정>@//dbhost:1521/SERVICE @aegis-schema.sql
    ```
+
+   파일은 UTF-8 이고 컬럼 코멘트가 한글입니다. `NLS_LANG` 이 다르면 코멘트가 깨져 저장됩니다(동작에는 영향 없음).
 
 4. **테이블 소유자(스키마)가 서비스의 접속 계정과 다르면** 접속 계정에 권한을 줍니다. 5개 테이블 모두에 `SELECT, INSERT, UPDATE, DELETE` 가 필요합니다. 아래는 소유자 `OWNER_NAME`, 접두어 `TB_DTC_`, 접속 계정 `APP_USER` 의 예입니다(소유자 또는 DBA 가 실행).
 
@@ -246,6 +250,14 @@ DDL 은 **템플릿**입니다. 레포의 `aegis/src/main/resources/detection/sc
 
 **이전 템플릿(1.1.0 까지)으로 만든 테이블**은 `BLOCK_ID`, `HIST_ID`, `AUDIT_ID` 가 NUMBER 라 그대로 쓸 수 없습니다. 기동 때 이를 찾아 aegis 를 끄고 ERROR `... column BLOCK_ID is NUMBER, not VARCHAR2 ...` 를 남깁니다. 테이블(5개)을 지우고 현재 템플릿으로 테이블·인덱스·시퀀스를 다시 만드세요(이력 이전 SQL 은 제공하지 않음).
 - 시퀀스 번호는 INSERT 가 롤백돼도 돌아오지 않으므로 키에 빈 번호가 생깁니다(정상). `CYCLE` 시퀀스는 날짜가 없는 형식이거나 하루 안에 한 바퀴를 돌면 키가 겹쳐 ORA-00001 이 나므로 쓰지 마세요.
+
+**EVENT 인덱스가 3개(`EV_IX1`~`EV_IX3`)인 테이블**은 그대로 써도 동작합니다. 현재 템플릿처럼 2개로 줄이려면 아래를 실행합니다(접두어 `TB_DTC_` 예). 컬럼 코멘트만 추가하려면 치환한 파일의 `COMMENT ON COLUMN` 줄만 실행하면 됩니다.
+
+```sql
+DROP INDEX TB_DTC_EV_IX1;
+CREATE INDEX TB_DTC_EV_IX1 ON TB_DTC_EVENT (OCCURRED_AT, RULE_ID);
+DROP INDEX TB_DTC_EV_IX3;
+```
 
 ### 3.3 yml 설정 (전체 예시)
 

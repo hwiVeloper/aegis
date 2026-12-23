@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import kr.co.hectofinancial.common.detection.support.DbTestSupport;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class DetectionTablesTest {
 
@@ -132,5 +134,36 @@ class DetectionTablesTest {
                 "CREATE UNIQUE INDEX DTC_RH_PK ON DTC_RULE_HIST (HIST_ID)",
                 "CREATE UNIQUE INDEX DTC_AA_PK ON DTC_ADMIN_AUDIT (AUDIT_ID)", "BLOCK_ID VARCHAR2(40) NOT NULL",
                 "HIST_ID VARCHAR2(40) NOT NULL", "AUDIT_ID VARCHAR2(40) NOT NULL");
+    }
+
+    /**
+     * Every event search has an OCCURRED_AT range and the purge deletes by OCCURRED_AT alone, so one index led by
+     * OCCURRED_AT serves both; searches by subject have their own.
+     */
+    @Test
+    void ddlIndexesEventByTimeAndBySubjectOnly() {
+        assertThat(DbTestSupport.renderedDdl("", "DTC_").lines()
+                .filter(l -> l.startsWith("CREATE") && l.contains(" ON DTC_EVENT ")))
+                .containsExactly("CREATE UNIQUE INDEX DTC_EV_PK ON DTC_EVENT (EVENT_ID);",
+                        "CREATE INDEX DTC_EV_IX1 ON DTC_EVENT (OCCURRED_AT, RULE_ID);",
+                        "CREATE INDEX DTC_EV_IX2 ON DTC_EVENT (SUBJECT_HASH, OCCURRED_AT);");
+    }
+
+    @Test
+    void ddlCommentsEveryColumn() {
+        JdbcTemplate jdbc = new JdbcTemplate(DbTestSupport.dataSource("OWNC", "CMT_"));
+        String from = " FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'OWNC'";
+        assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT TABLE_NAME)" + from, Integer.class)).isEqualTo(5);
+        List<String> missing = jdbc.queryForList("SELECT TABLE_NAME || '.' || COLUMN_NAME" + from
+                + " AND (REMARKS IS NULL OR TRIM(REMARKS) = '')", String.class);
+        assertThat(missing).isEmpty();
+    }
+
+    /** One line each, so they can be picked out for existing tables; sqlplus reads an ampersand as a variable. */
+    @Test
+    void ddlComments_areSingleLineAndSafeForSqlplus() {
+        assertThat(DbTestSupport.renderedDdl("", "DTC_").lines().filter(l -> l.contains("COMMENT ON")))
+                .isNotEmpty()
+                .allMatch(l -> l.matches("COMMENT ON COLUMN DTC_[A-Z_]+\\.[A-Z_]+ IS '[^';&]+';"));
     }
 }
