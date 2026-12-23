@@ -28,6 +28,10 @@ public class RuleAdminService {
 
     private static final Logger LOG = LoggerFactory.getLogger(RuleAdminService.class);
 
+    /** The stored rule before and after one update. */
+    private record Change(RuleDefinition before, RuleDefinition after) {
+    }
+
     private final DetectionIdGenerator ids;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -74,7 +78,7 @@ public class RuleAdminService {
         }
         checkBytes("reason", reason, 512);
         checkBytes("operatorId", operatorId, 64);
-        RuleDefinition updated = tx.execute(s -> {
+        Change change = tx.execute(s -> {
             RuleDefinition before = load(id);
             if (before == null) {
                 provider.seedIfMissing();
@@ -119,15 +123,15 @@ public class RuleAdminService {
                         ps.setString(6, reason);
                         ps.setTimestamp(7, now, utc);
                     });
-            return after;
+            return new Change(before, after);
         });
         provider.refresh();
         try {
-            alert.ruleChanged(id, operatorId);
+            alert.ruleChanged(change.before(), change.after(), operatorId, reason);
         } catch (RuntimeException e) {
             LOG.warn("ruleChanged alert failed: {}", e.toString());
         }
-        return updated;
+        return change.after();
     }
 
     private RuleDefinition load(RuleId id) {

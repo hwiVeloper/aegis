@@ -5,6 +5,7 @@ import kr.co.hectofinancial.common.detection.core.Dimension;
 import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.Stage;
 import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
+import kr.co.hectofinancial.common.detection.rule.RuleDefinition;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -154,6 +155,13 @@ public class CompositeAlertNotifier implements DetectionAlertNotifier, SmartInit
     @Override
     public void ruleChanged(RuleId id, String operator) {
         fan("ruleChanged", n -> n.ruleChanged(id, operator));
+    }
+
+    /** The values and the reason go to service notifiers only; the logging notifier gets the short call. */
+    @Override
+    public void ruleChanged(RuleDefinition before, RuleDefinition after, String operator, String reason) {
+        fan("ruleChanged", n -> n.ruleChanged(after.id(), operator),
+                n -> n.ruleChanged(before, after, operator, reason));
     }
 
     @Override

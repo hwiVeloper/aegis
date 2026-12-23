@@ -5,6 +5,7 @@ import kr.co.hectofinancial.common.detection.core.Dimension;
 import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.Stage;
 import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
+import kr.co.hectofinancial.common.detection.rule.RuleDefinition;
 
 /**
  * Operator alerts raised by detection. A service implements this interface as a Spring bean (for example to call an
@@ -40,6 +41,15 @@ public interface DetectionAlertNotifier {
     }
 
     default void ruleChanged(RuleId id, String operator) {
+    }
+
+    /**
+     * {@link #ruleChanged(RuleId, String)} with what was changed: the stored rule before and after the change (the
+     * same values as the RULE_HIST row; equal when the operator saved without changing anything) and the operator's
+     * reason. Defaults to the method without them, so a notifier overrides only one of the two.
+     */
+    default void ruleChanged(RuleDefinition before, RuleDefinition after, String operator, String reason) {
+        ruleChanged(after.id(), operator);
     }
 
     /** An admin audit row could not be written; the admin action itself is not rolled back. */

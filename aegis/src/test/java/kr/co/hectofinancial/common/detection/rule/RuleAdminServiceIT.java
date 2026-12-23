@@ -61,6 +61,23 @@ class RuleAdminServiceIT {
     }
 
     @Test
+    void update_alertCarriesBeforeAfterOperatorAndReason() {
+        List<Object> seen = new ArrayList<>();
+        RuleAdminService detailed = new RuleAdminService(ds, DbTestSupport.tables(), provider,
+                new DetectionAlertNotifier() {
+                    @Override
+                    public void ruleChanged(RuleDefinition before, RuleDefinition after, String op, String reason) {
+                        seen.addAll(List.of(before, after, op, reason));
+                    }
+                });
+        RuleDefinition before = provider.get(RuleId.R02);
+        RuleDefinition after = detailed.update(RuleId.R02, new RuleUpdate(null, RuleMode.ENFORCE, 77L, null, null),
+                "op1", "go live");
+        assertThat(after).isNotEqualTo(before);
+        assertThat(seen).containsExactly(before, after, "op1", "go live");
+    }
+
+    @Test
     void update_requiresReason() {
         assertThatThrownBy(() -> svc.update(RuleId.R02, new RuleUpdate(false, null, null, null, null), "op", "  "))
                 .isInstanceOf(IllegalArgumentException.class);

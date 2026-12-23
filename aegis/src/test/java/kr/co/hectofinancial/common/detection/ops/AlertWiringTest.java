@@ -12,10 +12,12 @@ import kr.co.hectofinancial.common.detection.config.DetectionAutoConfiguration;
 import kr.co.hectofinancial.common.detection.config.DetectionFallbackAutoConfiguration;
 import kr.co.hectofinancial.common.detection.core.Dimension;
 import kr.co.hectofinancial.common.detection.core.RuleId;
+import kr.co.hectofinancial.common.detection.core.RuleMode;
 import kr.co.hectofinancial.common.detection.core.Stage;
 import kr.co.hectofinancial.common.detection.engine.DetectionEngine;
 import kr.co.hectofinancial.common.detection.engine.DetectionRedisNodes;
 import kr.co.hectofinancial.common.detection.evidence.DetectionEvent;
+import kr.co.hectofinancial.common.detection.rule.RuleDefinition;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -83,6 +85,33 @@ class AlertWiringTest {
                 public void blockStarted(Dimension d, String subjectHash, Stage stage, RuleId cause,
                         String subjectLabel) {
                     LABELS_SEEN.add("block:" + subjectHash + ":" + subjectLabel);
+                }
+            };
+        }
+    }
+
+    static final List<String> RULES_SEEN = new CopyOnWriteArrayList<>();
+
+    /** One service notifier per ruleChanged variant. */
+    @Configuration(proxyBeanMethods = false)
+    static class RuleHosts {
+        @Bean
+        DetectionAlertNotifier detailedRuleHost() {
+            return new DetectionAlertNotifier() {
+                @Override
+                public void ruleChanged(RuleDefinition before, RuleDefinition after, String operator, String reason) {
+                    RULES_SEEN.add("detailed:" + after.id() + ":" + before.threshold() + "->" + after.threshold()
+                            + ":" + operator + ":" + reason);
+                }
+            };
+        }
+
+        @Bean
+        DetectionAlertNotifier legacyRuleHost() {
+            return new DetectionAlertNotifier() {
+                @Override
+                public void ruleChanged(RuleId id, String operator) {
+                    RULES_SEEN.add("legacy:" + id + ":" + operator);
                 }
             };
         }
@@ -215,6 +244,7 @@ class AlertWiringTest {
         AFTER_DESTROY.clear();
         PARENT_INACTIVE_SEEN.clear();
         LABELS_SEEN.clear();
+        RULES_SEEN.clear();
         logger =(Logger) LoggerFactory.getLogger("aegis.alert");
         appender.start();
         logger.addAppender(appender);
@@ -317,6 +347,19 @@ class AlertWiringTest {
             await().atMost(10, TimeUnit.SECONDS).until(() -> LABELS_SEEN.size() == 2);
             assertThat(logs()).anySatisfy(m -> assertThat(m).contains("block started").contains("h1"));
             assertThat(logs()).noneSatisfy(m -> assertThat(m).contains("cust-secret-1"));
+        });
+    }
+
+    @Test
+    void ruleChange_reachesDetailedAndLegacyHosts_andIsLoggedOnce() {
+        runner.withUserConfiguration(RuleHosts.class).run(ctx -> {
+            CompositeAlertNotifier alert = ctx.getBean(CompositeAlertNotifier.class);
+            alert.ruleChanged(new RuleDefinition(RuleId.R01, true, RuleMode.MONITOR, 10, 1, null),
+                    new RuleDefinition(RuleId.R01, true, RuleMode.MONITOR, 20, 1, null), "op1", "tune");
+            await().atMost(10, TimeUnit.SECONDS).until(() -> RULES_SEEN.size() == 2);
+            assertThat(RULES_SEEN).containsExactlyInAnyOrder("detailed:R01:10->20:op1:tune", "legacy:R01:op1");
+            assertThat(logs()).filteredOn(m -> m.contains("rule changed")).hasSize(1).first().asString()
+                    .contains("rule=R01").contains("operator=op1");
         });
     }
 
