@@ -141,8 +141,11 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
         ps.setTimestamp(8, new Timestamp(System.currentTimeMillis()), Calendar.getInstance(TimeZone.getTimeZone("UTC")));
     }
 
-    /** Replaces the in-memory rules with the table contents; on failure the previous rules stay (WARN). */
-    public void refresh() {
+    /**
+     * Replaces the in-memory rules with the table contents; on failure the previous rules stay (WARN). One at a time:
+     * a refresh that read older rows must not finish after, and overwrite, a newer one.
+     */
+    public synchronized void refresh() {
         try {
             Map<RuleId, RuleDefinition> next = new EnumMap<>(RuleId.class);
             next.putAll(seedMap());
@@ -202,5 +205,14 @@ public class JdbcRuleProvider implements RuleProvider, InitializingBean {
     @Override
     public List<RuleDefinition> all() {
         return List.copyOf(rules.values());
+    }
+
+    /** Reads the table first, so a change made through another server is visible at once. */
+    @Override
+    public List<RuleDefinition> latest() {
+        if (activation.isActive()) {
+            refresh();
+        }
+        return all();
     }
 }

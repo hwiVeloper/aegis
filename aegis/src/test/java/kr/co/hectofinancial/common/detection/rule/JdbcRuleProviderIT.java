@@ -6,8 +6,12 @@ import kr.co.hectofinancial.common.detection.core.RuleId;
 import kr.co.hectofinancial.common.detection.core.RuleMode;
 import kr.co.hectofinancial.common.detection.ops.DetectionScheduler;
 import kr.co.hectofinancial.common.detection.support.DbTestSupport;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
@@ -68,6 +72,47 @@ class JdbcRuleProviderIT {
         assertThat(d.threshold()).isEqualTo(77);
         assertThat(d.mode()).isEqualTo(RuleMode.ENFORCE);
         assertThat(d.enabled()).isFalse();
+    }
+
+    /** A refresh that read the old row but finishes late must not put the old value back. */
+    @Test
+    void slowRefresh_neverOverwritesANewerOne() throws Exception {
+        AtomicBoolean pause = new AtomicBoolean();
+        CountDownLatch oldRowRead = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        DataSource slow = new DelegatingDataSource(ds) {
+            @Override
+            public Connection getConnection() throws SQLException {
+                Connection c = super.getConnection();
+                boolean hold = pause.compareAndSet(true, false);
+                return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {Connection.class},
+                        (x, m, args) -> {
+                            if (hold && m.getName().equals("close")) {
+                                oldRowRead.countDown();
+                                goOn.await(10, TimeUnit.SECONDS);
+                            }
+                            try {
+                                return m.invoke(c, args);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+            }
+        };
+        JdbcRuleProvider p = RuleTestSupport.provider(slow, null, 1000);
+        p.afterPropertiesSet();
+        pause.set(true);
+        Thread scheduled = new Thread(p::refresh);
+        scheduled.start();
+        assertThat(oldRowRead.await(10, TimeUnit.SECONDS)).isTrue();
+        jdbc.update("UPDATE DTC_RULE SET THRESHOLD=88 WHERE RULE_ID='R01'");
+        Thread afterUpdate = new Thread(p::refresh);
+        afterUpdate.start();
+        afterUpdate.join(500);
+        goOn.countDown();
+        scheduled.join(10_000);
+        afterUpdate.join(10_000);
+        assertThat(p.get(RuleId.R01).threshold()).isEqualTo(88);
     }
 
     @Test

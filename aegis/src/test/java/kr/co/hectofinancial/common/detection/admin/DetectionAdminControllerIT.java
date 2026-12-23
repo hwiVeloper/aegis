@@ -324,6 +324,16 @@ class DetectionAdminControllerIT {
     }
 
     @Test
+    void ruleList_showsAChangeMadeByAnotherServer_atOnce() throws Exception {
+        mvc.perform(post("/rules/R07", "{\"params\":{\"userAgentPatterns\":[\"curl\"]},\"reason\":\"x\"}"))
+                .andExpect(status().isOk());
+        jdbc.update("UPDATE DTC_RULE SET PARAMS_JSON = ? WHERE RULE_ID = 'R07'",
+                "{\"userAgentPatterns\":[\"curl\",\"Scrapy\"]}");   // what another server's update leaves
+        mvc.perform(get("/rules")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id=='R07')].params.userAgentPatterns[1]").value("Scrapy"));
+    }
+
+    @Test
     void ruleUpdate_viaPost_sameAsPut_forNetworksThatOnlyAllowGetAndPost() throws Exception {
         mvc.perform(post("/rules/R02", "{\"mode\":\"MONITOR\",\"threshold\":500,\"reason\":\"tune\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.mode").value("MONITOR"))

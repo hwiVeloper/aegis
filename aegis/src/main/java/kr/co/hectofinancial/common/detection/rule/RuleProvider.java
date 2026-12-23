@@ -8,4 +8,9 @@ public interface RuleProvider {
     RuleDefinition get(RuleId id);
 
     List<RuleDefinition> all();
+
+    /** The rules as stored now, for the admin screen; a provider that caches its rules reloads them first. */
+    default List<RuleDefinition> latest() {
+        return all();
+    }
 }

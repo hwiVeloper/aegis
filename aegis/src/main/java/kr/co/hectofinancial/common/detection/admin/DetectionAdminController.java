@@ -179,7 +179,7 @@ public class DetectionAdminController {
 
     @GetMapping("/rules")
     public List<RuleDefinition> rules(HttpServletRequest req) {
-        return audited(req, "RULE_LIST", "/rules", null, ctx -> require(ruleProvider, "rule list").all());
+        return audited(req, "RULE_LIST", "/rules", null, ctx -> require(ruleProvider, "rule list").latest());
     }
 
     // POST does the same as PUT: some networks let only GET and POST through.
