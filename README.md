@@ -7,7 +7,7 @@ aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이�
 - 의존성: `kr.co.hectofinancial.common:aegis:1.4.1`
 - 패키지: `kr.co.hectofinancial.common.detection`
 - 설정 접두어: `aegis.*` (yml 최상위 키는 `aegis:`). 로거(`aegis.alert`)·메트릭(`aegis.*`)·요청 attribute(`aegis.encryptedCi`) 이름도 `aegis` 로 시작합니다.
-- 요구 사항: **Java 21 이상**(라이브러리가 Java 21 바이트코드), Spring Boot 3.5.x, 서블릿 Spring MVC, Oracle 12c 이상, Lettuce Redis
+- 요구 사항: **Java 21 이상**, **Spring Boot 3.5.x**, 서블릿 Spring MVC, Oracle 12c 이상, Lettuce Redis ([1.5 호환 버전](#15-호환-버전))
 
 | 모듈 | 내용 |
 |---|---|
@@ -21,6 +21,7 @@ aegis 는 API 서버에 붙이는 **자동화 공격·봇 탐지/차단 라이�
    - [1.2 무엇을 탐지하나](#12-무엇을-탐지하나)
    - [1.3 어떻게 대응하나 (단계)](#13-어떻게-대응하나-단계)
    - [1.4 요청 흐름](#14-요청-흐름)
+   - [1.5 호환 버전](#15-호환-버전)
 2. [빠른 시작](#2-빠른-시작)
 3. [설치](#3-설치)
    - [3.1 의존성](#31-의존성)
@@ -158,6 +159,32 @@ ENFORCE 룰 위반이 쌓이면 주체별로 단계가 올라갑니다.
 - Redis 는 서비스 공통 모듈의 **실 IP 쓰기 연결**만 씁니다. VIP 연결은 쓰지 않습니다. 실 IP Redis 끼리 동기화되지 않아도 되도록, 모든 판정을 모든 쓰기 노드에서 원자적으로 실행하고 더 엄격한 결과를 따릅니다. 증적은 룰 창마다 1건만 남도록, 첫 쓰기 노드(`write-connection-factories` 첫 항목)가 정한 첫 위반을 따릅니다. 그 노드가 실패했거나 이미 차단 중이라 세지 않은 요청이면 다음 노드를 따릅니다.
 - 탐지 경로의 어떤 예외도 요청을 실패시키지 않습니다(fail-open).
 - `aegis.web.defer-device-throttle`(기본 `true`)는 DEVICE 만의 THROTTLE 거절을 인증 후 단계까지 미룹니다. 자세한 장단점은 [7.6](#76-device-제한-보류-defer-device-throttle).
+
+### 1.5 호환 버전
+
+| 항목 | 최소 버전 | 테스트한 버전 |
+|---|---|---|
+| Java (빌드·실행 모두) | **21** | 21 |
+| Spring Boot | **3.5.0** (3.5.x 지원) | 3.5.16 |
+| Spring Framework | 6.2 (Spring Boot 3.5.x 에 포함) | 6.2.19 |
+| Spring Data Redis | 3.5 (Spring Boot 3.5.x 에 포함) | 3.5.13 |
+| Lettuce | 6.6 (Spring Boot 3.5.x 에 포함) | 6.6.0 |
+
+Spring Framework 아래 항목은 Spring Boot 가 정해 주므로 따로 맞출 필요가 없습니다. 자동 테스트는 "테스트한 버전" 조합으로만 돌립니다. 같은 3.5.x 라도 다른 버전을 쓰면 적용 후 기동 로그([3.5](#35-기동-로그로-확인하기))와 탐지 동작을 한 번 확인하세요.
+
+그 밖의 버전:
+
+| 버전 | 사용 | 이유 |
+|---|---|---|
+| Java 17 이하 | 불가 | Java 21 바이트코드라 `UnsupportedClassVersionError` 가 납니다. Gradle 은 그 전에 의존성을 받는 단계에서 거절합니다 |
+| Spring Boot 4.x | 불가 | aegis 가 쓰는 자동 구성 클래스의 패키지가 4.0 에서 바뀌었습니다 |
+| Spring Boot 3.2 ~ 3.4 | 지원하지 않음 | 테스트하지 않았습니다 |
+| Spring Boot 3.0, 3.1 | 불가 | 운영 API 가 Spring Framework 6.1(Spring Boot 3.2)에서 추가된 클래스를 씁니다 |
+| Spring Boot 2.x | 불가 | `javax.servlet` 기반입니다. aegis 는 `jakarta.servlet` 을 씁니다 |
+
+- WAR 를 올리는 서버(JEUS 등)도 Java 21 이상에서 돌고 `jakarta.servlet` 을 지원해야 합니다.
+- Spring WebFlux 로만 만든 서비스는 지원하지 않습니다. 탐지가 서블릿 필터와 MVC 인터셉터에서 동작하기 때문입니다.
+- 서비스의 Spring Boot 가 aegis 를 빌드한 버전보다 낮을 때 의존성 버전이 어떻게 정해지는지는 [3.1](#31-의존성) 에 있습니다.
 
 ---
 
